@@ -96,32 +96,40 @@ export function createActions({ store, repo, prefs, notifier }) {
     });
   }
 
-  async function adjustStock(variantId, mode, qty) {
+  function adjustStock(variantId, mode, qty) {
     const found = Product.findVariant(store.get().products, variantId);
     if (!found) return false;
     const { product, variant } = found;
     const before = variant.stock;
     const next = Product.nextStock(before, mode, qty);
     if (next === before) return true;
-    try {
-      if (mode === "set") await repo.setStock(variantId, next);
-      else await repo.addStock(variantId, next - before);
-    } catch (e) {
-      notifier.show("Gagal simpan: " + e.message);
-      return false;
-    }
+
+    undoBatch = null;
     setLocalStock(variantId, next);
     notifier.show(`${Product.variantLabel(product, variant)}: ${before} → ${next} pcs`, {
-      undo: async () => {
-        try {
-          await repo.setStock(variantId, before);
-          setLocalStock(variantId, before);
-          notifier.show("Perubahan dibatalkan");
-        } catch (e) {
-          notifier.show("Gagal membatalkan: " + e.message);
-        }
+      undo: () => {
+        setLocalStock(variantId, before);
+        begin();
+        repo
+          .setStock(variantId, before)
+          .then(() => notifier.show("Perubahan dibatalkan"))
+          .catch((e) => {
+            setLocalStock(variantId, next);
+            notifier.show("Gagal membatalkan: " + e.message);
+          })
+          .finally(end);
       },
     });
+
+    begin();
+    const req = mode === "set" ? repo.setStock(variantId, next) : repo.addStock(variantId, next - before);
+    req
+      .catch((e) => {
+        setLocalStock(variantId, before);
+        notifier.show("Gagal simpan: " + e.message);
+      })
+      .finally(end);
+
     return true;
   }
 

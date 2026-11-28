@@ -364,7 +364,7 @@ button.stat.on::after {
 }
 .chips button {
   flex-shrink: 0;
-  height: 38px;
+  height: 40px;
   padding: 0 13px;
   border-radius: 999px;
   background: var(--surface);
@@ -373,6 +373,11 @@ button.stat.on::after {
   font-weight: 500;
   color: var(--muted);
   transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.chips button.zero-chip {
+  background: var(--bad-soft);
+  border-color: transparent;
+  color: var(--bad);
 }
 .chips button span {
   color: var(--faint);
@@ -1360,7 +1365,8 @@ dialog.sheet.closing::backdrop {
   align-items: center;
   gap: 10px;
 }
-.order-item-input input {
+.order-item-input input,
+.order-item-input select {
   flex: 1;
   min-width: 0;
 }
@@ -1378,7 +1384,179 @@ dialog.sheet.closing::backdrop {
   border-color: var(--text);
 }
 #oSizeChips {
-  margin: -6px 0 14px;
+  margin: 0;
+}
+
+/* ================= Quick Stock & Order Form UX ================= */
+.item-quick {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.quick-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sz-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: transform 0.1s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.sz-btn:active {
+  transform: scale(0.96);
+}
+.sz-btn b {
+  color: var(--text);
+  font-weight: 700;
+}
+.sz-btn.zero {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.sz-btn.zero b {
+  color: var(--bad);
+}
+.sz-btn.on {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.sz-btn.on b {
+  color: inherit;
+}
+.quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.quick-opname {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: transform 0.1s ease, background-color 0.12s ease;
+}
+.quick-opname:active {
+  transform: scale(0.96);
+}
+.quick-opname .ic {
+  width: 15px;
+  height: 15px;
+}
+.quick-bar .stepper button:first-child {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.stepper button.stepper-val {
+  width: auto;
+  min-width: 44px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 16px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.section-head .section-label {
+  margin: 0;
+}
+.field > label {
+  display: block;
+}
+.field > label > span {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.label-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.label-split small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.compact-chips {
+  margin: 8px 0 0;
+}
+#oBankField .compact-chips,
+#opBankField .compact-chips {
+  margin: 0 0 8px;
+}
+.inline-notice {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 500;
+}
+.order-locked-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.order-locked-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.order-locked-info b {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.order-locked-info span {
+  font-size: 12px;
 }
 
 /* ================= Lightbox (perbesar foto) ================= */

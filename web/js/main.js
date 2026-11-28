@@ -69,16 +69,17 @@ setupLightbox();
 const form = createProductFormSheet(deps);
 const adjust = createAdjustSheet(deps);
 const remove = createDeleteSheet(deps);
-const detail = createDetailSheet({
-  ...deps,
-  onEdit: (p) => form.open(p, { swap: true }),
-  onAdjust: (p) => adjust.open(p),
-  onDelete: (p) => remove.open(p),
-});
-
 const orderForm = createOrderFormSheet(deps);
 const orderPay = createOrderPaymentSheet(deps);
 const orderCancel = createOrderCancelSheet(deps);
+
+const detail = createDetailSheet({
+  ...deps,
+  onEdit: (p) => form.open(p, { swap: true }),
+  onAdjust: (p, opts) => adjust.open(p, opts),
+  onDelete: (p) => remove.open(p),
+  onOrder: (p) => orderForm.open(null, { presetProduct: p, swap: true }),
+});
 
 createAppBar(deps);
 createSummary(deps);
@@ -86,6 +87,7 @@ createProductList({
   ...deps,
   onOpen: (id) => detail.open(id),
   onAdd: () => form.open(null),
+  onAdjust: (p, opts) => adjust.open(p, opts),
 });
 createOrderList({
   ...deps,

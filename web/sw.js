@@ -1,6 +1,6 @@
 // Naikkan VERSION setiap kali isi daftar SHELL berubah.
 
-const VERSION = "sb-shell-v5";
+const VERSION = "sb-shell-v6";
 const API_CACHE = "sb-api";
 const IMG_CACHE = "sb-img";
 const SHELL = [

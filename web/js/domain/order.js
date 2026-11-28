@@ -26,14 +26,41 @@ export function resolveOrderProduct(order, products = []) {
   return products.find((p) => p.name.trim().toLowerCase() === key) || null;
 }
 
-export function resolveOrderVariant(product, size = "") {
+export function resolveOrderVariant(product, size = "", variantId = 0) {
   if (!product || !Array.isArray(product.variants) || !product.variants.length) return null;
   if (!product.has_sizes) return product.variants[0];
+  const id = Number(variantId) || 0;
+  if (id > 0) {
+    const byId = product.variants.find((v) => v.id === id);
+    if (byId) return byId;
+  }
   const key = String(size || "").trim().toLowerCase();
   if (!key) return null;
   return (
     product.variants.find((v) => String(v.size_label || "").trim().toLowerCase() === key) || null
   );
+}
+
+export function firstAvailableVariant(product) {
+  if (!product || !Array.isArray(product.variants) || !product.variants.length) return null;
+  if (!product.has_sizes) return product.variants[0];
+  return product.variants.find((v) => v.stock > 0) || product.variants[0];
+}
+
+export function recentCustomers(orders = [], limit = 6) {
+  const seen = new Set();
+  const out = [];
+  for (const o of orders) {
+    const name = String(o.customer_name || "").trim();
+    const wa = String(o.whatsapp || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ customer_name: name, whatsapp: wa });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export function resolveOrderImage(order, products = []) {
@@ -149,12 +176,19 @@ export function draftFromOrder(o) {
   };
 }
 
-export function validateOrderDraft(d) {
+export function validateOrderDraft(d, { maxStock = null } = {}) {
   if (!d.customer_name.trim()) return "Nama customer wajib diisi.";
   if (!normalizePhone(d.whatsapp)) return "Nomor WhatsApp wajib diisi.";
-  if (!d.product_name.trim()) return "Nama barang wajib diisi.";
-  if (!d.price || d.price <= 0) return "Harga wajib diisi lebih dari 0.";
+  if (!d.product_id || Number(d.product_id) <= 0) return "Pilih barang dari daftar stok terlebih dahulu.";
+  if (!d.product_name.trim()) return "Pilih barang dari daftar stok terlebih dahulu.";
+  if (!d.variant_id || Number(d.variant_id) <= 0) return "Pilih ukuran barang terlebih dahulu.";
   if (!d.quantity || d.quantity < 1) return "Jumlah minimal 1 pcs.";
+  if (maxStock !== null && d.quantity > maxStock) {
+    return maxStock <= 0
+      ? "Stok ukuran ini sedang habis."
+      : `Stok tidak cukup (tersisa ${maxStock} pcs).`;
+  }
+  if (!d.price || d.price <= 0) return "Harga wajib diisi lebih dari 0.";
   if (!d.keep_date) return "Tanggal keep wajib diisi.";
   if (d.payment === "transfer" && !d.bank.trim()) return "Nama bank / e-wallet wajib diisi untuk transfer.";
   return null;

@@ -11,7 +11,7 @@ function sizeRowHTML(p, v, max) {
     <span class="size-name">${name}${zero ? "<small>Habis</small>" : ""}${bar}</span>
     <div class="stepper">
       <button type="button" data-step="${v.id}" data-delta="-1" aria-label="Kurangi ${name}" ${zero ? "disabled" : ""}>${icon("minus")}</button>
-      <output>${v.stock}</output>
+      <button type="button" class="stepper-val" data-opname-variant="${v.id}" aria-label="Opname ${name}">${v.stock}</button>
       <button type="button" data-step="${v.id}" data-delta="1" aria-label="Tambah ${name}">${icon("plus")}</button>
     </div>
   </li>`;
@@ -21,6 +21,7 @@ function detailHTML(p) {
   const total = Product.totalOf(p);
   const max = Math.max(1, ...p.variants.map((v) => v.stock));
   const sizesAvailable = p.has_sizes ? `${p.variants.length - Product.emptySizeCount(p)}/${p.variants.length}` : "—";
+  const canOrder = total > 0;
   return `
     <div class="d-head">
       ${thumb(p, "lg", { zoom: true })}
@@ -35,13 +36,18 @@ function detailHTML(p) {
       <div><b>${rupiahShort(Product.valueOf(p))}</b><span>nilai stok</span></div>
       <div><b>${sizesAvailable}</b><span>ukuran ada</span></div>
     </div>
-    <p class="section-label">Stok per ukuran</p>
+    <div class="section-head">
+      <p class="section-label">Stok per ukuran</p>
+      <button class="btn ghost sm" type="button" data-detail-order ${canOrder ? "" : "disabled"}>
+        ${icon("plus")} Catat pesanan
+      </button>
+    </div>
     <ul class="size-list">${p.variants.map((v) => sizeRowHTML(p, v, max)).join("")}</ul>`;
 }
 
 const NOT_FOUND = `<p class="muted" style="padding:24px 0;text-align:center">Produk tidak ditemukan.</p>`;
 
-export function createDetailSheet({ store, actions, sheets, onEdit, onAdjust, onDelete }) {
+export function createDetailSheet({ store, actions, sheets, onEdit, onAdjust, onDelete, onOrder }) {
   const dialog = $("detailSheet");
   const body = $("detailBody");
   const current = () => store.get().products.find((p) => p.id === store.get().detailId);
@@ -50,6 +56,15 @@ export function createDetailSheet({ store, actions, sheets, onEdit, onAdjust, on
     if (btn.disabled) return;
     vibrate();
     actions.changeStock(Number(btn.dataset.step), Number(btn.dataset.delta));
+  });
+  on(body, "click", "[data-opname-variant]", (btn) => {
+    const p = current();
+    if (p) onAdjust(p, { variantId: Number(btn.dataset.opnameVariant), mode: "set" });
+  });
+  on(body, "click", "[data-detail-order]", (btn) => {
+    if (btn.disabled || !onOrder) return;
+    const p = current();
+    if (p) onOrder(p);
   });
   $("detailAdjust").addEventListener("click", () => {
     const p = current();

@@ -343,60 +343,63 @@
         <div class="sheet-scroll">
           <div class="sheet-head">
             <h2 id="orderFormTitle">Pesanan baru</h2>
-            <p class="muted">1 pesanan untuk 1 model barang (tanpa DP).</p>
+            <p class="muted" id="orderFormSub">Stok otomatis dipotong saat pesanan disimpan.</p>
           </div>
 
-          <label class="field">
-            <span>Nama customer</span>
+          <div class="field">
+            <label for="oCustomer"><span>Nama customer</span></label>
             <input id="oCustomer" type="text" placeholder="Bu Rina" autocomplete="off" />
-          </label>
+            <div class="chips compact-chips" id="oRecentCustomers" hidden aria-label="Customer terakhir"></div>
+          </div>
 
           <label class="field">
             <span>Nomor WhatsApp</span>
             <input id="oWhatsapp" type="tel" inputmode="tel" placeholder="081234567890" autocomplete="off" />
           </label>
 
-          <label class="field" id="oStockPickWrap" hidden>
-            <span>Ambil dari daftar stok (opsional)</span>
-            <select id="oProductPick"></select>
-          </label>
+          <p class="inline-notice" id="oNoProductsNotice" hidden>
+            Belum ada produk di daftar stok. Tambahkan produk dulu di tab Stok sebelum mencatat pesanan.
+          </p>
 
-          <label class="field">
-            <span>Nama barang</span>
+          <label class="field" id="oStockPickWrap">
+            <span>Pilih barang</span>
             <div class="order-item-input">
               <span id="oPhotoPreview"></span>
-              <input id="oProduct" type="text" placeholder="Gamis Katun Rayon Sage" autocomplete="off" />
+              <select id="oProductPick"></select>
             </div>
           </label>
 
-          <div class="chips wrap" id="oSizeChips" hidden></div>
+          <div class="order-locked-item" id="oLockedProduct" hidden>
+            <span id="oLockedPhoto"></span>
+            <div class="order-locked-info">
+              <b id="oLockedName"></b>
+              <span class="muted" id="oLockedMeta"></span>
+            </div>
+          </div>
+
+          <div class="field" id="oSizeField" hidden>
+            <span>Pilih ukuran</span>
+            <div class="chips wrap" id="oSizeChips"></div>
+          </div>
 
           <div class="field-row">
-            <label class="field">
-              <span>Ukuran (opsional)</span>
-              <input id="oSize" type="text" placeholder="Kosong = All size" autocomplete="off" />
-            </label>
             <div class="field">
-              <span>Jumlah</span>
+              <span class="label-split">
+                <span>Jumlah</span>
+                <small class="muted" id="oStockHint"></small>
+              </span>
               <div class="stepper full">
                 <button type="button" data-oqty="-1" aria-label="Kurangi jumlah"><svg class="ic"><use href="#i-minus" /></svg></button>
                 <input id="oQty" type="number" inputmode="numeric" min="1" value="1" />
                 <button type="button" data-oqty="1" aria-label="Tambah jumlah"><svg class="ic"><use href="#i-plus" /></svg></button>
               </div>
             </div>
-          </div>
-
-          <div class="field-row">
             <label class="field">
               <span>Harga satuan</span>
               <div class="prefix-input">
                 <i>Rp</i>
                 <input id="oPrice" type="text" inputmode="numeric" placeholder="145.000" />
               </div>
-            </label>
-            <label class="field">
-              <span>Tanggal keep</span>
-              <input id="oKeepDate" type="date" />
             </label>
           </div>
 
@@ -417,9 +420,15 @@
             </div>
           </div>
 
-          <label class="field" id="oBankField" hidden>
-            <span>Bank / E-Wallet</span>
+          <div class="field" id="oBankField" hidden>
+            <label for="oBank"><span>Bank / E-Wallet</span></label>
+            <div class="chips wrap compact-chips" id="oBankPresets"></div>
             <input id="oBank" type="text" placeholder="BCA, BRI, Mandiri, DANA…" autocomplete="off" />
+          </div>
+
+          <label class="field">
+            <span>Tanggal keep</span>
+            <input id="oKeepDate" type="date" />
           </label>
 
           <p class="form-error" id="orderFormError" role="alert"></p>
@@ -446,10 +455,11 @@
             <button type="button" data-op="transfer">Transfer</button>
             <button type="button" data-op="cash">Cash</button>
           </div>
-          <label class="field" id="opBankField" hidden>
-            <span>Bank / E-Wallet</span>
+          <div class="field" id="opBankField" hidden>
+            <label for="opBank"><span>Bank / E-Wallet</span></label>
+            <div class="chips wrap compact-chips" id="opBankPresets"></div>
             <input id="opBank" type="text" placeholder="BCA, BRI, DANA…" autocomplete="off" />
-          </label>
+          </div>
           <p class="form-error" id="opError" role="alert"></p>
         </div>
         <footer class="sheet-foot">
