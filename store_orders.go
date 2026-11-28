@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// ErrInsufficientStock berarti stok varian tidak cukup untuk pesanan/perubahan.
+var ErrInsufficientStock = errors.New("stok tidak cukup")
+
 func ListOrders(db *sql.DB) ([]Order, error) {
 	rows, err := db.Query(`SELECT
   id,
@@ -170,7 +173,7 @@ func CreateOrder(db *sql.DB, o Order) (int64, error) {
 		return 0, err
 	}
 	if n == 0 {
-		return 0, errors.New("stok tidak cukup")
+		return 0, ErrInsufficientStock
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -210,7 +213,7 @@ func UpdateOrder(db *sql.DB, id int64, o Order) error {
 			return err
 		}
 		if n == 0 {
-			return errors.New("stok tidak cukup")
+			return ErrInsufficientStock
 		}
 	}
 
@@ -330,7 +333,7 @@ func AdjustStock(db *sql.DB, variantID int64, delta int, setTo int) (int, error)
 		next = cur + delta
 	}
 	if next < 0 {
-		return 0, errors.New("stok tidak cukup")
+		return 0, ErrInsufficientStock
 	}
 	_, err = db.Exec(
 		"UPDATE product_variants SET stock = ? WHERE id = ?",

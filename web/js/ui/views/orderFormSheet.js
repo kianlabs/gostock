@@ -43,7 +43,15 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
       .map((p) => `<option value="${p.id}">${esc(p.name)} — ${rupiah(p.price)}</option>`)
       .join("");
     stockPick.innerHTML = `<option value="">Pilih dari daftar stok (isi foto &amp; harga)…</option>${options}`;
-    const matched = products.find((p) => p.name.trim().toLowerCase() === draft.product_name.trim().toLowerCase());
+    const matched = Order.resolveOrderProduct(draft, products);
+    const variant = Order.resolveOrderVariant(matched, draft.size);
+    if (matched) {
+      draft = {
+        ...draft,
+        product_id: matched.id,
+        variant_id: variant ? variant.id : draft.variant_id || 0,
+      };
+    }
     stockPick.value = matched ? String(matched.id) : "";
     renderSizeChips(matched);
   }
@@ -82,13 +90,21 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
   stockPick.addEventListener("change", () => {
     const id = Number(stockPick.value);
     const chosen = store.get().products.find((p) => p.id === id);
-    if (!chosen) return;
+    if (!chosen) {
+      draft = { ...draft, product_id: 0, variant_id: 0 };
+      renderSizeChips(null);
+      return;
+    }
+    const nextSize = chosen.has_sizes ? draft.size : "";
+    const variant = Order.resolveOrderVariant(chosen, nextSize);
     draft = {
       ...draft,
+      product_id: chosen.id,
+      variant_id: variant ? variant.id : 0,
       product_name: chosen.name,
       image_url: chosen.image_url || "",
       price: chosen.price || draft.price,
-      size: chosen.has_sizes ? draft.size : "",
+      size: nextSize,
     };
     product.value = draft.product_name;
     price.value = draft.price ? number(draft.price) : "";
@@ -99,9 +115,16 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
   });
 
   on(sizeChips, "click", "[data-osize]", (b) => {
-    draft = { ...draft, size: b.dataset.osize };
+    const chosen = Order.resolveOrderProduct(draft, store.get().products);
+    const nextSize = b.dataset.osize;
+    const variant = Order.resolveOrderVariant(chosen, nextSize);
+    draft = {
+      ...draft,
+      size: nextSize,
+      product_id: chosen ? chosen.id : draft.product_id || 0,
+      variant_id: variant ? variant.id : 0,
+    };
     size.value = draft.size;
-    const chosen = store.get().products.find((p) => p.id === Number(stockPick.value));
     renderSizeChips(chosen);
   });
 
@@ -110,11 +133,24 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
   product.addEventListener("input", () => {
     const val = product.value;
     const matched = store.get().products.find((p) => p.name.trim().toLowerCase() === val.trim().toLowerCase());
-    draft = { ...draft, product_name: val, image_url: matched ? matched.image_url || "" : "" };
+    const variant = Order.resolveOrderVariant(matched, draft.size);
+    draft = {
+      ...draft,
+      product_id: matched ? matched.id : 0,
+      variant_id: variant ? variant.id : 0,
+      product_name: val,
+      image_url: matched ? matched.image_url || "" : "",
+    };
+    stockPick.value = matched ? String(matched.id) : "";
     renderPhoto();
     renderSizeChips(matched);
   });
-  size.addEventListener("input", () => (draft = { ...draft, size: size.value }));
+  size.addEventListener("input", () => {
+    const chosen = Order.resolveOrderProduct(draft, store.get().products);
+    const variant = Order.resolveOrderVariant(chosen, size.value);
+    draft = { ...draft, size: size.value, variant_id: variant ? variant.id : 0 };
+    renderSizeChips(chosen);
+  });
   keepDate.addEventListener("change", () => (draft = { ...draft, keep_date: keepDate.value }));
   bank.addEventListener("input", () => (draft = { ...draft, bank: bank.value }));
 
@@ -148,7 +184,14 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
 
   formEl.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const invalid = Order.validateOrderDraft(draft);
+    const chosen = Order.resolveOrderProduct(draft, store.get().products);
+    const variant = Order.resolveOrderVariant(chosen, draft.size);
+    const nextDraft = {
+      ...draft,
+      product_id: chosen ? chosen.id : draft.product_id || 0,
+      variant_id: variant ? variant.id : draft.variant_id || 0,
+    };
+    const invalid = Order.validateOrderDraft(nextDraft);
     if (invalid) {
       error.textContent = invalid;
       return;
@@ -157,7 +200,7 @@ export function createOrderFormSheet({ store, orderActions, sheets }) {
     submit.disabled = true;
     submit.textContent = "Menyimpan…";
     try {
-      await orderActions.saveOrder({ id: editingId, draft });
+      await orderActions.saveOrder({ id: editingId, draft: nextDraft });
       sheets.close();
     } catch (err) {
       error.textContent = "Gagal menyimpan: " + err.message;

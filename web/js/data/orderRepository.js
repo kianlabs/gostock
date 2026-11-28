@@ -20,6 +20,8 @@ function normalizePayment(payment, bank = "") {
 function normalizePayload(payload) {
   return {
     ...payload,
+    product_id: Number(payload.product_id) || 0,
+    variant_id: Number(payload.variant_id) || 0,
     ...normalizePayment(payload.payment, payload.bank),
   };
 }

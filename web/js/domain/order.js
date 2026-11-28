@@ -15,12 +15,31 @@ export const orderTotal = (o) => (Number(o.price) || 0) * Math.max(1, Number(o.q
 
 export const orderSizeLabel = (o) => (o.size && o.size.trim() ? o.size.trim() : "All size");
 
+export function resolveOrderProduct(order, products = []) {
+  const productId = Number(order && order.product_id) || 0;
+  if (productId > 0) {
+    const byId = products.find((p) => p.id === productId);
+    if (byId) return byId;
+  }
+  const key = String((order && order.product_name) || "").trim().toLowerCase();
+  if (!key) return null;
+  return products.find((p) => p.name.trim().toLowerCase() === key) || null;
+}
+
+export function resolveOrderVariant(product, size = "") {
+  if (!product || !Array.isArray(product.variants) || !product.variants.length) return null;
+  if (!product.has_sizes) return product.variants[0];
+  const key = String(size || "").trim().toLowerCase();
+  if (!key) return null;
+  return (
+    product.variants.find((v) => String(v.size_label || "").trim().toLowerCase() === key) || null
+  );
+}
+
 export function resolveOrderImage(order, products = []) {
   if (order.image_url) return order.image_url;
-  const key = String(order.product_name || "").trim().toLowerCase();
-  if (!key) return "";
-  const match = products.find((p) => p.name.trim().toLowerCase() === key && p.image_url);
-  return match ? match.image_url : "";
+  const match = resolveOrderProduct(order, products);
+  return match && match.image_url ? match.image_url : "";
 }
 
 export function paymentBadgeText(o) {
@@ -100,6 +119,8 @@ export function draftFromOrder(o) {
     return {
       customer_name: "",
       whatsapp: "",
+      product_id: 0,
+      variant_id: 0,
       product_name: "",
       image_url: "",
       size: "",
@@ -114,6 +135,8 @@ export function draftFromOrder(o) {
   return {
     customer_name: o.customer_name || "",
     whatsapp: o.whatsapp || "",
+    product_id: Number(o.product_id) || 0,
+    variant_id: Number(o.variant_id) || 0,
     product_name: o.product_name || "",
     image_url: o.image_url || "",
     size: o.size || "",
@@ -141,6 +164,8 @@ export function draftToPayload(d, imageURL = d.image_url || "") {
   return {
     customer_name: d.customer_name.trim(),
     whatsapp: d.whatsapp.trim(),
+    product_id: Number(d.product_id) || 0,
+    variant_id: Number(d.variant_id) || 0,
     product_name: d.product_name.trim(),
     image_url: imageURL || "",
     size: d.size.trim(),

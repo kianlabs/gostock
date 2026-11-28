@@ -1,6 +1,6 @@
 import * as Order from "../domain/order.js";
 
-export function createOrderActions({ store, repo, uploadPhoto, prefs, notifier }) {
+export function createOrderActions({ store, repo, uploadPhoto, prefs, notifier, onStockChanged }) {
   async function load() {
     try {
       const { orders } = await repo.list();
@@ -23,14 +23,20 @@ export function createOrderActions({ store, repo, uploadPhoto, prefs, notifier }
     const matchedImage = Order.resolveOrderImage(draft, store.get().products);
     const imageURL = photoFile && uploadPhoto ? await uploadPhoto(photoFile) : matchedImage;
     const payload = Order.draftToPayload(draft, imageURL);
-    if (id) {
-      await repo.update(id, payload);
-      notifier.show(`Pesanan ${payload.customer_name} diperbarui`);
-    } else {
-      await repo.create(payload);
-      notifier.show(`Pesanan ${payload.customer_name} ditambahkan`);
+    try {
+      if (id) {
+        await repo.update(id, payload);
+        notifier.show(`Pesanan ${payload.customer_name} diperbarui`);
+      } else {
+        await repo.create(payload);
+        notifier.show(`Pesanan ${payload.customer_name} ditambahkan`);
+      }
+    } catch (e) {
+      notifier.show(e.message || "Gagal menyimpan pesanan");
+      throw e;
     }
     await load();
+    if (onStockChanged) await onStockChanged();
   }
 
   async function updatePayment(id, { payment, bank }) {
@@ -70,12 +76,14 @@ export function createOrderActions({ store, repo, uploadPhoto, prefs, notifier }
       return false;
     }
     store.set((s) => ({ orders: s.orders.filter((o) => o.id !== id) }));
+    if (onStockChanged) onStockChanged();
     const snapshot = Order.draftToPayload(Order.draftFromOrder(order));
     notifier.show(`Pesanan ${order.customer_name} dibatalkan`, {
       undo: async () => {
         try {
           await repo.create(snapshot);
           await load();
+          if (onStockChanged) await onStockChanged();
           notifier.show("Pesanan dikembalikan");
         } catch (e) {
           notifier.show("Gagal mengembalikan: " + e.message);

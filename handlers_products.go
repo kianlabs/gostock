@@ -209,6 +209,10 @@ func adjustStockHandler(db *sql.DB) http.HandlerFunc {
 				writeError(w, http.StatusNotFound, "varian tidak ditemukan")
 				return
 			}
+			if errors.Is(err, ErrInsufficientStock) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

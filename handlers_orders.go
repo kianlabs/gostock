@@ -126,6 +126,10 @@ func createOrderHandler(db *sql.DB) http.HandlerFunc {
 		}
 		id, err := CreateOrder(db, o)
 		if err != nil {
+			if errors.Is(err, ErrInsufficientStock) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -181,6 +185,10 @@ func updateOrderHandler(db *sql.DB) http.HandlerFunc {
 			Bank:         req.Bank,
 		}
 		if err := UpdateOrder(db, id, o); err != nil {
+			if errors.Is(err, ErrInsufficientStock) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

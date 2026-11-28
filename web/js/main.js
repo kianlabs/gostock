@@ -58,6 +58,7 @@ const orderActions = createOrderActions({
   uploadPhoto: productRepository.uploadPhoto,
   prefs: preferences,
   notifier: toast,
+  onStockChanged: () => actions.load(),
 });
 
 const sheets = createSheets({ onChange: toast.syncPosition });
