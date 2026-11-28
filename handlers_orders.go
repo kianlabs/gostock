@@ -13,6 +13,8 @@ type createOrderRequest struct {
 	CustomerName string `json:"customer_name"`
 	WhatsApp     string `json:"whatsapp"`
 	ProductName  string `json:"product_name"`
+	ProductID    int    `json:"product_id"`
+	VariantID    int    `json:"variant_id"`
 	ImageURL     string `json:"image_url"`
 	Size         string `json:"size"`
 	Quantity     int    `json:"quantity"`
@@ -55,6 +57,12 @@ func validateOrderRequest(req createOrderRequest) error {
 	}
 	if req.Payment != "unpaid" && req.Payment != "transfer" && req.Payment != "cash" {
 		return errors.New("status lunas tidak valid")
+	}
+	if req.ProductID <= 0 {
+		return errors.New("produk tidak boleh kosong")
+	}
+	if req.VariantID <= 0 {
+		return errors.New("varian tidak boleh kosong")
 	}
 	return nil
 }
@@ -105,6 +113,8 @@ func createOrderHandler(db *sql.DB) http.HandlerFunc {
 			CustomerName: req.CustomerName,
 			WhatsApp:     req.WhatsApp,
 			ProductName:  req.ProductName,
+			ProductID:    req.ProductID,
+			VariantID:    req.VariantID,
 			ImageURL:     req.ImageURL,
 			Size:         req.Size,
 			Quantity:     req.Quantity,

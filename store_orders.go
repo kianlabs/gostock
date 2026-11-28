@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -155,6 +156,22 @@ func CreateOrder(db *sql.DB, o Order) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	res2, err := tx.Exec(
+		"UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?",
+		o.Quantity,
+		o.VariantID,
+		o.Quantity,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res2.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, errors.New("stok tidak cukup")
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -167,6 +184,35 @@ func UpdateOrder(db *sql.DB, id int64, o Order) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var oldQty int
+	var variantID int64
+	err = tx.QueryRow(
+		"SELECT quantity, variant_id FROM orders WHERE id = ?",
+		id,
+	).Scan(&oldQty, &variantID)
+	if err != nil {
+		return err
+	}
+	delta := o.Quantity - oldQty
+	if delta != 0 {
+		res, err := tx.Exec(
+			"UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?",
+			delta,
+			variantID,
+			delta,
+		)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.New("stok tidak cukup")
+		}
+	}
 
 	now := time.Now().Format(time.RFC3339)
 	_, err = tx.Exec(`UPDATE orders SET
@@ -212,6 +258,24 @@ func DeleteOrder(db *sql.DB, id int64) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var variantID int64
+	var qty int
+	err = tx.QueryRow(
+		"SELECT variant_id, quantity FROM orders WHERE id = ?",
+		id,
+	).Scan(&variantID, &qty)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(
+		"UPDATE product_variants SET stock = stock + ? WHERE id = ?",
+		qty,
+		variantID,
+	)
+	if err != nil {
+		return err
+	}
 
 	_, err = tx.Exec(`DELETE FROM orders WHERE id = ?`, id)
 	if err != nil {
@@ -266,7 +330,7 @@ func AdjustStock(db *sql.DB, variantID int64, delta int, setTo int) (int, error)
 		next = cur + delta
 	}
 	if next < 0 {
-		next = 0
+		return 0, errors.New("stok tidak cukup")
 	}
 	_, err = db.Exec(
 		"UPDATE product_variants SET stock = ? WHERE id = ?",
