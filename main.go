@@ -43,6 +43,7 @@ func main() {
 	mux.HandleFunc("POST /api/upload", uploadImageHandler)
 	mux.HandleFunc("GET /api/uploads/{filename}", serveUploadHandler)
 	mux.HandleFunc("GET /webhook/whatsapp", verifyWhatsAppHandler)
+	mux.HandleFunc("POST /webhook/whatsapp", receiveWhatsAppHandler)
 
 	webFS, err := fs.Sub(webFiles, "web")
 	if err != nil {
