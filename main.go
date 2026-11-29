@@ -27,7 +27,6 @@ func main() {
 		if _, err := fmt.Fprint(w, "ok"); err != nil {
 			log.Println(err)
 		}
-
 	})
 	mux.HandleFunc("GET /api/products", listProductsHandler(db))
 	mux.HandleFunc("POST /api/products", createProductHandler(db))
@@ -43,6 +42,7 @@ func main() {
 	mux.HandleFunc("PATCH /api/variants/{id}/stock", adjustStockHandler(db))
 	mux.HandleFunc("POST /api/upload", uploadImageHandler)
 	mux.HandleFunc("GET /api/uploads/{filename}", serveUploadHandler)
+	mux.HandleFunc("GET /webhook/whatsapp", verifyWhatsAppHandler)
 
 	webFS, err := fs.Sub(webFiles, "web")
 	if err != nil {
