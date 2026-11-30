@@ -107,3 +107,24 @@ func handlePilihBarang(db *sql.DB, s *Session, t string) {
 	s.State = stateTanyaJumlah
 	balasWA(s.Phone, fmt.Sprintf("Berapa pcs %s yang mau di-keep? Stok tersisa %d pcs. Balas jumlahnya, contoh: 2", p.Name, s.Stock))
 }
+
+func handleTanyaJumlah(s *Session, t string) {
+	n, err := strconv.Atoi(t)
+	if err != nil {
+		balasWA(s.Phone, "Balas angka aja ya, contoh: 2")
+		return
+	}
+	if n < 1 {
+		balasWA(s.Phone, "Jumlahnya minimal 1 pcs ya.")
+		return
+	}
+	if n > s.Stock {
+		balasWA(s.Phone, fmt.Sprintf("Stok tersisa %d pcs. Balas jumlah yang lebih kecil ya.", s.Stock))
+		return
+	}
+	s.Quantity = n
+	s.Total = n * s.Price
+	s.State = stateTanyaNama
+
+	balasWA(s.Phone, fmt.Sprintf("Siap! %d pcs %s totalnya %s. Keepnya atas nama siapa?", n, s.ProductName, formatRupiah(s.Total)))
+}
