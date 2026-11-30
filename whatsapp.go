@@ -96,3 +96,13 @@ func buildProductionList(db *sql.DB) (string, error) {
 	b.WriteString("Balas nomor barangnya ya, contoh: 1")
 	return b.String(), nil
 }
+
+func kirimDaftar(db *sql.DB, to string) {
+	list, err := buildProductionList(db)
+	if err != nil {
+		log.Printf("gagal bikin daftar: %v", err)
+		balasWA(to, "Maaf, daftar barang lagi nggak bisa dibuka. Coba lagi ya..")
+		return
+	}
+	balasWA(to, list)
+}

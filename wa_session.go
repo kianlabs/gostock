@@ -1,0 +1,109 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"log"
+	"strconv"
+	"sync"
+)
+
+const (
+	statePilihBarang = "pilih_barang"
+	statePilihUkuran = "pilih_ukuran"
+	stateTanyaJumlah = "tanya_jumlah"
+	stateTanyaNama   = "tanya_nama"
+	statePilihAmbil  = "pilih_ambil"
+	stateTanyaAlamat = "tanya_alamat"
+	statePilihBayar  = "pilih_bayar"
+	statePilihBank   = "pilih_bank"
+	stateKonfirmasi  = "konfirmasi"
+)
+
+type Session struct {
+	Phone        string
+	State        string
+	ProductID    int
+	ProductName  string
+	Price        int
+	ImageURL     string
+	HasSizes     bool
+	VariantID    int
+	Size         string
+	Stock        int
+	Quantity     int
+	Total        int
+	CustomerName string
+	Fulfillment  string
+	Address      string
+	PayChoice    string
+	Bank         string
+	HandedOver   bool
+}
+
+var (
+	sessions   = make(map[string]*Session)
+	sessionsMu sync.Mutex
+)
+
+func getSession(phone string) *Session {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	return sessions[phone]
+}
+
+func newSession(phone string) *Session {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	s := &Session{Phone: phone, State: statePilihBarang}
+	sessions[phone] = s
+	return s
+}
+
+func deleteSession(phone string) {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	delete(sessions, phone)
+}
+
+func handlePilihBarang(db *sql.DB, s *Session, t string) {
+	n, err := strconv.Atoi(t)
+	if err != nil || n < 1 {
+		balasWA(s.Phone, "Barang tidak ditemukan. Balas nomor barangnya ya.")
+		return
+	}
+	products, err := ListProducts(db)
+	if err != nil {
+		log.Printf("gagal baca produk: %v", err)
+		balasWA(s.Phone, "Maaf, daftar barang lagi nggak bisa dibuka. Coba lagi ya..")
+		return
+	}
+	if n > len(products) {
+		balasWA(s.Phone, "Barang tidak ditemukan. Balas nomor barangnya ya..")
+		return
+	}
+	p := products[n-1]
+	_, variants, err := GetProduct(db, int64(p.ID))
+	if err != nil {
+		log.Printf("gagal baca produk: %v", err)
+		balasWA(s.Phone, "Maaf, daftar barang lagi nggak bisa dibuka. Coba lagi ya..")
+		return
+	}
+	stok := 0
+	for _, v := range variants {
+		stok += v.Stock
+	}
+	if stok == 0 {
+		balasWA(s.Phone, "Maaf, "+p.Name+" stoknya habis.")
+		return
+	}
+	s.ProductID = p.ID
+	s.ProductName = p.Name
+	s.Price = p.Price
+	s.ImageURL = p.ImageURL
+	s.HasSizes = p.HasSizes
+	s.VariantID = variants[0].ID
+	s.Stock = variants[0].Stock
+	s.State = stateTanyaJumlah
+	balasWA(s.Phone, fmt.Sprintf("Berapa pcs %s yang mau di-keep? Stok tersisa %d pcs. Balas jumlahnya, contoh: 2", p.Name, s.Stock))
+}

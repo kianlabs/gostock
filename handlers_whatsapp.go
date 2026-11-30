@@ -72,16 +72,55 @@ func receiveWhatsAppHandler(db *sql.DB) http.HandlerFunc {
 		w.WriteHeader(http.StatusOK)
 
 		t := strings.ToLower(strings.TrimSpace(msg.Text.Body))
-		if t == "belanja" || t == "mulai" || t == "katalog" || t == "daftar" || strings.Contains(t, "stok") {
-			list, err := buildProductionList(db)
-			if err != nil {
-				log.Printf("gagal bikin daftar: %v", err)
-				balasWA(msg.From, "Maaf, daftar barang lagi nggak bisa dibuka. Coba lagi ya.")
-				return
-			}
-			balasWA(msg.From, list)
+
+		if t == "batal" {
+			deleteSession(msg.From)
+			balasWA(msg.From, "Oke, keep-an dibatalkan. Balas 'belanja' kalau mau lihat daftar lagi")
 			return
 		}
-		balasWA(msg.From, "Halo! bot Dans Label sudah jalan.")
+
+		s := getSession(msg.From)
+
+		if t == "admin" {
+			if s == nil {
+				s = newSession(msg.From)
+			}
+			s.HandedOver = true
+			balasWA(msg.From, "Oke, sebentar ya, admin kamu yang lanjutin chat ini.")
+			return
+		}
+
+		if t == "bot" {
+			if s != nil && s.HandedOver {
+				deleteSession(msg.From)
+				s = newSession(msg.From)
+				balasWA(msg.From, "Halo lagi! Balas 'belanja' buat lihat daftar barang.")
+				kirimDaftar(db, msg.From)
+				return
+			}
+		}
+
+		if s != nil && s.HandedOver {
+			return
+		}
+
+		if t == "belanja" || t == "mulai" || t == "katalog" || t == "daftar" || strings.Contains(t, "stok") {
+			s = newSession(msg.From)
+			kirimDaftar(db, msg.From)
+			return
+		}
+
+		if s == nil {
+			s = newSession(msg.From)
+			kirimDaftar(db, msg.From)
+			return
+		}
+
+		switch s.State {
+		case statePilihBarang:
+			handlePilihBarang(db, s, t)
+		default:
+			balasWA(msg.From, "Maaf, aku nggak ngerti. Balas 'belanja' buat lihat daftar barang, atau 'batal' buat batalin.")
+		}
 	}
 }
