@@ -67,4 +67,10 @@ func receiveWhatsAppHandler(w http.ResponseWriter, r *http.Request) {
 	seenMu.Unlock()
 	log.Printf("WA dari %s: %s", msg.From, msg.Text.Body)
 	w.WriteHeader(http.StatusOK)
+
+	go func() {
+		if err := sendWhatsAppText(msg.From, "Halo! Bot Dans Label sudah jalan."); err != nil {
+			log.Printf("gagal kirim WA: %s", err)
+		}
+	}()
 }
