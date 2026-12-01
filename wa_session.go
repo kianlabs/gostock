@@ -119,6 +119,7 @@ func handleTanyaJumlah(s *Session, t string) {
 		return
 	}
 	if n > s.Stock {
+
 		balasWA(s.Phone, fmt.Sprintf("Stok tersisa %d pcs. Balas jumlah yang lebih kecil ya.", s.Stock))
 		return
 	}
@@ -127,4 +128,15 @@ func handleTanyaJumlah(s *Session, t string) {
 	s.State = stateTanyaNama
 
 	balasWA(s.Phone, fmt.Sprintf("Siap! %d pcs %s totalnya %s. Keepnya atas nama siapa?", n, s.ProductName, formatRupiah(s.Total)))
+}
+
+func handleTanyaNama(s *Session, t string) {
+	if t == "" {
+		balasWA(s.Phone, "Namanya siapa?Balas namanya ya.")
+		return
+	}
+	s.CustomerName = t
+	s.State = statePilihAmbil
+
+	balasWA(s.Phone, fmt.Sprintf("Siap, %s! Pesanannya mau diambil di toko atau dikirim kak? Balas '1' buat Diambil di toko, '2' buat Dikirim", s.CustomerName))
 }
