@@ -123,6 +123,8 @@ func receiveWhatsAppHandler(db *sql.DB) http.HandlerFunc {
 			handleTanyaJumlah(s, t)
 		case stateTanyaNama:
 			handleTanyaNama(s, t)
+		case statePilihAmbil:
+			handlePilihAmbil(s, t)
 		default:
 			balasWA(msg.From, "Maaf, aku nggak ngerti. Balas 'belanja' buat lihat daftar barang, atau 'batal' buat batalin.")
 		}
