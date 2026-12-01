@@ -138,19 +138,19 @@ func handleTanyaNama(s *Session, t string) {
 	s.CustomerName = t
 	s.State = statePilihAmbil
 
-	balasWA(s.Phone, fmt.Sprintf("Siap, %s! Pesanannya mau diambil di toko atau dikirim kak? Balas '1' buat Diambil di toko, '2' buat Dikirim", s.CustomerName))
+	balasWA(s.Phone, fmt.Sprintf("Siap, %s! Pesanannya mau diambil di toko atau dikirim kak? Balas '1' buat Diambil di toko, '2' buat Dikirim.", s.CustomerName))
 }
 
 func handlePilihAmbil(s *Session, t string) {
 	n, err := strconv.Atoi(t)
 	if err != nil || (n != 1 && n != 2) {
-		balasWA(s.Phone, "Balas '1' buat Diambil, '2' buat Dikirim ya")
+		balasWA(s.Phone, "Balas '1' buat Diambil, '2' buat Dikirim ya.")
 		return
 	}
 	if n == 1 {
 		s.Fulfillment = "pickup"
 		s.State = statePilihBayar
-		balasWA(s.Phone, "Siap, diambil di toko. Mau bayar transfer atau cash kak? balas '1' buat Transfer, '2' buat Cash")
+		balasWA(s.Phone, "Siap, diambil di toko. Mau bayar transfer atau cash kak? balas '1' buat Transfer, '2' buat Cash.")
 		return
 	}
 	if n == 2 {
@@ -158,4 +158,15 @@ func handlePilihAmbil(s *Session, t string) {
 		s.State = stateTanyaAlamat
 		balasWA(s.Phone, "Siap, dikirim. Boleh minta alamat lengkapnya kak?")
 	}
+}
+
+func handleTanyaAlamat(s *Session, t string) {
+	if t == "" {
+		balasWA(s.Phone, "Alamatnya jangan kosong ya. Balas alamat lengkapnya.")
+		return
+	}
+	s.Address = t
+	s.State = statePilihBayar
+
+	balasWA(s.Phone, "Siap! Mau bayar pakai apa? Balas '1' buat Transfer, '2' buat Cash.")
 }
