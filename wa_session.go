@@ -138,7 +138,7 @@ func handleTanyaNama(s *Session, t string) {
 	s.CustomerName = t
 	s.State = statePilihAmbil
 
-	balasWA(s.Phone, fmt.Sprintf("Siap, %s! Pesanannya mau diambil di toko atau dikirim kak? Balas '1' buat Diambil di toko, '2' buat Dikirim.", s.CustomerName))
+	balasWA(s.Phone, fmt.Sprintf("Baik, kak %s! Pesanannya mau diambil di toko atau dikirim kak?\nBalas '1' buat Diambil di toko, '2' buat Dikirim.", s.CustomerName))
 }
 
 func handlePilihAmbil(s *Session, t string) {
@@ -150,13 +150,13 @@ func handlePilihAmbil(s *Session, t string) {
 	if n == 1 {
 		s.Fulfillment = "pickup"
 		s.State = statePilihBayar
-		balasWA(s.Phone, "Siap, diambil di toko. Mau bayar transfer atau cash kak? balas '1' buat Transfer, '2' buat Cash.")
+		balasWA(s.Phone, "Siap, diambil di toko. Mau bayar transfer atau cash kak?\nbalas '1' buat Transfer, '2' buat Cash.")
 		return
 	}
 	if n == 2 {
 		s.Fulfillment = "delivery"
 		s.State = stateTanyaAlamat
-		balasWA(s.Phone, "Siap, dikirim. Boleh minta alamat lengkapnya kak?")
+		balasWA(s.Phone, "Baik, dikirim. Boleh minta alamat lengkapnya kak?")
 	}
 }
 
@@ -168,5 +168,80 @@ func handleTanyaAlamat(s *Session, t string) {
 	s.Address = t
 	s.State = statePilihBayar
 
-	balasWA(s.Phone, "Siap! Mau bayar pakai apa? Balas '1' buat Transfer, '2' buat Cash.")
+	balasWA(s.Phone, "Oke kak, Mau bayar pakai apa?\nBalas '1' buat Transfer, '2' buat Cash.")
+}
+
+func buildRingkasan(s *Session) string {
+	teks := fmt.Sprintf("Barang: %s\nJumlah: %d pcs\nTotal: %s",
+		s.ProductName, s.Quantity, formatRupiah(s.Price*s.Quantity))
+	if s.Size != "" {
+		teks += fmt.Sprintf("\nUkuran: %s", s.Size)
+	}
+	teks += fmt.Sprintf("\nNama: %s", s.CustomerName)
+	if s.Fulfillment == "delivery" {
+		teks += fmt.Sprintf("\nDikirim ke: %s", s.Address)
+	} else {
+		teks += "\nDiambil di toko"
+	}
+	if s.PayChoice == "transfer" {
+		teks += fmt.Sprintf("\nBayar: Transfer - %s", rekeningBank(s.Bank))
+	} else {
+		teks += "\nBayar: Cash"
+	}
+	teks += "\n\nBalas YA buat konfirmasi, atau BATAL buat batalin."
+	return teks
+}
+
+func rekeningBank(bank string) string {
+	if bank == "BCA" {
+		return "BCA 0152225553 a.n. Dendy Tri Hartanto"
+	}
+	if bank == "BRI" {
+		return "BRI 106401000113567 a.n. Dendy Tri Hartanto"
+	}
+	if bank == "Mandiri" {
+		return "Mandiri 1380002306913 a.n. Dendy Tri Hartanto"
+	}
+	return ""
+}
+
+func handlePilihBayar(s *Session, t string) {
+	n, err := strconv.Atoi(t)
+	if err != nil || (n != 1 && n != 2) {
+		balasWA(s.Phone, "Balas '1' buat Transfer, '2' buat Cash.")
+		return
+	}
+	if n == 1 {
+		s.PayChoice = "transfer"
+		s.State = statePilihBank
+		balasWA(s.Phone, "Transfer ke bank mana kak? ketik '1' BCA, '2' BRI, '3' Mandiri.")
+	}
+	if n == 2 {
+		s.PayChoice = "cash"
+		s.State = stateKonfirmasi
+		balasWA(s.Phone, buildRingkasan(s))
+	}
+}
+
+func handlePilihBank(s *Session, t string) {
+	n, err := strconv.Atoi(t)
+	if err != nil || n < 1 || n > 3 {
+		balasWA(s.Phone, "Balas '1' buat BCA, '2' buat BRI, '3' buat Mandiri.")
+		return
+	}
+	if n == 1 {
+		s.Bank = "BCA"
+		s.State = stateKonfirmasi
+		balasWA(s.Phone, buildRingkasan(s))
+	}
+	if n == 2 {
+		s.Bank = "BRI"
+		s.State = stateKonfirmasi
+		balasWA(s.Phone, buildRingkasan(s))
+	}
+	if n == 3 {
+		s.Bank = "Mandiri"
+		s.State = stateKonfirmasi
+		balasWA(s.Phone, buildRingkasan(s))
+	}
 }
