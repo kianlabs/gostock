@@ -119,6 +119,8 @@ func receiveWhatsAppHandler(db *sql.DB) http.HandlerFunc {
 		switch s.State {
 		case statePilihBarang:
 			handlePilihBarang(db, s, t)
+		case statePilihUkuran:
+			handlePilihUkuran(db, s, t)
 		case stateTanyaJumlah:
 			handleTanyaJumlah(s, t)
 		case stateTanyaNama:

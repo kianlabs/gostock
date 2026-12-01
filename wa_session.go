@@ -102,6 +102,15 @@ func handlePilihBarang(db *sql.DB, s *Session, t string) {
 	s.Price = p.Price
 	s.ImageURL = p.ImageURL
 	s.HasSizes = p.HasSizes
+	if p.HasSizes {
+		s.State = statePilihUkuran
+		teks := "Ukuran apa? balas nomornya:"
+		for i, v := range variants {
+			teks += fmt.Sprintf("\n%d. %s (stok %d)", i+1, *v.SizeLabel, v.Stock)
+		}
+		balasWA(s.Phone, teks)
+		return
+	}
 	s.VariantID = variants[0].ID
 	s.Stock = variants[0].Stock
 	s.State = stateTanyaJumlah
@@ -244,4 +253,31 @@ func handlePilihBank(s *Session, t string) {
 		s.State = stateKonfirmasi
 		balasWA(s.Phone, buildRingkasan(s))
 	}
+}
+
+func handlePilihUkuran(db *sql.DB, s *Session, t string) {
+	n, err := strconv.Atoi(t)
+	if err != nil {
+		balasWA(s.Phone, "Balas nomor ukurannya ya kak.")
+		return
+	}
+	_, variants, err := GetProduct(db, int64(s.ProductID))
+	if err != nil {
+		balasWA(s.Phone, "Maaf, barangnya nggak ketemu.")
+		return
+	}
+	if n < 1 || n > len(variants) {
+		balasWA(s.Phone, "Balas nomor ukurannya ya kak.")
+		return
+	}
+	v := variants[n-1]
+	if v.Stock == 0 {
+		balasWA(s.Phone, fmt.Sprintf("Maaf kak, ukuran %s stoknya habis.", *v.SizeLabel))
+		return
+	}
+	s.VariantID = v.ID
+	s.Stock = v.Stock
+	s.Size = *v.SizeLabel
+	s.State = stateTanyaJumlah
+	balasWA(s.Phone, fmt.Sprintf("Berapa pcs %s yang mau di-keep? Stok tersisa %d pcs.\nBalas jumlahnya, contoh: 2", s.ProductName, s.Stock))
 }
