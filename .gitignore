@@ -23,5 +23,3 @@ dist/
 /gostock.exe
 *.test
 *.log
-
-AGENTS.md
