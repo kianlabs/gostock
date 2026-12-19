@@ -6,6 +6,7 @@ export class ProductValidationError extends Error {}
 
 export async function fetchProducts(): Promise<Product[]> {
   const response = await fetch("/api/products");
+  if (response.status === 401) window.dispatchEvent(new Event("gostock:session-expired"));
   if (!response.ok) {
     throw new Error(`Failed to fetch products: ${response.status}`);
   }
@@ -39,6 +40,7 @@ export async function createProduct(input: ProductInput): Promise<Product> {
     signal: AbortSignal.timeout(input.photo ? 90_000 : 15_000),
   });
 
+  if (response.status === 401) window.dispatchEvent(new Event("gostock:session-expired"));
   if (response.status === 400 || response.status === 413 || response.status === 503) {
     const body = await response.json().catch(() => null);
     const error = body?.error;

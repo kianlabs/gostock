@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,9 +10,29 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Repository tests use the route table directly with their isolated databases.
 func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
+	return buildRouter(repo, nil, frontend...)
+}
+
+func newServerRouter(repo *ProductRepository, frontend string, auth *adminAuth) http.Handler {
+	if auth == nil {
+		panic("server requires administrator authentication")
+	}
+	return buildRouter(repo, auth, frontend)
+}
+
+func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *gin.Engine {
 	router := gin.New()
-	router.Use(gin.Recovery(), limitPhotoUploads)
+	router.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
+		log.Printf("HTTP handler panic: route=%s", c.FullPath())
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
+	}))
+	if auth != nil {
+		router.Use(auth.protect)
+		auth.register(router)
+	}
+	router.Use(limitPhotoUploads)
 
 	home := gin.WrapF(homeHandler)
 	if len(frontend) > 0 {
@@ -23,7 +45,7 @@ func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 		}
 	}
 	router.GET("/", home)
-	router.GET("/health", gin.WrapF(healthHandler))
+	router.GET("/health", gin.WrapF(healthHandler(repo.db)))
 	router.GET("/api/products", productHandler(repo))
 	router.POST("/api/products", createProductHandler(repo))
 
@@ -37,7 +59,7 @@ func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 	router.RedirectFixedPath = false
 
 	router.HEAD("/", home)
-	router.HEAD("/health", gin.WrapF(healthHandler))
+	router.HEAD("/health", gin.WrapF(healthHandler(repo.db)))
 	router.HEAD("/api/products", productHandler(repo))
 
 	return router

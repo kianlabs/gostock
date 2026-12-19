@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { AdminMenu } from "@/components/auth/admin-menu";
 import InventoryApp from "./App";
 import { CustomersScreen } from "@/components/customers/customers-screen";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
@@ -38,6 +39,6 @@ export default function WorkspaceApp() {
       if (validId) return <OrderDetailScreen key={id} id={id} />;
       return <OrdersScreen key={hash} params={params} />;
     case "siapkan": return <PreparationScreen />;
-    default: return <DashboardScreen />;
+    default: return <DashboardScreen admin={<AdminMenu />} />;
   }
 }

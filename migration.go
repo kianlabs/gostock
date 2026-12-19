@@ -18,6 +18,9 @@ var customersSchema string
 //go:embed migrations/004_orders.sql
 var ordersSchema string
 
+//go:embed migrations/005_auth.sql
+var authSchema string
+
 func migrateDatabase(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -31,7 +34,7 @@ func migrateDatabase(db *sql.DB) error {
 		return fmt.Errorf("failed to read schema version: %w", err)
 	}
 
-	migrations := []string{initialSchema, inventorySchema, customersSchema, ordersSchema}
+	migrations := []string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema}
 	if version < 0 || version > len(migrations) {
 		return fmt.Errorf("unsupported schema version: %d", version)
 	}

@@ -18,6 +18,7 @@ export async function inventoryRequest<T = void>(path: string, init?: RequestIni
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/api/auth/")) window.dispatchEvent(new Event("gostock:session-expired"));
     const body = await response.json().catch(() => null);
     const message = typeof body?.error === "string" ? body.error : "Permintaan inventaris gagal.";
     throw new InventoryRequestError(response.status, message);
