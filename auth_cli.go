@@ -62,7 +62,7 @@ func createOrReadAdminPepper(dataDir string) ([]byte, error) {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return nil, err
 	}
-	if err := os.Link(file.Name(), filepath.Join(dataDir, adminPepperName)); err != nil {
+	if err := publishNewFile(file.Name(), filepath.Join(dataDir, adminPepperName)); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return readAdminPepper(dataDir)
 		}
