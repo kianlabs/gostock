@@ -1,0 +1,46 @@
+package main
+
+import (
+	"database/sql"
+	_ "embed"
+	"fmt"
+)
+
+//go:embed migrations/001_initial.sql
+var initialSchema string
+
+//go:embed migrations/002_inventory.sql
+var inventorySchema string
+
+func migrateDatabase(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	var version int
+	err = tx.QueryRow("PRAGMA user_version").Scan(&version)
+	if err != nil {
+		return fmt.Errorf("failed to read schema version: %w", err)
+	}
+
+	migrations := []string{initialSchema, inventorySchema}
+	if version < 0 || version > len(migrations) {
+		return fmt.Errorf("unsupported schema version: %d", version)
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			return fmt.Errorf("failed to apply migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			return fmt.Errorf("failed to update schema version: %w", err)
+		}
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		return fmt.Errorf("failed to commit migration: %w", err)
+	}
+	return nil
+}

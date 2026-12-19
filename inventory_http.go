@@ -1,0 +1,260 @@
+package main
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+const maxInventoryJSON = 128 << 10
+
+func decodeInventoryJSON(body io.Reader, output any) error {
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(output); err != nil {
+		return requestReadError(err)
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return requestReadError(err)
+	}
+	return nil
+}
+
+func requestReadError(err error) error {
+	var sizeError *http.MaxBytesError
+	if errors.As(err, &sizeError) {
+		return sizeError
+	}
+	return inventoryInputError("invalid request body")
+}
+
+func readJSON(c *gin.Context, output any) error {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxInventoryJSON)
+	return decodeInventoryJSON(c.Request.Body, output)
+}
+
+func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inventoryPhoto, error) {
+	media, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if media != "multipart/form-data" {
+		return nil, readJSON(c, output)
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
+	reader, err := c.Request.MultipartReader()
+	if err != nil {
+		return nil, requestReadError(err)
+	}
+	photos := make(map[int]*inventoryPhoto)
+	hasData := false
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, requestReadError(err)
+		}
+		name := part.FormName()
+		if name == "data" && !hasData && part.FileName() == "" {
+			if err := decodeInventoryJSON(http.MaxBytesReader(c.Writer, part, maxInventoryJSON), output); err != nil {
+				return nil, err
+			}
+			hasData = true
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(name, "photo_"))
+		if err != nil || !strings.HasPrefix(name, "photo_") || index < 0 || index >= maxPhotos || photos[index] != nil || part.FileName() == "" {
+			return nil, inventoryInputError("Kolom unggahan foto tidak valid atau duplikat.")
+		}
+		photo, err := readPhoto(part)
+		if err != nil {
+			return nil, fmt.Errorf("Foto %d: %w", index+1, err)
+		}
+		photos[index] = photo
+	}
+	if !hasData {
+		return nil, inventoryInputError("Data formulir wajib diisi.")
+	}
+	return photos, nil
+}
+
+func limitPhotoUploads(c *gin.Context) {
+	media, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if media == "multipart/form-data" && (c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPatch) {
+		select {
+		case photoUploadSlot <- struct{}{}:
+			defer func() { <-photoUploadSlot }()
+		default:
+			inventoryError(c, errPhotoBusy)
+			c.Abort()
+			return
+		}
+	}
+	c.Next()
+}
+
+var errPhotoBusy = errors.New("unggahan lain sedang diproses")
+
+func inventoryError(c *gin.Context, err error) {
+	var input inventoryInputError
+	var sizeError *http.MaxBytesError
+	switch {
+	case errors.As(err, &sizeError):
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Ukuran permintaan melebihi batas."})
+	case errors.Is(err, errPhotoBusy):
+		c.Header("Retry-After", "2")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unggahan lain sedang diproses. Coba lagi."})
+	case errors.As(err, &input):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, sql.ErrNoRows):
+		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan."})
+	case errors.Is(err, errInventoryConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		log.Printf("inventory request failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
+	}
+}
+
+func routeInventoryID(c *gin.Context, name string) (int, bool) {
+	id, err := strconv.Atoi(c.Param(name))
+	if err != nil || id <= 0 {
+		inventoryError(c, inventoryInputError("ID barang tidak valid."))
+		return 0, false
+	}
+	return id, true
+}
+
+func requestOperation(c *gin.Context, scope string, data any, photos map[int]*inventoryPhoto) (inventoryOperation, error) {
+	key := c.GetHeader("Idempotency-Key")
+	if len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
+		return inventoryOperation{}, inventoryInputError("Kunci pengiriman tidak valid.")
+	}
+	op := inventoryOperation{scope: scope, key: key}
+	if key == "" {
+		return op, nil
+	}
+	photoIDs := make(map[int]string, len(photos))
+	for index, photo := range photos {
+		photoIDs[index] = photo.ID
+	}
+	body, err := json.Marshal(struct {
+		Data   any
+		Photos map[int]string
+	}{Data: data, Photos: photoIDs})
+	if err != nil {
+		return op, err
+	}
+	hash := sha256.Sum256(body)
+	op.fingerprint = hex.EncodeToString(hash[:])
+	return op, nil
+}
+
+type inventoryHTTP struct {
+	repo *ProductRepository
+}
+
+func registerInventoryRoutes(router *gin.Engine, repo *ProductRepository) {
+	h := inventoryHTTP{repo: repo}
+	product := router.Group("/api/products/:product")
+	product.GET("", h.product)
+	product.PATCH("", h.updateProduct)
+	product.DELETE("", h.archiveProduct)
+	product.POST("/motifs", h.createMotifs)
+	product.POST("/motifs/preview", h.previewMotifs)
+	product.POST("/stock", h.adjustStock)
+	motif := product.Group("/motifs/:motif")
+	motif.GET("", h.motif)
+	motif.PATCH("", h.updateMotif)
+	motif.DELETE("", h.archiveMotif)
+	motif.GET("/history", h.history)
+	motif.POST("/variants", h.saveVariant)
+	motif.PATCH("/variants/:variant", h.saveVariant)
+	motif.DELETE("/variants/:variant", h.deleteVariant)
+	router.GET("/api/photos/:photo", photoHandler(repo))
+	router.HEAD("/api/photos/:photo", photoHandler(repo))
+}
+
+func readProductForm(c *gin.Context) (CreateProductRequest, *inventoryPhoto, error) {
+	var input CreateProductRequest
+	photos, err := readInventoryForm(c, &input, 1)
+	if err != nil {
+		return input, nil, err
+	}
+	input.Name, err = inventoryName(input.Name)
+	if err != nil {
+		return input, nil, err
+	}
+	if input.Name == "" {
+		return input, nil, inventoryInputError("product name is required")
+	}
+	if input.Price <= 0 {
+		return input, nil, inventoryInputError("product price must be greater than zero")
+	}
+	if input.Price > maxInventoryValue {
+		return input, nil, inventoryInputError("Harga dasar melebihi batas.")
+	}
+	return input, photos[0], nil
+}
+
+func (h inventoryHTTP) product(c *gin.Context) {
+	id, ok := routeInventoryID(c, "product")
+	if !ok {
+		return
+	}
+	product, err := h.getProduct(c, id)
+	if err != nil {
+		inventoryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, product)
+}
+
+func (h inventoryHTTP) getProduct(c *gin.Context, id int) (Product, error) {
+	product, err := h.repo.FindProduct(c.Request.Context(), id)
+	if err != nil {
+		return Product{}, err
+	}
+	prepared, err := prepareProducts([]Product{product})
+	if err != nil {
+		return Product{}, err
+	}
+	return prepared[0], nil
+}
+
+func (h inventoryHTTP) updateProduct(c *gin.Context) {
+	id, ok := routeInventoryID(c, "product")
+	if !ok {
+		return
+	}
+	input, photo, err := readProductForm(c)
+	if err == nil {
+		err = h.repo.UpdateProduct(c.Request.Context(), id, input, photo)
+	}
+	sendInventoryNoContent(c, err)
+}
+
+func (h inventoryHTTP) archiveProduct(c *gin.Context) {
+	if id, ok := routeInventoryID(c, "product"); ok {
+		sendInventoryNoContent(c, h.repo.ArchiveProduct(c.Request.Context(), id))
+	}
+}
+
+func sendInventoryNoContent(c *gin.Context, err error) {
+	if err != nil {
+		inventoryError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

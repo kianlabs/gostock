@@ -1,5 +1,27 @@
+# Local data and credentials
 .env
-data/
+.env.*
+!.env.example
+/data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pepper
+*.pem
+*.key
+/uploads/
+/backups/
+
+# Build and test output
 node_modules/
 dist/
+/bin/
+/gostock
+/gostock.exe
+*.test
 *.log
+
+AGENTS.md

@@ -1,83 +1,75 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
 type Product struct {
-	ID     int     `json:"id"`
-	Name   string  `json:"name"`
-	Price  int     `json:"price"`
-	Motifs []Motif `json:"motifs"`
+	ID       int     `json:"id"`
+	Name     string  `json:"name"`
+	Price    int     `json:"price"`
+	ImageURL string  `json:"image_url,omitempty"`
+	Motifs   []Motif `json:"motifs"`
 }
 
 type Variant struct {
-	ID        int    `json:"id"`
-	Size      string `json:"size"`
-	Price     int    `json:"price"`
-	Stock     int    `json:"stock"`
-	Reserved  int    `json:"reserved"`
-	Available int    `json:"available"`
+	ID               int    `json:"id"`
+	Size             string `json:"size"`
+	Price            int    `json:"price"`
+	Stock            int    `json:"stock"`
+	Reserved         int    `json:"reserved"`
+	Available        int    `json:"available"`
+	UsesDefaultPrice bool   `json:"uses_default_price"`
 }
 
 type Motif struct {
-	ID       int       `json:"id"`
-	Name     string    `json:"name"`
-	ImageURL string    `json:"image_url"`
-	Variants []Variant `json:"variants"`
+	ID           int       `json:"id"`
+	Name         string    `json:"name"`
+	ImageURL     string    `json:"image_url"`
+	ThumbnailURL string    `json:"thumbnail_url,omitempty"`
+	Variants     []Variant `json:"variants"`
 }
 
-var products = []Product{
-	{
-		ID:    1,
-		Name:  "Virra Maxy",
-		Price: 70000,
-		Motifs: []Motif{
-			{
-				ID:   1,
-				Name: "Motif 01",
-				Variants: []Variant{
-					{ID: 1, Size: "M", Price: 70000, Stock: 2, Reserved: 0},
-					{ID: 2, Size: "L", Price: 70000, Stock: 3, Reserved: 1},
-					{ID: 3, Size: "XL", Price: 70000, Stock: 1, Reserved: 1},
-				},
-			},
-			{
-				ID:   2,
-				Name: "Motif 02",
-				Variants: []Variant{
-					{ID: 4, Size: "All size", Price: 70000, Stock: 1, Reserved: 0},
-					{ID: 5, Size: "JUMBO", Price: 80000, Stock: 2, Reserved: 0},
-				},
-			},
-		},
-	},
-	{
-		ID:    2,
-		Name:  "Nanda Maxy",
-		Price: 65000,
-	},
-	{
-		ID:    3,
-		Name:  "Many Piyama",
-		Price: 40000,
-	},
+type CreateProductRequest struct {
+	Name  string `json:"name"`
+	Price int    `json:"price"`
 }
 
-func productHandler(w http.ResponseWriter, r *http.Request) {
-	prepared, err := prepareProducts(products)
-	if err != nil {
-		log.Println("Gagal memproses produk", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+func productHandler(repo *ProductRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		products, err := repo.FindAll(c.Request.Context())
+		if err != nil {
+			log.Printf("failed to fetch products: %v", err)
+			http.Error(c.Writer, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		prepared, err := prepareProducts(products)
+		if err != nil {
+			log.Printf("failed to prepare products: %v", err)
+			http.Error(c.Writer, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		c.JSON(http.StatusOK, prepared)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(prepared)
-	if err != nil {
-		log.Println(err)
+}
+
+func createProductHandler(repo *ProductRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req, photo, err := readProductForm(c)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		product, err := repo.CreateProductWithPhoto(c.Request.Context(), req, photo)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, product)
 	}
 }
 
