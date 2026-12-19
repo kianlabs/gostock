@@ -228,7 +228,12 @@ func (h inventoryHTTP) history(c *gin.Context) {
 		}
 		before = value
 	}
-	history, err := h.repo.StockHistory(c.Request.Context(), productID, motifID, before)
+	filterType := c.Query("type")
+	if !oneOf(filterType, "", "masuk", "keep", "keluar", "koreksi", "rusak") {
+		inventoryError(c, inventoryInputError("Filter riwayat stok tidak valid."))
+		return
+	}
+	history, err := h.repo.StockHistory(c.Request.Context(), productID, motifID, before, filterType)
 	if err != nil {
 		inventoryError(c, err)
 		return

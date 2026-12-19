@@ -38,7 +38,7 @@ export function RestockScreen({ products, initialProductId, backLink, onSaved }:
       </header>
       <label className="mt-1 grid gap-0.5 text-sm text-muted-foreground">
         Model produk
-        <select className="h-11 w-full rounded-search bg-secondary px-3 text-foreground focus-visible:outline-ring" value={product?.id ?? ""} onChange={(event) => setProductId(Number(event.currentTarget.value))} disabled={products.length === 0}>
+        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => setProductId(Number(event.currentTarget.value))} disabled={products.length === 0}>
           {products.length === 0 && <option value="">Belum ada model</option>}
           {products.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
         </select>
@@ -88,7 +88,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
 
   return (
     <>
-      <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} className="mt-3 text-sm" />
+      <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} className="mt-3" />
       <div className="mt-6 flex justify-between px-3 text-xs">
         <p role="status">{filled.length} dari {entries.length} motif diisi</p>
         <p className="text-muted-foreground">Keep tetap aman</p>

@@ -68,8 +68,9 @@ type Order struct {
 
 type OrderDetail struct {
 	Order
-	Items  []OrderItem  `json:"items"`
-	Events []OrderEvent `json:"events"`
+	Items     []OrderItem  `json:"items"`
+	Events    []OrderEvent `json:"events"`
+	ServerNow int64        `json:"server_now"`
 }
 
 type OrderEvent struct {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -54,11 +56,14 @@ func oneOf(value string, options ...string) bool {
 }
 
 func (h orderHTTP) detail(c *gin.Context) {
-	id, ok := routeInventoryID(c, "order")
+	id, ok := routeEntityID(c, "order", "pesanan")
 	if !ok {
 		return
 	}
 	detail, err := h.repo.orderDetail(c.Request.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = inventoryNotFoundError("Pesanan tidak ditemukan.")
+	}
 	orderJSON(c, http.StatusOK, detail, err)
 }
 
@@ -89,7 +94,7 @@ func (h orderHTTP) create(c *gin.Context) {
 }
 
 func (h orderHTTP) action(c *gin.Context) {
-	id, ok := routeInventoryID(c, "order")
+	id, ok := routeEntityID(c, "order", "pesanan")
 	if !ok {
 		return
 	}
@@ -104,6 +109,9 @@ func (h orderHTTP) action(c *gin.Context) {
 		return
 	}
 	result, err := h.repo.changeOrder(c.Request.Context(), id, input, op, time.Now())
+	if errors.Is(err, sql.ErrNoRows) {
+		err = inventoryNotFoundError("Pesanan tidak ditemukan.")
+	}
 	orderJSON(c, http.StatusOK, result, err)
 }
 

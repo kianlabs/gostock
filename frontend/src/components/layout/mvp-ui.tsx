@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export const fieldClass = "min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
+export const fieldClass = "min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45";
 export const actionClass = "h-11 rounded-full px-4";
 export const panelClass = "rounded-motif bg-card p-4";
 

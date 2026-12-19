@@ -63,5 +63,14 @@ func TestMVPCustomerLifecycleAndPhoneDuplicates(t *testing.T) {
 			t.Fatalf("search %q returned %+v", query, page.Customers)
 		}
 	}
-	requireInventoryStatus(t, f.json(http.MethodGet, "/api/customers/99999", "", ""), http.StatusNotFound)
+	missing := f.json(http.MethodGet, "/api/customers/99999", "", "")
+	requireInventoryStatus(t, missing, http.StatusNotFound)
+	if !bytes.Contains(missing.Body.Bytes(), []byte("Pelanggan tidak ditemukan.")) {
+		t.Fatalf("unexpected 404 message for customer: %s", missing.Body.String())
+	}
+	invalid := f.json(http.MethodGet, "/api/customers/abc", "", "")
+	requireInventoryStatus(t, invalid, http.StatusBadRequest)
+	if !bytes.Contains(invalid.Body.Bytes(), []byte("ID pelanggan tidak valid.")) {
+		t.Fatalf("unexpected 400 message for customer: %s", invalid.Body.String())
+	}
 }

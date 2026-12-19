@@ -52,6 +52,9 @@ func connectSQLite(ctx context.Context, path, mode string, wal bool) (*sql.DB, e
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
 	options := url.Values{"mode": {mode}, "_pragma": {"foreign_keys(1)", "busy_timeout(5000)"}}
+	if mode == "rw" || mode == "rwc" {
+		options.Set("_txlock", "immediate")
+	}
 	if wal {
 		options.Add("_pragma", "journal_mode(WAL)")
 	}

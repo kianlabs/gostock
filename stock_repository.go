@@ -112,7 +112,7 @@ func insertMovement(ctx context.Context, tx *sql.Tx, before Variant, after int, 
 	return nil
 }
 
-func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID, before int) (StockHistory, error) {
+func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID, before int, filterType ...string) (StockHistory, error) {
 	var exists int
 	if err := r.db.QueryRowContext(ctx, "SELECT id FROM motifs WHERE id = ? AND product_id = ?", motifID, productID).Scan(&exists); err != nil {
 		return StockHistory{}, err
@@ -121,6 +121,20 @@ func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID
 		s.reserved_before, s.reserved_after, s.created_at, s.order_id
 		FROM variants v JOIN stock_movements s ON s.variant_id = v.id WHERE v.motif_id = ?`
 	args := []any{motifID}
+	if len(filterType) > 0 {
+		switch filterType[0] {
+		case "masuk":
+			query += " AND s.reason IN ('stok_awal', 'barang_masuk')"
+		case "keep":
+			query += " AND s.reason IN ('keep', 'batalkan_keep')"
+		case "keluar":
+			query += " AND s.reason IN ('serah_terima', 'rusak')"
+		case "koreksi":
+			query += " AND s.reason = 'koreksi'"
+		case "rusak":
+			query += " AND s.reason = 'rusak'"
+		}
+	}
 	if before > 0 {
 		query += " AND s.id < ?"
 		args = append(args, before)

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { inventoryRequest, InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, inventoryRequest, InventoryRequestError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -44,17 +44,21 @@ interface HistoryPage {
 
 const stockHistoryKey = ["stock-history"] as const;
 
-export function stockHistoryQueryKey(productId: number, motifId: number) {
-  return [...stockHistoryKey, productId, motifId] as const;
+export function stockHistoryQueryKey(productId: number, motifId: number, type = "") {
+  return [...stockHistoryKey, productId, motifId, type] as const;
 }
 
-export function fetchStockHistory(productId: number, motifId: number, before: number, signal: AbortSignal) {
+export function fetchStockHistory(productId: number, motifId: number, before: number, signal: AbortSignal, type = "") {
+  const params = new URLSearchParams();
+  if (before) params.set("before", String(before));
+  if (type && type !== "all") params.set("type", type);
+  const query = params.toString();
   const path = `/api/products/${productId}/motifs/${motifId}/history`;
-  return inventoryRequest<HistoryPage>(before ? `${path}?before=${before}` : path, { signal });
+  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
 }
 
 function newRequestKey() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return generateRequestKey();
 }
 
 function isStockConflict(error: unknown) {

@@ -106,8 +106,13 @@ func limitPhotoUploads(c *gin.Context) {
 
 var errPhotoBusy = errors.New("unggahan lain sedang diproses")
 
+type inventoryNotFoundError string
+
+func (e inventoryNotFoundError) Error() string { return string(e) }
+
 func inventoryError(c *gin.Context, err error) {
 	var input inventoryInputError
+	var notFound inventoryNotFoundError
 	var sizeError *http.MaxBytesError
 	switch {
 	case errors.As(err, &sizeError):
@@ -117,6 +122,8 @@ func inventoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unggahan lain sedang diproses. Coba lagi."})
 	case errors.As(err, &input):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.As(err, &notFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": notFound.Error()})
 	case errors.Is(err, sql.ErrNoRows):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan."})
 	case errors.Is(err, errInventoryConflict):
@@ -127,13 +134,17 @@ func inventoryError(c *gin.Context, err error) {
 	}
 }
 
-func routeInventoryID(c *gin.Context, name string) (int, bool) {
+func routeEntityID(c *gin.Context, name, label string) (int, bool) {
 	id, err := strconv.Atoi(c.Param(name))
 	if err != nil || id <= 0 {
-		inventoryError(c, inventoryInputError("ID barang tidak valid."))
+		inventoryError(c, inventoryInputError("ID "+label+" tidak valid."))
 		return 0, false
 	}
 	return id, true
+}
+
+func routeInventoryID(c *gin.Context, name string) (int, bool) {
+	return routeEntityID(c, name, "barang")
 }
 
 func requestOperation(c *gin.Context, scope string, data any, photos map[int]*inventoryPhoto) (inventoryOperation, error) {

@@ -302,3 +302,49 @@ func TestMVPOrderDefaultKeepDeadlineUsesNextWarehouseReview(t *testing.T) {
 		})
 	}
 }
+
+func TestOrderContextualErrorsServerNowAndHistoryFilter(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":3}]`)
+	variant := motif.Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Siti", Phone: "081234567899"})
+
+	missingOrder := f.json(http.MethodGet, "/api/orders/99999", "", "")
+	requireInventoryStatus(t, missingOrder, http.StatusNotFound)
+	if !bytes.Contains(missingOrder.Body.Bytes(), []byte("Pesanan tidak ditemukan.")) {
+		t.Fatalf("unexpected 404 message for order: %s", missingOrder.Body.String())
+	}
+	invalidOrder := f.json(http.MethodGet, "/api/orders/abc", "", "")
+	requireInventoryStatus(t, invalidOrder, http.StatusBadRequest)
+	if !bytes.Contains(invalidOrder.Body.Bytes(), []byte("ID pesanan tidak valid.")) {
+		t.Fatalf("unexpected 400 message for order: %s", invalidOrder.Body.String())
+	}
+	missingCustomerOrder := sendMVP(t, f, http.MethodPost, "/api/orders", "missing-customer", mvpOrderInput(99999, OrderSelection{VariantID: variant.ID, Quantity: 1}))
+	requireInventoryStatus(t, missingCustomerOrder, http.StatusNotFound)
+	if !bytes.Contains(missingCustomerOrder.Body.Bytes(), []byte("Pelanggan tidak ditemukan.")) {
+		t.Fatalf("unexpected 404 message for missing order customer: %s", missingCustomerOrder.Body.String())
+	}
+
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 1}), "server-now-order")
+	listRes := decodeInventoryResponse[OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
+	if listRes.ServerNow <= 0 {
+		t.Fatalf("missing server_now on GET /api/orders: %+v", listRes)
+	}
+	detailRes := decodeInventoryResponse[OrderDetail](t, f.json(http.MethodGet, fmt.Sprintf("/api/orders/%d", order.ID), "", ""))
+	if detailRes.ServerNow <= 0 {
+		t.Fatalf("missing server_now on GET /api/orders/:order: %+v", detailRes)
+	}
+	prepRes := decodeInventoryResponse[PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))
+	if prepRes.ServerNow <= 0 {
+		t.Fatalf("missing server_now on GET /api/orders/preparation: %+v", prepRes)
+	}
+
+	// Verify server-side stock history type filter.
+	histRes := decodeInventoryResponse[StockHistory](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d/history?type=keep", model, motif.ID), "", ""))
+	if len(histRes.Movements) != 1 || histRes.Movements[0].Reason != "keep" {
+		t.Fatalf("expected 1 keep movement, got %+v", histRes.Movements)
+	}
+	badHist := f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d/history?type=unknown", model, motif.ID), "", "")
+	requireInventoryStatus(t, badHist, http.StatusBadRequest)
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -152,11 +153,14 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 		c.JSON(http.StatusOK, gin.H{"customers": result, "next": next})
 	})
 	group.GET("/:customer", func(c *gin.Context) {
-		id, ok := routeInventoryID(c, "customer")
+		id, ok := routeEntityID(c, "customer", "pelanggan")
 		if !ok {
 			return
 		}
 		customer, err := repo.customer(c.Request.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = inventoryNotFoundError("Pelanggan tidak ditemukan.")
+		}
 		if err != nil {
 			inventoryError(c, err)
 			return
@@ -167,7 +171,7 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 		id, status := 0, http.StatusCreated
 		if c.Request.Method == http.MethodPatch {
 			var ok bool
-			id, ok = routeInventoryID(c, "customer")
+			id, ok = routeEntityID(c, "customer", "pelanggan")
 			if !ok {
 				return
 			}
@@ -183,6 +187,9 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 			return
 		}
 		customer, err := repo.saveCustomer(c.Request.Context(), id, input)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = inventoryNotFoundError("Pelanggan tidak ditemukan.")
+		}
 		if err != nil {
 			inventoryError(c, err)
 			return

@@ -74,7 +74,7 @@ export function MotifGalleryScreen({
       {summary && <GalleryStockSummary summary={summary} />}
 
       <div className={cn("grid grid-cols-[minmax(0,1fr)_44px] gap-2", summary ? "mt-[19px]" : "mt-4")}>
-        <CatalogSearch label="Cari motif" search={search} className="text-sm" />
+        <CatalogSearch label="Cari motif" search={search} />
         <Button
           aria-label="Filter motif"
           aria-controls={filterId}

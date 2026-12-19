@@ -27,6 +27,9 @@ func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, o
 			SELECT id,name,phone,?,?,?, ?,?,'keep',?,?,?,?,?,? FROM customers WHERE id=? RETURNING id`,
 			input.Owner, input.Channel, input.Address, input.ShippingFee, input.Notes, input.PaymentStatus, input.PaymentMethod,
 			keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return inventoryNotFoundError("Pelanggan tidak ditemukan.")
+		}
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
 		}

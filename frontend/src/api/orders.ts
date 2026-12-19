@@ -43,6 +43,7 @@ export interface Order extends Omit<OrderInput, "items" | "payment_status" | "ke
 export interface OrderDetail extends Order {
   items: OrderItem[];
   events: { kind: string; detail?: string; created_at: number }[];
+  server_now?: number;
 }
 export interface OrderAction {
   action: "pay" | "prepare" | "complete" | "cancel" | "add_items";
@@ -70,15 +71,15 @@ export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium",
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return inventoryRequest<{ orders: Order[]; next: number }>(`/api/orders?${params}`, { signal });
+  return inventoryRequest<{ orders: Order[]; next: number; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
-  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal });
+  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);
 }
 export function fetchPreparation(channel: string, before: number, signal?: AbortSignal) {
   const params = new URLSearchParams({ channel });
   if (before) params.set("before", String(before));
-  return inventoryRequest<{ orders: PreparationRow[]; next: number }>(`/api/orders/preparation?${params}`, { signal });
+  return inventoryRequest<{ orders: PreparationRow[]; next: number; server_now?: number }>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
 export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
   return inventoryRequest<{ id: number }>(path, {

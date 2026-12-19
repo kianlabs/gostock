@@ -18,6 +18,8 @@ export function formatPriceRange(motif: Motif, fallback: number) {
 }
 
 export function quantityValue(value: string) {
-  const number = Number(value);
-  return value !== "" && /^\d+$/.test(value) && Number.isSafeInteger(number) ? number : undefined;
+  const clean = value.trim();
+  if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(clean)) return undefined;
+  const number = Number(clean.replaceAll(".", ""));
+  return Number.isSafeInteger(number) && number >= 0 && number <= 2_000_000_000 ? number : undefined;
 }

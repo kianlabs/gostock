@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
 import type { Motif, Product, Variant } from "@/types/product";
@@ -22,6 +24,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const queryClient = useQueryClient();
   const [baseline, setBaseline] = useState(motif.variants);
   const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
   const [reason, setReason] = useState<StockReason>(initialDelta < 0 ? "koreksi" : "barang_masuk");
@@ -29,9 +32,12 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;
   const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
 
-  function reload() {
-    setBaseline(motif.variants);
-    setDraft(initialDraft(motif, 0));
+  async function reload() {
+    await queryClient.refetchQueries({ queryKey: productsQueryKey });
+    const latest = queryClient.getQueryData<Product[]>(productsQueryKey)
+      ?.find((item) => item.id === product.id)?.motifs.find((item) => item.id === motif.id) ?? motif;
+    setBaseline(latest.variants);
+    setDraft(initialDraft(latest, 0));
     mutation.reset();
   }
 
@@ -63,7 +69,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
         </ul>
         <label className="mt-3 grid gap-1 text-sm text-muted-foreground">
           Alasan perubahan
-          <select className="h-11 w-full rounded-search bg-secondary px-3 text-foreground focus-visible:outline-ring" value={reason} disabled={locked} onChange={(event) => {
+          <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={reason} disabled={locked} onChange={(event) => {
             setReason(event.currentTarget.value as StockReason);
             mutation.reset();
           }}>
@@ -96,9 +102,20 @@ function prepareStockAdjustment(variants: readonly Variant[], draft: Record<numb
   let total = 0;
   const changes: StockChange[] = [];
   for (const variant of variants) {
-    const quantity = quantityValue(draft[variant.id]);
-    if (quantity === undefined || quantity < variant.reserved || (quantity > maxStock && quantity !== variant.stock)) {
-      return { changes, total, error: `Stok ${variant.size} harus berupa bilangan bulat, minimal sebesar Keep (${variant.reserved}).` };
+    const raw = draft[variant.id]?.trim() ?? "";
+    const quantity = quantityValue(raw);
+    if (quantity === undefined) {
+      const numeric = Number(raw.replaceAll(".", ""));
+      if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw) && Number.isFinite(numeric) && numeric > maxStock) {
+        return { changes, total, error: `Stok ${variant.size} melebihi batas maksimal (${catalogNumber.format(maxStock)}).` };
+      }
+      return { changes, total, error: `Stok ${variant.size} harus berupa bilangan bulat nonnegatif.` };
+    }
+    if (quantity < variant.reserved) {
+      return { changes, total, error: `Stok ${variant.size} minimal sebesar Keep (${variant.reserved}).` };
+    }
+    if (quantity > maxStock && quantity !== variant.stock) {
+      return { changes, total, error: `Stok ${variant.size} melebihi batas maksimal (${catalogNumber.format(maxStock)}).` };
     }
     total += quantity;
     const delta = quantity - variant.stock;

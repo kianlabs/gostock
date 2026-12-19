@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { InventorySheet } from "./stock-sheet";
 import { inventoryInteger, maxSizesPerMotif, normalizeSize, sameSize, standardSizes, toggleSize } from "./motif-draft";
 
-export const motifInputClass = "h-11 min-w-0 w-full rounded-search border border-transparent bg-secondary px-3 text-sm placeholder:text-muted-foreground outline-none focus-visible:border-ring aria-invalid:border-destructive";
+export const motifInputClass = "h-11 min-w-0 w-full rounded-search border border-transparent bg-secondary px-3 text-base placeholder:text-muted-foreground outline-none focus-visible:border-ring aria-invalid:border-destructive disabled:opacity-45";
 export const motifActionClass = "h-11 rounded-full px-4";
 
 export function MotifPoster({ file, url, className, placeholder }: { file?: File; url?: string; className?: string; placeholder?: ReactNode }) {

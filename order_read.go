@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
@@ -33,8 +34,9 @@ type OrderFilter struct {
 }
 
 type OrderPage struct {
-	Orders []Order `json:"orders"`
-	Next   int     `json:"next"`
+	Orders    []Order `json:"orders"`
+	Next      int     `json:"next"`
+	ServerNow int64   `json:"server_now"`
 }
 
 func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (OrderPage, error) {
@@ -61,8 +63,6 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 		add("o.status IN ('keep','prepared')")
 	case "expiring":
 		add("o.status IN ('keep','prepared') AND o.keep_until<=?", f.Now+2*3600)
-	case "preparation":
-		add("o.status IN ('keep','prepared')")
 	case "":
 	default:
 		add("o.status=?", f.Status)
@@ -85,7 +85,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
 	}
 	defer rows.Close()
-	page := OrderPage{Orders: []Order{}}
+	page := OrderPage{Orders: []Order{}, ServerNow: f.Now}
 	for rows.Next() {
 		order, err := scanOrder(rows)
 		if err != nil {
@@ -101,7 +101,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 }
 
 func (r *ProductRepository) orderDetail(ctx context.Context, id int) (OrderDetail, error) {
-	detail := OrderDetail{Items: []OrderItem{}, Events: []OrderEvent{}}
+	detail := OrderDetail{Items: []OrderItem{}, Events: []OrderEvent{}, ServerNow: time.Now().Unix()}
 	err := r.transact(ctx, func(tx *sql.Tx) error {
 		var err error
 		detail.Order, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderColumns+" FROM orders o WHERE o.id=?", id))
@@ -158,8 +158,9 @@ type PreparationOrder struct {
 }
 
 type PreparationPage struct {
-	Orders []PreparationOrder `json:"orders"`
-	Next   int                `json:"next"`
+	Orders    []PreparationOrder `json:"orders"`
+	Next      int                `json:"next"`
+	ServerNow int64              `json:"server_now"`
 }
 
 func (r *ProductRepository) preparation(ctx context.Context, channel string, before int) (PreparationPage, error) {
@@ -176,7 +177,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, bef
 		return PreparationPage{}, err
 	}
 	defer rows.Close()
-	page := PreparationPage{Orders: []PreparationOrder{}}
+	page := PreparationPage{Orders: []PreparationOrder{}, ServerNow: time.Now().Unix()}
 	for rows.Next() {
 		var order PreparationOrder
 		var item OrderItem

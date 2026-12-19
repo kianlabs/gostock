@@ -50,9 +50,10 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
 
     const cleanName = name.trim();
     const amount = parsePrice(price);
+    const priceError = validatePriceError(price, amount);
     const nextErrors = {
       name: cleanName ? undefined : "Masukkan nama model.",
-      price: amount === undefined ? "Masukkan harga dasar dalam rupiah, lebih dari nol." : undefined,
+      price: priceError,
     };
     setErrors(nextErrors);
     if (nextErrors.name) nameRef.current?.focus();
@@ -126,4 +127,16 @@ function parsePrice(text: string) {
   if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(value)) return;
   const amount = Number(value.replaceAll(".", ""));
   if (Number.isSafeInteger(amount) && amount > 0 && amount <= 2_000_000_000) return amount;
+}
+
+function validatePriceError(text: string, parsed: number | undefined): string | undefined {
+  if (parsed !== undefined) return undefined;
+  const value = text.trim();
+  if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(value)) {
+    const amount = Number(value.replaceAll(".", ""));
+    if (Number.isFinite(amount) && amount > 2_000_000_000) {
+      return "Harga dasar maksimal Rp2.000.000.000.";
+    }
+  }
+  return "Masukkan harga dasar dalam rupiah, lebih dari nol.";
 }

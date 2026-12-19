@@ -46,11 +46,16 @@ go run .
 ```
 
 Secara bawaan server berjalan di `127.0.0.1:8080`. Buka alamat
-tersebut di browser, lalu buat PIN admin pertama kali dari terminal:
+tersebut di browser, lalu buat PIN admin pertama kali dari terminal dengan input tersembunyi melalui `stdin` (dua baris: PIN dan konfirmasi PIN, tidak direkam ke histori shell):
 
 ```sh
-go run . pin init
+read -r -s -p "PIN baru (6 digit): " p1; echo
+read -r -s -p "Konfirmasi PIN: " p2; echo
+printf '%s\n%s\n' "$p1" "$p2" | go run . pin init
+unset p1 p2
 ```
+
+Untuk pemulihan apabila PIN terlupa atau `admin-pin.pepper` hilang, ganti `pin init` dengan `pin reset`. Pastikan tidak ada terminal lain yang mencatat variabel shell tersebut, dan simpan cadangan `admin-pin.pepper` secara **terenkripsi dan terpisah** dari backup database SQLite.
 
 ## Konfigurasi
 

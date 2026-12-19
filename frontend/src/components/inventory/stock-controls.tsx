@@ -54,7 +54,7 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
           disabled={disabled}
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
-          className={cn("h-11 w-10 min-w-0 rounded-lg bg-transparent text-center text-sm font-semibold tabular-nums focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
+          className={cn("h-11 w-11 min-w-11 rounded-lg bg-transparent text-center text-base font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive disabled:opacity-45", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
         />
       </div>
       <Button type="button" size="icon" className="size-11 rounded-full" aria-label={`Tambah ${label}`} disabled={disabled || quantity >= max} onClick={() => onChange(String(Math.min(max, quantity + 1)))}>

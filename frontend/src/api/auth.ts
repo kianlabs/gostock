@@ -1,3 +1,5 @@
+import { combineSignals } from "./inventory";
+
 export interface AuthSession {
   configured: boolean;
   authenticated: boolean;
@@ -28,7 +30,7 @@ async function authRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
     response = await fetch(`/api/auth/${path}`, {
       cache: "no-store",
       ...init,
-      signal: init.signal ?? AbortSignal.timeout(15_000),
+      signal: combineSignals(init.signal, 15_000),
     });
   } catch (error) {
     if (init.signal?.aborted) throw error;

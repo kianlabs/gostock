@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, InventoryRequestError } from "@/api/inventory";
 import { dashboardKey } from "@/api/dashboard";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
@@ -30,14 +30,20 @@ export function useOrderWrite(onSaved?: (id: number) => void) {
     onError: (error) => {
       if (rejectedRequest(error)) {
         pending.current = undefined;
-        if (error instanceof InventoryRequestError && error.status === 409) void query.invalidateQueries({ queryKey: productsQueryKey });
+        if (error instanceof InventoryRequestError && error.status === 409) {
+          void Promise.all([
+            query.invalidateQueries({ queryKey: productsQueryKey }),
+            query.invalidateQueries({ queryKey: ordersKey }),
+            query.invalidateQueries({ queryKey: dashboardKey }),
+          ]);
+        }
       }
     },
     onSettled: () => { sending.current = false; },
   });
   function send(path: string, body: OrderInput | OrderAction) {
     if (sending.current) return;
-    const request = pending.current ?? { path, body, key: crypto.randomUUID() };
+    const request = pending.current ?? { path, body, key: generateRequestKey() };
     pending.current = request;
     sending.current = true;
     mutation.mutate(request);

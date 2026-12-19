@@ -1,17 +1,12 @@
+import { inventoryRequest, InventoryRequestError } from "./inventory";
 import type { Product } from "@/types/product";
 
 export const productsQueryKey = ["products"] as const;
 
 export class ProductValidationError extends Error {}
 
-export async function fetchProducts(): Promise<Product[]> {
-  const response = await fetch("/api/products");
-  if (response.status === 401) window.dispatchEvent(new Event("gostock:session-expired"));
-  if (!response.ok) {
-    throw new Error(`Failed to fetch products: ${response.status}`);
-  }
-  const products: Product[] = await response.json();
-  return products;
+export function fetchProducts(signal?: AbortSignal): Promise<Product[]> {
+  return inventoryRequest<Product[]>("/api/products", { signal }, 15_000);
 }
 
 export interface ProductInput {
@@ -34,23 +29,21 @@ export function productForm({ name, price, photo }: ProductInput): Pick<RequestI
 }
 
 export async function createProduct(input: ProductInput): Promise<Product> {
-  const response = await fetch("/api/products", {
-    method: "POST",
-    ...productForm(input),
-    signal: AbortSignal.timeout(input.photo ? 90_000 : 15_000),
-  });
-
-  if (response.status === 401) window.dispatchEvent(new Event("gostock:session-expired"));
-  if (response.status === 400 || response.status === 413 || response.status === 503) {
-    const body = await response.json().catch(() => null);
-    const error = body?.error;
-    if (error === "product name is required") throw new ProductValidationError("Nama model wajib diisi.");
-    if (error === "product price must be greater than zero") throw new ProductValidationError("Harga dasar harus lebih dari nol.");
-    throw new ProductValidationError(typeof error === "string" ? error : "Periksa kembali isian model.");
+  let product: Product;
+  try {
+    product = await inventoryRequest<Product>(
+      "/api/products",
+      { method: "POST", ...productForm(input) },
+      input.photo ? 90_000 : 15_000,
+    );
+  } catch (error) {
+    if (error instanceof InventoryRequestError && (error.status === 400 || error.status === 413 || error.status === 503)) {
+      if (error.message === "product name is required") throw new ProductValidationError("Nama model wajib diisi.");
+      if (error.message === "product price must be greater than zero") throw new ProductValidationError("Harga dasar harus lebih dari nol.");
+      throw new ProductValidationError(error.message || "Periksa kembali isian model.");
+    }
+    throw error;
   }
-
-  if (response.status !== 201) throw new Error(`Create product returned ${response.status}`);
-  const product: Product = await response.json();
   if (!Number.isSafeInteger(product?.id) || product.id <= 0 ||
     product.name !== input.name || product.price !== input.price || !Array.isArray(product.motifs)) {
     throw new Error("Invalid create product response");
