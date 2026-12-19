@@ -1,0 +1,160 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxOrderItems = 200
+	maxOrderTotal = int64(9_007_199_254_740_991)
+)
+
+var warehouseTime = time.FixedZone("WIB", 7*60*60)
+
+type OrderSelection struct {
+	VariantID int `json:"variant_id"`
+	Quantity  int `json:"quantity"`
+}
+
+type OrderInput struct {
+	CustomerID    int              `json:"customer_id"`
+	Owner         string           `json:"owner"`
+	Channel       string           `json:"channel"`
+	Address       string           `json:"delivery_address"`
+	ShippingFee   int              `json:"shipping_fee"`
+	Notes         string           `json:"notes"`
+	PaymentStatus string           `json:"payment_status"`
+	PaymentMethod string           `json:"payment_method"`
+	KeepUntil     int64            `json:"keep_until"`
+	FulfillmentAt int64            `json:"fulfillment_at"`
+	Items         []OrderSelection `json:"items"`
+}
+
+type OrderItem struct {
+	ID        int    `json:"id"`
+	VariantID int    `json:"variant_id"`
+	ModelName string `json:"model_name"`
+	MotifName string `json:"motif_name"`
+	Size      string `json:"size"`
+	Quantity  int    `json:"quantity"`
+	UnitPrice int64  `json:"unit_price"`
+	PhotoURL  string `json:"photo_url"`
+}
+
+type Order struct {
+	ID            int    `json:"id"`
+	CustomerID    int    `json:"customer_id"`
+	CustomerName  string `json:"customer_name"`
+	CustomerPhone string `json:"customer_phone"`
+	Owner         string `json:"owner"`
+	Channel       string `json:"channel"`
+	Address       string `json:"delivery_address"`
+	ShippingFee   int64  `json:"shipping_fee"`
+	Notes         string `json:"notes"`
+	Status        string `json:"status"`
+	PaymentStatus string `json:"payment_status"`
+	PaymentMethod string `json:"payment_method"`
+	Subtotal      int64  `json:"subtotal"`
+	Quantity      int64  `json:"quantity"`
+	PhotoURL      string `json:"photo_url"`
+	KeepUntil     int64  `json:"keep_until"`
+	FulfillmentAt int64  `json:"fulfillment_at"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
+}
+
+type OrderDetail struct {
+	Order
+	Items  []OrderItem  `json:"items"`
+	Events []OrderEvent `json:"events"`
+}
+
+type OrderEvent struct {
+	Detail    string `json:"detail,omitempty"`
+	Kind      string `json:"kind"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type OrderAction struct {
+	Reason          string           `json:"reason,omitempty"`
+	Action          string           `json:"action"`
+	RefundConfirmed bool             `json:"refund_confirmed"`
+	PaymentMethod   string           `json:"payment_method"`
+	Items           []OrderSelection `json:"items"`
+	PaidConfirmed   bool             `json:"paid_confirmed"`
+}
+
+type OrderReceipt struct {
+	ID int `json:"id"`
+}
+
+func validateOrderItems(selections []OrderSelection) error {
+	if len(selections) == 0 || len(selections) > maxOrderItems {
+		return inventoryInputError("Pilih antara 1 dan 200 ukuran pesanan.")
+	}
+	seen := make(map[int]bool, len(selections))
+	for _, entry := range selections {
+		if entry.VariantID <= 0 || entry.Quantity <= 0 || entry.Quantity > maxInventoryValue || seen[entry.VariantID] {
+			return inventoryInputError("Ukuran duplikat atau jumlah pesanan tidak valid.")
+		}
+		seen[entry.VariantID] = true
+	}
+	return nil
+}
+
+func validPaymentMethod(method string) bool { return method == "cash" || method == "transfer" }
+
+func validateOrder(input *OrderInput) error {
+	input.Address = strings.TrimSpace(input.Address)
+	input.Notes = strings.TrimSpace(input.Notes)
+	if input.CustomerID <= 0 || (input.Owner != "Kyan" && input.Owner != "Mama") {
+		return inventoryInputError("Pilih pelanggan dan pencatat pesanan.")
+	}
+	switch input.Channel {
+	case "btc":
+		input.Address, input.ShippingFee = "", 0
+	case "courier", "direct":
+		if input.Address == "" {
+			return inventoryInputError("Alamat penerimaan wajib diisi.")
+		}
+	default:
+		return inventoryInputError("Pilih cara penerimaan.")
+	}
+	if input.ShippingFee < 0 || input.ShippingFee > maxInventoryValue || utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
+		return inventoryInputError("Ongkir, alamat, atau catatan tidak valid.")
+	}
+	if (input.PaymentStatus != "paid" && input.PaymentStatus != "unpaid") || !validPaymentMethod(input.PaymentMethod) {
+		return inventoryInputError("Pilih status dan metode pembayaran.")
+	}
+	return validateOrderItems(input.Items)
+}
+
+// 15:00 WIB is the next review point. Expiry changes the display, not the reservation.
+func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
+	keep, fulfillment := input.KeepUntil, input.FulfillmentAt
+	local := now.In(warehouseTime)
+	review := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, warehouseTime)
+	if !review.After(now) {
+		review = review.AddDate(0, 0, 1)
+	}
+	if keep == 0 {
+		keep = review.Unix()
+	}
+	if keep <= now.Unix() || keep > now.Add(24*time.Hour).Unix() {
+		return 0, 0, inventoryInputError("Batas keep harus dalam 24 jam ke depan.")
+	}
+	if fulfillment == 0 {
+		fulfillment = keep
+	}
+	if fulfillment < now.Unix()-60 || fulfillment > now.AddDate(1, 0, 0).Unix() {
+		return 0, 0, inventoryInputError("Jadwal penerimaan tidak valid.")
+	}
+	return keep, fulfillment, nil
+}
+
+func orderConflict(message string) error {
+	return fmt.Errorf("%w: %s", errInventoryConflict, message)
+}

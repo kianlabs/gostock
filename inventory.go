@@ -42,6 +42,7 @@ type StockRequest struct {
 }
 
 type StockMovement struct {
+	OrderID        *int   `json:"order_id,omitempty"`
 	ID             int    `json:"id"`
 	VariantID      int    `json:"variant_id"`
 	Size           string `json:"size"`

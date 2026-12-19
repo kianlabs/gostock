@@ -172,7 +172,8 @@ func deleteUnusedPhoto(ctx context.Context, tx *sql.Tx, photoID sql.NullString) 
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM inventory_photos WHERE id = ?
 		AND NOT EXISTS (SELECT 1 FROM motifs WHERE photo_id = ?)
-		AND NOT EXISTS (SELECT 1 FROM products WHERE photo_id = ?)`, photoID.String, photoID.String, photoID.String)
+		AND NOT EXISTS (SELECT 1 FROM products WHERE photo_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM order_items WHERE photo_id = ?)`, photoID.String, photoID.String, photoID.String, photoID.String)
 	if err != nil {
 		return fmt.Errorf("delete unused photo: %w", err)
 	}

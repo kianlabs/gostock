@@ -118,7 +118,7 @@ func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID
 		return StockHistory{}, err
 	}
 	query := `SELECT s.id, s.variant_id, s.size, s.reason, s.physical_before, s.physical_after,
-		s.reserved_before, s.reserved_after, s.created_at
+		s.reserved_before, s.reserved_after, s.created_at, s.order_id
 		FROM variants v JOIN stock_movements s ON s.variant_id = v.id WHERE v.motif_id = ?`
 	args := []any{motifID}
 	if before > 0 {
@@ -136,7 +136,7 @@ func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID
 	for rows.Next() {
 		var entry StockMovement
 		err := rows.Scan(&entry.ID, &entry.VariantID, &entry.Size, &entry.Reason, &entry.PhysicalBefore,
-			&entry.PhysicalAfter, &entry.ReservedBefore, &entry.ReservedAfter, &entry.CreatedAt)
+			&entry.PhysicalAfter, &entry.ReservedBefore, &entry.ReservedAfter, &entry.CreatedAt, &entry.OrderID)
 		if err != nil {
 			return StockHistory{}, fmt.Errorf("read stock history: %w", err)
 		}
