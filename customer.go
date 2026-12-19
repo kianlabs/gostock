@@ -1,0 +1,205 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+)
+
+type CustomerInput struct {
+	Name    string `json:"name"`
+	Phone   string `json:"phone"`
+	Address string `json:"address"`
+	Notes   string `json:"notes"`
+}
+
+type Customer struct {
+	ID int `json:"id"`
+	CustomerInput
+}
+
+func phoneDigits(raw string) (string, bool) {
+	var result strings.Builder
+	for i, c := range strings.TrimSpace(raw) {
+		switch {
+		case c >= '0' && c <= '9':
+			result.WriteRune(c)
+		case c == '+' && i == 0, c == ' ', c == '-', c == '(', c == ')', c == '.':
+		default:
+			return "", false
+		}
+	}
+	return result.String(), true
+}
+
+func normalizePhone(raw string) (string, error) {
+	number, ok := phoneDigits(raw)
+	if ok {
+		switch {
+		case strings.HasPrefix(number, "00"):
+			number = number[2:]
+		case strings.HasPrefix(number, "0"):
+			number = "62" + number[1:]
+		case strings.HasPrefix(number, "8") && !strings.HasPrefix(strings.TrimSpace(raw), "+"):
+			number = "62" + number
+		}
+		if len(number) >= 8 && len(number) <= 15 && number[0] != '0' &&
+			(!strings.HasPrefix(number, "62") || (len(number) >= 10 && number[2] != '0')) {
+			return number, nil
+		}
+	}
+	return "", inventoryInputError("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…")
+}
+
+func validateCustomer(input CustomerInput) (CustomerInput, error) {
+	input.Name = strings.Join(strings.Fields(input.Name), " ")
+	input.Address = strings.TrimSpace(input.Address)
+	input.Notes = strings.TrimSpace(input.Notes)
+	if input.Name == "" || utf8.RuneCountInString(input.Name) > 120 ||
+		utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
+		return input, inventoryInputError("Nama wajib diisi (maks. 120 karakter). Alamat dan catatan maks. 500 karakter.")
+	}
+	phone, err := normalizePhone(input.Phone)
+	input.Phone = phone
+	return input, err
+}
+
+func (r *ProductRepository) customers(ctx context.Context, search string, after int) ([]Customer, error) {
+	digits, _ := phoneDigits(search)
+	if strings.HasPrefix(digits, "0") && !strings.HasPrefix(digits, "00") {
+		digits = "62" + digits[1:]
+	} else {
+		digits = strings.TrimPrefix(digits, "00")
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, phone, address, notes FROM customers
+		WHERE id > ? AND (instr(lower(name), lower(?)) > 0 OR (? != '' AND instr(phone, ?) > 0))
+		ORDER BY id LIMIT 51`, after, search, digits, digits)
+	if err != nil {
+		return nil, fmt.Errorf("list customers: %w", err)
+	}
+	defer rows.Close()
+	result := []Customer{}
+	for rows.Next() {
+		var customer Customer
+		if err := rows.Scan(&customer.ID, &customer.Name, &customer.Phone, &customer.Address, &customer.Notes); err != nil {
+			return nil, err
+		}
+		result = append(result, customer)
+	}
+	return result, rows.Err()
+}
+
+func (r *ProductRepository) customer(ctx context.Context, id int) (Customer, error) {
+	var customer Customer
+	err := r.db.QueryRowContext(ctx, "SELECT id, name, phone, address, notes FROM customers WHERE id = ?", id).
+		Scan(&customer.ID, &customer.Name, &customer.Phone, &customer.Address, &customer.Notes)
+	return customer, err
+}
+
+func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input CustomerInput) (Customer, error) {
+	var result Customer
+	err := r.transact(ctx, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE phone = ? AND id <> ?)", input.Phone, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("%w: nomor WhatsApp sudah terdaftar", errInventoryConflict)
+		}
+		if id == 0 {
+			err := tx.QueryRowContext(ctx, `INSERT INTO customers(name, phone, address, notes) VALUES (?, ?, ?, ?) RETURNING id`,
+				input.Name, input.Phone, input.Address, input.Notes).Scan(&id)
+			if err != nil {
+				return fmt.Errorf("insert customer: %w", err)
+			}
+		} else {
+			if err := tx.QueryRowContext(ctx, `UPDATE customers SET name=?, phone=?, address=?, notes=? WHERE id=? RETURNING id`,
+				input.Name, input.Phone, input.Address, input.Notes, id).Scan(&id); err != nil {
+				return err
+			}
+		}
+		result = Customer{ID: id, CustomerInput: input}
+		return nil
+	})
+	return result, err
+}
+
+func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
+	group := router.Group("/api/customers")
+	group.GET("", func(c *gin.Context) {
+		search := strings.TrimSpace(c.Query("q"))
+		after, err := queryCursor(c.Query("after"))
+		if err != nil || utf8.RuneCountInString(search) > 120 {
+			inventoryError(c, inventoryInputError("Pencarian pelanggan tidak valid."))
+			return
+		}
+		result, err := repo.customers(c.Request.Context(), search, after)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		next := 0
+		if len(result) > 50 {
+			result = result[:50]
+			next = result[49].ID
+		}
+		c.JSON(http.StatusOK, gin.H{"customers": result, "next": next})
+	})
+	group.GET("/:customer", func(c *gin.Context) {
+		id, ok := routeInventoryID(c, "customer")
+		if !ok {
+			return
+		}
+		customer, err := repo.customer(c.Request.Context(), id)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, customer)
+	})
+	save := func(c *gin.Context) {
+		id, status := 0, http.StatusCreated
+		if c.Request.Method == http.MethodPatch {
+			var ok bool
+			id, ok = routeInventoryID(c, "customer")
+			if !ok {
+				return
+			}
+			status = http.StatusOK
+		}
+		var input CustomerInput
+		err := readJSON(c, &input)
+		if err == nil {
+			input, err = validateCustomer(input)
+		}
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		customer, err := repo.saveCustomer(c.Request.Context(), id, input)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		c.JSON(status, customer)
+	}
+	group.POST("", save)
+	group.PATCH("/:customer", save)
+}
+
+func queryCursor(raw string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id < 1 {
+		return 0, inventoryInputError("Posisi halaman tidak valid.")
+	}
+	return id, nil
+}

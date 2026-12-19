@@ -1,0 +1,67 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func sendMVP(t *testing.T, f inventoryFixture, method, path, key string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sendInventoryRequest(f.router, method, path, "application/json", key, bytes.NewReader(encoded))
+}
+
+func createMVPCustomer(t *testing.T, f inventoryFixture, input CustomerInput) Customer {
+	t.Helper()
+	response := sendMVP(t, f, http.MethodPost, "/api/customers", "", input)
+	requireInventoryStatus(t, response, http.StatusCreated)
+	return decodeInventoryResponse[Customer](t, response)
+}
+
+func TestMVPCustomerLifecycleAndPhoneDuplicates(t *testing.T) {
+	f := newInventoryFixture(t)
+	customer := createMVPCustomer(t, f, CustomerInput{
+		Name: "  Pelanggan  Uji ", Phone: "(0812) 3456-7890", Address: " Alamat uji ", Notes: " Catatan uji ",
+	})
+	want := Customer{ID: customer.ID, CustomerInput: CustomerInput{
+		Name: "Pelanggan Uji", Phone: "6281234567890", Address: "Alamat uji", Notes: "Catatan uji",
+	}}
+	if customer.ID <= 0 || customer != want {
+		t.Fatalf("created customer = %+v, want %+v", customer, want)
+	}
+	for _, phone := range []string{"+62 812 3456 7890", "0062-812-3456-7890", "81234567890"} {
+		response := sendMVP(t, f, http.MethodPost, "/api/customers", "", CustomerInput{Name: "Duplikat", Phone: phone})
+		requireInventoryStatus(t, response, http.StatusConflict)
+	}
+	createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan Lain", Phone: "+6281234567891"})
+	f.count("SELECT COUNT(*) FROM customers", 2)
+
+	path := fmt.Sprintf("/api/customers/%d", customer.ID)
+	duplicateEdit := sendMVP(t, f, http.MethodPatch, path, "", CustomerInput{Name: "Nama rusak", Phone: "081234567891"})
+	requireInventoryStatus(t, duplicateEdit, http.StatusConflict)
+	invalidEdit := sendMVP(t, f, http.MethodPatch, path, "", CustomerInput{Name: "Pelanggan Uji", Phone: "+{0812}raw"})
+	requireInventoryStatus(t, invalidEdit, http.StatusBadRequest)
+	stored := decodeInventoryResponse[Customer](t, f.json(http.MethodGet, path, "", ""))
+	if stored != want {
+		t.Fatalf("failed edit changed record: %+v", stored)
+	}
+
+	updated := CustomerInput{Name: "Pelanggan Diperbarui", Phone: "081299887766", Notes: "Baru"}
+	requireInventoryStatus(t, sendMVP(t, f, http.MethodPatch, path, "", updated), http.StatusOK)
+	for _, query := range []string{"diperbarui", "08129988", "%2B62-812-9988"} {
+		response := f.json(http.MethodGet, "/api/customers?q="+query, "", "")
+		requireInventoryStatus(t, response, http.StatusOK)
+		page := decodeInventoryResponse[struct{ Customers []Customer }](t, response)
+		if len(page.Customers) != 1 || page.Customers[0].ID != customer.ID || page.Customers[0].Phone != "6281299887766" {
+			t.Fatalf("search %q returned %+v", query, page.Customers)
+		}
+	}
+	requireInventoryStatus(t, f.json(http.MethodGet, "/api/customers/99999", "", ""), http.StatusNotFound)
+}

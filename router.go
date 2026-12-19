@@ -28,6 +28,7 @@ func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 	router.POST("/api/products", createProductHandler(repo))
 
 	registerInventoryRoutes(router, repo)
+	registerCustomerRoutes(router, repo)
 
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false
