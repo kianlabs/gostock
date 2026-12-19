@@ -1,0 +1,46 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { customerKey, saveCustomer, type Customer, type CustomerInput } from "@/api/customers";
+import { Button } from "@/components/ui/button";
+import { ActionBar, actionClass, Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
+
+export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
+  customer?: Customer;
+  onSaved: (customer: Customer) => void;
+  fixedSubmit?: boolean;
+}) {
+  const [draft, setDraft] = useState<CustomerInput>(customer ?? { name: "", phone: "", address: "", notes: "" });
+  const query = useQueryClient();
+  const sending = useRef(false);
+  const mutation = useMutation({
+    mutationFn: (input: CustomerInput) => saveCustomer(input, customer?.id),
+    onSuccess: (saved) => {
+      query.setQueryData([...customerKey, saved.id], saved);
+      void query.invalidateQueries({ queryKey: customerKey });
+      onSaved(saved);
+    },
+    onSettled: () => { sending.current = false; },
+  });
+  const update = (field: keyof CustomerInput, value: string) => setDraft((previous) => ({ ...previous, [field]: value }));
+
+  const submit = <Button type="submit" className={`w-full ${actionClass}`} disabled={mutation.isPending}>
+    {mutation.isPending ? "Menyimpan…" : "Simpan pelanggan"}
+  </Button>;
+  return <form className="grid gap-4" onSubmit={(event) => {
+    event.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
+    mutation.mutate(draft);
+  }}>
+    <Field label="Nama pelanggan"><input autoComplete="name" className={fieldClass} maxLength={120} value={draft.name} required
+      onChange={(event) => update("name", event.currentTarget.value)} /></Field>
+    <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} required
+      placeholder="08… atau +62…" onChange={(event) => update("phone", event.currentTarget.value)} /></Field>
+    <Field label="Alamat (opsional)"><textarea autoComplete="street-address" className={fieldClass} rows={2} maxLength={500} value={draft.address}
+      onChange={(event) => update("address", event.currentTarget.value)} /></Field>
+    <Field label="Catatan (opsional)"><textarea className={fieldClass} rows={2} maxLength={500} value={draft.notes}
+      onChange={(event) => update("notes", event.currentTarget.value)} /></Field>
+    <Feedback error={mutation.error} />
+    {fixedSubmit ? <ActionBar>{submit}</ActionBar> : submit}
+  </form>;
+}

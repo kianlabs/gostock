@@ -1,0 +1,115 @@
+import { useState } from "react";
+import { catalogNumber } from "@/components/catalog/catalog-format";
+import { Button } from "@/components/ui/button";
+import type { Motif, Product, Variant } from "@/types/product";
+import { StockMotifHeader, StockMutationError, StockQuantity } from "./stock-controls";
+import { formatPriceRange, quantityValue } from "./stock-data";
+import { maxStock, stockReasons, useStockMutation, type StockChange, type StockReason } from "./stock-api";
+import { InventorySheet } from "./stock-sheet";
+
+function initialDraft(motif: Motif, initialDelta: number) {
+  const delta = motif.variants.length === 1 ? initialDelta : 0;
+  return Object.fromEntries(motif.variants.map((variant) => [
+    variant.id,
+    String(delta ? Math.min(maxStock, Math.max(variant.reserved, variant.stock + delta)) : variant.stock),
+  ]));
+}
+
+export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, onSaved }: {
+  product: Product;
+  motif: Motif;
+  initialDelta?: number;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [baseline, setBaseline] = useState(motif.variants);
+  const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
+  const [reason, setReason] = useState<StockReason>(initialDelta < 0 ? "koreksi" : "barang_masuk");
+  const mutation = useStockMutation(product.id, (count) => onSaved(`Stok ${count} ukuran berhasil diperbarui.`));
+  const locked = mutation.pending || mutation.uncertain || mutation.conflict;
+  const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
+
+  function reload() {
+    setBaseline(motif.variants);
+    setDraft(initialDraft(motif, 0));
+    mutation.reset();
+  }
+
+  return (
+    <InventorySheet title="Atur stok" onClose={onClose} dismissible={!mutation.pending}>
+      <form className="mt-7" aria-busy={mutation.pending} onSubmit={(event) => {
+        event.preventDefault();
+        if (mutation.uncertain) mutation.retry();
+        else if (!error && !mutation.conflict) mutation.save({ reason, changes });
+      }}>
+        <div className="px-3"><StockMotifHeader motif={motif} modelName={product.name} description={formatPriceRange(motif, product.price)} /></div>
+        <p className="mb-2 text-right text-sm text-muted-foreground">Ubah jumlah fisik</p>
+        <ul className="divide-y divide-border overflow-hidden rounded-search bg-secondary">
+          {baseline.map((variant) => (
+            <li key={variant.id} className="flex min-h-[69px] flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2">
+              <div className="min-w-0 wrap-anywhere">
+                <p className="text-sm font-semibold">Ukuran {variant.size}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  <span className={variant.available ? "text-ready" : "text-destructive"}>{catalogNumber.format(variant.available)} ready</span>
+                  {" · "}<span className={variant.reserved ? "text-keep" : undefined}>{catalogNumber.format(variant.reserved)} keep</span>
+                </p>
+              </div>
+              <StockQuantity label={`stok fisik ${variant.size}`} min={variant.reserved} max={maxStock} value={draft[variant.id]} disabled={locked} onChange={(value) => {
+                setDraft((previous) => ({ ...previous, [variant.id]: value }));
+                mutation.reset();
+              }} />
+            </li>
+          ))}
+        </ul>
+        <label className="mt-3 grid gap-1 text-sm text-muted-foreground">
+          Alasan perubahan
+          <select className="h-11 w-full rounded-search bg-secondary px-3 text-foreground focus-visible:outline-ring" value={reason} disabled={locked} onChange={(event) => {
+            setReason(event.currentTarget.value as StockReason);
+            mutation.reset();
+          }}>
+            {Object.entries(stockReasons).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          </select>
+        </label>
+        <div className="mt-4 flex justify-between border-t border-border px-0 pt-2 pr-8 text-sm text-muted-foreground">
+          <span>Total stok fisik (pcs)</span>
+          <output className="text-lg font-semibold tabular-nums text-foreground">{error ? "—" : catalogNumber.format(total)}</output>
+        </div>
+        {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+        <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
+        <div className="mt-6 grid grid-cols-2 gap-2">
+          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={onClose}>Batal</Button>
+          {mutation.conflict ? (
+            <Button type="button" className="h-11 rounded-full" onClick={reload}>Muat ulang stok</Button>
+          ) : (
+            <Button type="submit" className="h-11 rounded-full" disabled={mutation.pending || (!mutation.uncertain && (!!error || !changes.length))}>
+              {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Simpan perubahan"}
+            </Button>
+          )}
+        </div>
+      </form>
+    </InventorySheet>
+  );
+}
+
+
+function prepareStockAdjustment(variants: readonly Variant[], draft: Record<number, string>, reason: StockReason) {
+  let total = 0;
+  const changes: StockChange[] = [];
+  for (const variant of variants) {
+    const quantity = quantityValue(draft[variant.id]);
+    if (quantity === undefined || quantity < variant.reserved || (quantity > maxStock && quantity !== variant.stock)) {
+      return { changes, total, error: `Stok ${variant.size} harus berupa bilangan bulat, minimal sebesar Keep (${variant.reserved}).` };
+    }
+    total += quantity;
+    const delta = quantity - variant.stock;
+    if (!delta) continue;
+    if (reason === "barang_masuk" && delta < 0) return { changes, total, error: "Barang masuk hanya bisa menambah stok fisik." };
+    if (reason === "rusak" && delta > 0) return { changes, total, error: "Barang rusak hanya bisa mengurangi stok fisik." };
+    changes.push({
+      variant_id: variant.id,
+      quantity: reason === "barang_masuk" ? delta : quantity,
+      expected_physical: variant.stock,
+    });
+  }
+  return { changes, total };
+}

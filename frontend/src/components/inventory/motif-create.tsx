@@ -1,0 +1,273 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { InventoryRequestError } from "@/api/inventory";
+import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
+import { productsQueryKey } from "@/api/products";
+import { formatRupiah } from "@/components/catalog/catalog-format";
+import { AppLayout } from "@/components/layout/app-layout";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { Product } from "@/types/product";
+import { applySizes, inventoryInteger, maxPhotosPerBatch, readMotifDraft, type MotifDraft } from "./motif-draft";
+import { motifActionClass, motifInputClass, MotifPoster, MotifSizePicker, SizeChips } from "./motif-fields";
+import { MotifCreateRow } from "./motif-create-rows";
+import { MotifMassFill } from "./motif-mass-fill";
+import { InventorySheet } from "./stock-sheet";
+
+const photoFormats = "image/jpeg,image/png";
+const mib = 1024 * 1024;
+
+type CreateSheet = "defaults" | "fill" | number;
+type Review = { motifs: NewMotif[]; key: string; stock: number };
+
+export function MotifCreate({ product, bulk, onClose, onSaved }: {
+  product: Product; bulk: boolean; onClose: () => void; onSaved: (message: string) => void;
+}) {
+  const [rows, setRows] = useState<MotifDraft[]>(() => bulk ? [] : [{ id: 0, name: "", variants: [], customSizes: false }]);
+  const [sizes, setSizes] = useState<string[]>([]);
+  const [batchPrice, setBatchPrice] = useState("");
+  const [view, setView] = useState<"summary" | "detail">("detail");
+  const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
+  const [sheet, setSheet] = useState<CreateSheet>();
+  const [review, setReview] = useState<Review>();
+  const [photoError, setPhotoError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const nextID = useRef(1);
+  const busy = useRef(false);
+  const queryClient = useQueryClient();
+
+  const price = batchPrice.trim() ? inventoryInteger(batchPrice) : null;
+  const states = rows.map((row) => readMotifDraft(row, price ?? null));
+  const total = states.reduce((sum, state) => sum + state.stock, 0);
+  const complete = states.filter((state) => !state.error).length;
+  const title = bulk ? "Tambah banyak motif" : "Tambah motif";
+  const preview = useMutation({
+    mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
+    networkMode: "always",
+  });
+  const save = useMutation({
+    mutationFn: (request: Review) => createMotifs(product.id, request.motifs, request.key),
+    networkMode: "always",
+    onSuccess: (_result, request) => {
+      void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      onSaved(request.motifs.length === 1 ? "Motif berhasil disimpan." : `${request.motifs.length} motif berhasil disimpan.`);
+    },
+  });
+  const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status >= 500);
+  const submitting = preview.isPending || save.isPending;
+
+  function addPhotos(files: File[]) {
+    if (!files.length) return;
+    setPhotoError("");
+    if (files.some((file) => !photoFormats.split(",").includes(file.type) || file.size > 5 * mib || file.size === 0)) {
+      setPhotoError("Pilih foto JPEG atau PNG berukuran maksimal 5 MiB per foto.");
+      return;
+    }
+    if (!bulk) {
+      setRows((current) => [{ ...current[0], photo: files[0] }]);
+      return;
+    }
+    const bytes = [...rows.flatMap((row) => row.photo ? [row.photo] : []), ...files].reduce((sum, file) => sum + file.size, 0);
+    if (rows.length + files.length > maxPhotosPerBatch || bytes > 31 * mib) {
+      setPhotoError("Maksimal 24 foto dan total 31 MiB dalam satu batch.");
+      return;
+    }
+    const added = files.map((photo) => ({
+      id: nextID.current++, photo, name: "", variants: applySizes([], sizes), customSizes: false,
+    }));
+    setRows((current) => [...current, ...added]);
+  }
+
+  function updateDefaults(selected: string[]) {
+    setSizes(selected);
+    setRows((current) => current.map((row) => row.customSizes ? row : { ...row, variants: applySizes(row.variants, selected) }));
+    setSheet(undefined);
+  }
+
+  function openReview() {
+    setShowErrors(true);
+    if (busy.current || !rows.length || complete !== rows.length || price === undefined) return;
+    busy.current = true;
+    preview.reset();
+    save.reset();
+    const motifs = rows.map(({ name, photo }, index) => ({ name, photo, variants: states[index].variants }));
+    preview.mutate(motifs, {
+      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: crypto.randomUUID() }),
+      onSettled: () => { busy.current = false; },
+    });
+  }
+
+  function confirm() {
+    if (!review || busy.current) return;
+    busy.current = true;
+    save.mutate(review, { onSettled: () => { busy.current = false; } });
+  }
+
+  const activeRow = rows.find((row) => row.id === sheet);
+
+  return <AppLayout enterFrom="right" mainClassName={bulk ? "pt-[max(12px,env(safe-area-inset-top,0px))]" : "pt-[max(16px,env(safe-area-inset-top,0px))]"} footer={
+    <div className="app-bottom bottom-[max(18px,env(safe-area-inset-bottom,0px))] px-3">
+      <div className="flex min-h-[72px] items-center justify-between gap-2 rounded-action-bar border bg-card px-2 pl-4 py-2">
+        <div className="min-w-0" aria-live="polite">
+          <p className="text-sm font-semibold">{bulk ? `${rows.length} motif` : `${total} pcs stok fisik`}</p>
+          <p className={cn("mt-1 text-xs", bulk ? "text-ready" : "text-muted-foreground")}>
+            {bulk ? `${total} pcs stok fisik` : "Barang sudah di gudang"}
+          </p>
+        </div>
+        <Button type="button" className="h-[52px] rounded-full px-4" disabled={submitting || !rows.length}
+          onClick={openReview}>{preview.isPending ? "Memeriksa…" : bulk ? "Simpan semua" : "Simpan motif"}</Button>
+      </div>
+    </div>
+  }>
+    <header className={cn("flex items-center gap-3", bulk ? "mb-2" : "mb-3")}>
+      <Button type="button" variant="outline" className="size-11 rounded-full bg-card" onClick={onClose}
+        disabled={submitting} aria-label="Kembali"><ArrowLeft aria-hidden="true" /></Button>
+      <div className="min-w-0">
+        <h1 className="text-2xl leading-8 font-semibold tracking-tight">{title}</h1>
+        {bulk && <p className="text-sm text-muted-foreground">Foto dan stok awal</p>}
+      </div>
+    </header>
+
+    <fieldset disabled={submitting} aria-busy={submitting}>
+      <input ref={fileInput} className="hidden" type="file" accept={photoFormats} multiple={bulk} aria-label="Foto dari galeri"
+        onChange={(event) => { addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+      {!bulk && <input ref={cameraInput} className="hidden" type="file" accept={photoFormats} capture="environment" aria-label="Ambil foto"
+        onChange={(event) => { addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />}
+
+      {bulk ? <>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-3 rounded-motif bg-card p-3">
+          <MotifField label="Model produk"><p className={cn(motifInputClass, "flex items-center truncate text-foreground")}>{product.name}</p></MotifField>
+          <MotifField label="Foto produk">
+            <Button type="button" variant="secondary" onClick={() => fileInput.current?.click()} className="h-11 w-full min-w-0 justify-start rounded-search">
+              <Images aria-hidden="true" /><span className="truncate">{rows.length ? `${rows.length} foto terpilih` : "Pilih foto"}</span>
+            </Button>
+          </MotifField>
+          <PriceField price={product.price} value={batchPrice} onChange={setBatchPrice} invalid={showErrors && price === undefined} />
+          <MotifField label="Ukuran bawaan">
+            <Button type="button" variant="secondary" onClick={() => setSheet("defaults")} className="h-11 w-full min-w-0 justify-between rounded-search">
+              <span className="truncate">{sizes.length ? sizes.join(", ") : "Atur ukuran"}</span><SlidersHorizontal aria-hidden="true" />
+            </Button>
+          </MotifField>
+        </div>
+        {photoError && <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p>}
+        {rows.length > 0 && <>
+          <div className="px-3 pt-4 pb-3">
+            <div className="flex justify-between gap-2 text-xs"><p>{complete} dari {rows.length} motif lengkap</p>
+              {complete < rows.length && <p className="text-keep">{rows.length - complete} belum lengkap</p>}</div>
+            <progress className="mt-1 block h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-secondary [&::-webkit-progress-value]:bg-ready [&::-moz-progress-bar]:bg-ready"
+              value={complete} max={rows.length} aria-label="Motif lengkap" />
+          </div>
+          <div className="flex gap-2">
+            <div className="grid flex-1 grid-cols-2 gap-1 rounded-search border bg-card p-0.5" aria-label="Mode input" role="group">
+              {([["summary", "Ringkas"], ["detail", "Detail"]] as const).map(([mode, name]) =>
+                <Button key={mode} type="button" variant={mode === view ? "default" : "ghost"} aria-pressed={mode === view}
+                  onClick={() => setView(mode)} className="h-11 rounded-search text-xs">{name}</Button>)}
+            </div>
+            <Button type="button" variant="outline" onClick={() => setSheet("fill")} className="h-11 self-center rounded-search bg-card px-4 text-xs">Isi massal</Button>
+          </div>
+          <div className="mt-1 flex gap-1" aria-label="Status isian" role="group">
+            <Button type="button" variant={incompleteOnly ? "outline" : "default"} aria-pressed={!incompleteOnly}
+              onClick={() => setIncompleteOnly(false)} className={cn(motifActionClass, "text-xs")}>Semua ({rows.length})</Button>
+            <Button type="button" variant={incompleteOnly ? "default" : "outline"} aria-pressed={incompleteOnly}
+              onClick={() => setIncompleteOnly(true)} className={cn(motifActionClass, "text-xs")}>Belum lengkap</Button>
+          </div>
+        </>}
+      </> : <div className="space-y-3.5">
+        <MotifField label="Model produk"><p className={cn(motifInputClass, "flex items-center text-foreground")}>{product.name}</p></MotifField>
+        <MotifField label="Foto produk">
+          <div className="grid justify-items-center gap-3 rounded-motif bg-card p-4">
+            <MotifPoster file={rows[0].photo} className="aspect-[2/3] w-28" placeholder={<span className="text-xs">Foto promosi</span>} />
+            <div className="grid w-full grid-cols-2 gap-2">
+              <Button type="button" variant="secondary" className="h-11 rounded-search text-xs" onClick={() => cameraInput.current?.click()}>
+                <Camera aria-hidden="true" />Ambil foto
+              </Button>
+              <Button type="button" variant="secondary" className="h-11 rounded-search text-xs" onClick={() => fileInput.current?.click()}>
+                <Images aria-hidden="true" />Pilih galeri
+              </Button>
+            </div>
+          </div>
+          {photoError && <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p>}
+        </MotifField>
+        <MotifField label="Nama motif (opsional)">
+          <input aria-label="Nama motif (opsional)" className={cn(motifInputClass, "text-foreground")} placeholder="Contoh: Bunga hitam"
+            value={rows[0].name} maxLength={120} onChange={(event) => setRows([{ ...rows[0], name: event.target.value }])} />
+        </MotifField>
+        <PriceField price={product.price} value={batchPrice} onChange={setBatchPrice} invalid={showErrors && price === undefined} />
+        <MotifField label="Ukuran & stok fisik awal">
+          <SizeChips selected={sizes} onChange={updateDefaults} outlined />
+          <Button type="button" variant="ghost" className="mt-1 h-11" onClick={() => setSheet("defaults")}>Atur ukuran khusus</Button>
+        </MotifField>
+      </div>}
+
+      <div className={cn(bulk ? "mt-6 space-y-5" : "mt-2")}>
+        {rows.map((row, index) => {
+          const state = states[index];
+          if (incompleteOnly && !state.error) return null;
+          return <MotifCreateRow key={row.id} row={row} index={index} physical={state.stock} price={price ?? product.price}
+            error={bulk || showErrors ? state.error : undefined} mode={bulk ? view : "single"} onSizes={() => setSheet(row.id)}
+            onChange={(next) => setRows((current) => current.map((item) => item.id === row.id ? next : item))}
+            onRemove={() => setRows((current) => current.filter((item) => item.id !== row.id))} />;
+        })}
+        {bulk && incompleteOnly && complete === rows.length && <p className="text-sm text-muted-foreground">Semua motif sudah lengkap.</p>}
+      </div>
+      {showErrors && price === undefined && <p role="alert" className="mt-3 text-sm text-destructive">Masukkan harga berupa Rupiah bulat.</p>}
+      {preview.isError && <p role="alert" className="mt-3 text-sm text-destructive">{preview.error.message}</p>}
+
+    </fieldset>
+    {sheet === "defaults" && <MotifSizePicker title={bulk ? "Ukuran bawaan" : "Atur ukuran"} sizes={sizes}
+      onClose={() => setSheet(undefined)} onSave={updateDefaults} />}
+    {activeRow && <MotifSizePicker title="Atur ukuran" sizes={activeRow.variants.map(({ size }) => size)} onClose={() => setSheet(undefined)}
+      onSave={(selected) => {
+        setRows((current) => current.map((row) => row.id === activeRow.id
+          ? { ...row, customSizes: true, variants: applySizes(row.variants, selected) } : row));
+        setSheet(undefined);
+      }}
+      onDefaults={activeRow.customSizes && sizes.length ? () => {
+        setRows((current) => current.map((row) => row.id === activeRow.id
+          ? { ...row, customSizes: false, variants: applySizes(row.variants, sizes) } : row));
+        setSheet(undefined);
+      } : undefined} />}
+    {sheet === "fill" && <MotifMassFill rows={rows} onClose={() => setSheet(undefined)}
+      onApply={(stock, targets, selected) => {
+        setRows((current) => current.map((row) => !targets.includes(row.id) ? row : {
+          ...row, variants: row.variants.map((variant) => selected.includes(variant.size) ? { ...variant, stock } : variant),
+        }));
+        setSheet(undefined);
+      }} />}
+    {review && <InventorySheet title="Periksa stok awal" dismissible={!save.isPending && !uncertain}
+      onClose={() => { setReview(undefined); save.reset(); }}>
+      <p className="text-sm text-muted-foreground">{review.motifs.length} motif · {review.stock} pcs stok fisik</p>
+      <ul className="mt-3 divide-y rounded-search bg-background px-3">
+        {review.motifs.map((motif, index) => <li key={index} className="py-2 text-sm">
+          <p className="font-semibold">{motif.name.trim() || (bulk ? `Foto ${index + 1} · Nama otomatis` : "Nama otomatis")}</p>
+          <p className="text-muted-foreground">{motif.variants.map(({ size, stock, price }) => `${size} · ${stock} pcs · ${formatRupiah(price ?? product.price)}`).join(" / ")}</p>
+        </li>)}
+      </ul>
+      {save.isError && <p className="mt-3 text-sm text-destructive" role="alert">
+        {uncertain ? "Penyimpanan belum terkonfirmasi. Coba lagi untuk memeriksa hasil permintaan yang sama." : save.error.message}
+      </p>}
+      <Button type="button" className={cn(motifActionClass, "mt-3 w-full")} disabled={save.isPending} onClick={confirm}>
+        {save.isPending ? "Menyimpan…" : uncertain ? "Coba lagi" : "Konfirmasi simpan"}
+      </Button>
+      {uncertain && <Button type="button" variant="ghost" className={cn(motifActionClass, "mt-2 w-full")}
+        onClick={() => { void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
+    </InventorySheet>}
+  </AppLayout>;
+}
+
+export function MotifField({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="min-w-0 text-sm text-muted-foreground"><p className="mb-1">{label}</p>{children}</div>;
+}
+
+function PriceField({ price, value, onChange, invalid }: { price: number; value: string; onChange: (next: string) => void; invalid: boolean }) {
+  return <MotifField label="Harga dasar">
+    <div className="relative">
+      <span className="pointer-events-none absolute inset-y-0 left-3 grid place-items-center" aria-hidden="true">Rp</span>
+      <input aria-label="Harga dasar" aria-invalid={invalid || undefined} className={cn(motifInputClass, "pl-9 text-foreground")}
+        inputMode="numeric" placeholder={formatRupiah(price).replace(/^Rp\s*/, "")} value={value} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  </MotifField>;
+}

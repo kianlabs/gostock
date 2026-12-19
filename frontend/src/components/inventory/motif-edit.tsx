@@ -1,0 +1,208 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { deleteMotifVariant, saveMotifVariant, updateMotif } from "@/api/motifs";
+import { productsQueryKey } from "@/api/products";
+import { formatRupiah } from "@/components/catalog/catalog-format";
+import { AppLayout } from "@/components/layout/app-layout";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { Motif, Product, Variant } from "@/types/product";
+import { inventoryInteger, normalizeSize, sameSize, standardSizes } from "./motif-draft";
+import { motifActionClass, motifInputClass, MotifPoster } from "./motif-fields";
+import { InventorySheet } from "./stock-sheet";
+
+export function MotifEdit({ product, motif, onClose, onSaved }: {
+  product: Product; motif: Motif; onClose: () => void; onSaved: (message: string) => void;
+}) {
+  const [name, setName] = useState(motif.name);
+  const [photo, setPhoto] = useState<File>();
+  const [photoError, setPhotoError] = useState("");
+  const [variantEditor, setVariantEditor] = useState<Variant | "add">();
+  const [notice, setNotice] = useState("");
+  const formId = useId();
+  const file = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => updateMotif(product.id, motif.id, name, photo),
+    networkMode: "always",
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      onSaved("Motif berhasil diperbarui.");
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy.current || photoError) return;
+    busy.current = true;
+    save.mutate(undefined, { onSettled: () => { busy.current = false; } });
+  }
+
+  return <AppLayout enterFrom="right" footer={
+    <div className="app-bottom bottom-[max(18px,env(safe-area-inset-bottom,0px))] px-4">
+      <Button type="submit" form={formId} className="h-[52px] w-full rounded-full"
+        disabled={save.isPending || Boolean(photoError) || (!photo && name.trim() === motif.name.trim())}>
+        {save.isPending ? "Menyimpan…" : "Simpan perubahan"}
+      </Button>
+    </div>
+  }>
+    <header className="mb-4 flex items-center gap-3">
+      <Button type="button" variant="outline" className="size-11 rounded-full bg-card" onClick={onClose}
+        disabled={save.isPending} aria-label="Kembali"><ArrowLeft aria-hidden="true" /></Button>
+      <div><h1 className="text-2xl font-semibold tracking-tight">Edit motif</h1>
+        <p className="text-sm text-muted-foreground">{product.name}</p></div>
+    </header>
+    <form id={formId} onSubmit={submit} className="space-y-4" aria-busy={save.isPending}>
+      <div className="grid justify-items-center gap-3 rounded-motif bg-card p-4">
+        <MotifPoster file={photo} url={motif.thumbnail_url ?? (motif.image_url || undefined)} className="aspect-[2/3] w-28" />
+        <input ref={file} type="file" accept="image/jpeg,image/png" aria-label="Foto pengganti" className="hidden" disabled={save.isPending}
+          onChange={(event) => {
+            const next = event.target.files?.[0];
+            event.target.value = "";
+            if (!next) return;
+            if (!["image/jpeg", "image/png"].includes(next.type) || next.size > 5 * 1024 * 1024 || !next.size) {
+              setPhotoError("Pilih foto JPEG atau PNG hingga 5 MiB.");
+              return;
+            }
+            setPhotoError("");
+            setPhoto(next);
+          }} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="secondary" className={motifActionClass} onClick={() => file.current?.click()} disabled={save.isPending}>
+            <Images aria-hidden="true" />Ganti foto promosi
+          </Button>
+          {(photo || photoError) && <Button type="button" variant="ghost" className={motifActionClass} disabled={save.isPending}
+            onClick={() => { setPhoto(undefined); setPhotoError(""); }}>Batalkan foto baru</Button>}
+        </div>
+        {photoError && <p role="alert" className="text-sm text-destructive">{photoError}</p>}
+      </div>
+      <label className="block text-sm text-muted-foreground">
+        Nama motif
+        <input placeholder="Nama otomatis jika kosong" maxLength={120} className={cn(motifInputClass, "mt-1 text-foreground")} value={name}
+          disabled={save.isPending} onChange={(event) => setName(event.target.value)} />
+      </label>
+    </form>
+    {save.isError && <p role="alert" className="mt-3 text-sm text-destructive">{save.error.message}</p>}
+
+    <section className="mt-6" aria-labelledby={`${formId}-sizes`}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id={`${formId}-sizes`} className="text-lg font-semibold">Ukuran & harga</h2>
+        <Button type="button" variant="secondary" onClick={() => setVariantEditor("add")} className={motifActionClass}>
+          <Plus aria-hidden="true" />Ukuran
+        </Button>
+      </div>
+      <ul className="divide-y rounded-motif bg-card px-3">
+        {motif.variants.map((variant) => <li key={variant.id} className="flex items-center gap-2 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="wrap-anywhere font-semibold">{variant.size} <span className="ml-2 text-sm">{formatRupiah(variant.price)}</span></p>
+            <p className="text-xs text-muted-foreground">{variant.uses_default_price ? "Harga model" : "Harga khusus"} · {variant.stock} fisik · {variant.reserved} keep</p>
+          </div>
+          <Button type="button" variant="outline" className="size-11 rounded-full"
+            aria-label={`Edit ukuran ${variant.size}`} onClick={() => setVariantEditor(variant)}><Pencil aria-hidden="true" /></Button>
+        </li>)}
+      </ul>
+      {notice && <p role="status" className="mt-3 text-sm text-ready">{notice}</p>}
+    </section>
+
+    {variantEditor && <VariantEditor product={product} motif={motif} variant={variantEditor === "add" ? undefined : variantEditor}
+      onClose={() => setVariantEditor(undefined)}
+      onSaved={(message) => { setNotice(message); setVariantEditor(undefined); }} />}
+  </AppLayout>;
+}
+
+function VariantEditor({ product, motif, variant, onClose, onSaved }: {
+  product: Product;
+  motif: Motif;
+  variant?: Variant;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [size, setSize] = useState(variant?.size ?? "");
+  const [price, setPrice] = useState(variant && !variant.uses_default_price ? String(variant.price) : "");
+  const [stock, setStock] = useState("");
+  const [validation, setValidation] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const busy = useRef(false);
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async (action: "save" | "delete") => {
+      if (action === "delete" && variant) return deleteMotifVariant(product.id, motif.id, variant.id);
+      await saveMotifVariant(product.id, motif.id, {
+        size: normalizeSize(size),
+        price: inventoryInteger(price) ?? null,
+        ...(variant ? {} : { stock: inventoryInteger(stock) }),
+      }, variant?.id);
+    },
+    networkMode: "always",
+    onSuccess: async (_data, action) => {
+      await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      onSaved(action === "delete" ? "Ukuran berhasil dihapus." : "Ukuran berhasil disimpan.");
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalized = normalizeSize(size);
+    const others = motif.variants.filter((item) => item.id !== variant?.id);
+    if (busy.current) return;
+    if (!normalized || [...normalized].length > 40) setValidation("Isi ukuran, maksimal 40 karakter.");
+    else if (others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
+    else if (others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
+      setValidation("All Size harus menjadi satu-satunya ukuran pada motif.");
+    } else if (price.trim() && inventoryInteger(price) === undefined) setValidation("Masukkan harga berupa Rupiah bulat.");
+    else if (!variant && inventoryInteger(stock) === undefined) setValidation("Isi stok fisik. Gunakan 0 bila ukuran belum tersedia.");
+    else {
+      setValidation("");
+      busy.current = true;
+      mutation.mutate("save", { onSettled: () => { busy.current = false; } });
+    }
+  }
+
+  return <InventorySheet title={deleting ? "Hapus ukuran" : variant ? "Edit ukuran" : "Tambah ukuran"}
+    dismissible={!mutation.isPending} onClose={onClose}>
+    {deleting ? <>
+      <p className="text-sm text-muted-foreground">Hapus ukuran {variant?.size}? Sistem hanya menghapus ukuran kosong yang belum memiliki riwayat.</p>
+      <div className="mt-3 flex gap-2">
+        <Button type="button" variant="secondary" disabled={mutation.isPending}
+          onClick={() => { setDeleting(false); mutation.reset(); }} className={motifActionClass}>Batal</Button>
+        <Button type="button" variant="destructive" className={motifActionClass} disabled={mutation.isPending}
+          onClick={() => {
+            if (busy.current) return;
+            busy.current = true;
+            mutation.mutate("delete", { onSettled: () => { busy.current = false; } });
+          }}>{mutation.isPending ? "Menghapus…" : "Hapus ukuran"}</Button>
+      </div>
+    </> : <form className="space-y-3" onSubmit={submit}>
+      <fieldset disabled={mutation.isPending} className="space-y-3">
+        <div role="group" aria-label="Ukuran standar" className="flex flex-wrap gap-1.5">
+          {standardSizes.map((option) => <Button type="button" key={option} onClick={() => setSize(option)}
+            aria-pressed={sameSize(option, size)} variant={sameSize(option, size) ? "default" : "outline"} className="h-11 min-w-11 rounded-search px-2 text-xs">
+            {option}
+          </Button>)}
+        </div>
+        <label className="block text-sm text-muted-foreground">Ukuran
+          <input className={cn(motifInputClass, "mt-1 text-foreground")} maxLength={40} value={size} onChange={(event) => setSize(event.target.value)} />
+        </label>
+        <label className="block text-sm text-muted-foreground">Harga khusus (opsional)
+          <input className={cn(motifInputClass, "mt-1 text-foreground")} inputMode="numeric" placeholder={formatRupiah(product.price)} value={price}
+            onChange={(event) => setPrice(event.target.value)} />
+        </label>
+        {!variant && <label className="block text-sm text-muted-foreground">Stok fisik awal
+          <input className={cn(motifInputClass, "mt-1 text-foreground")} inputMode="numeric" value={stock}
+            onChange={(event) => setStock(event.target.value)} />
+        </label>}
+      </fieldset>
+      <Button type="submit" className={cn(motifActionClass, "w-full")} disabled={mutation.isPending}>
+        {mutation.isPending ? "Menyimpan…" : "Simpan ukuran"}
+      </Button>
+      {variant && variant.stock === 0 && motif.variants.length > 1 && <Button type="button" variant="ghost"
+        className={cn(motifActionClass, "w-full text-destructive")} disabled={mutation.isPending}
+        onClick={() => { setDeleting(true); setValidation(""); mutation.reset(); }}>
+        <Trash2 aria-hidden="true" />Hapus ukuran
+      </Button>}
+    </form>}
+    {(validation || mutation.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{validation || mutation.error?.message}</p>}
+  </InventorySheet>;
+}

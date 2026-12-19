@@ -1,0 +1,109 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { authKey, fetchAdminSession, recordAdminActivity, type AuthSession } from "@/api/auth";
+import { Button } from "@/components/ui/button";
+import { AdminContext } from "./auth-context";
+import { LoginScreen, PINChange } from "./pin-flow";
+import { PinFrame, PINResult } from "./pin-screen";
+
+type EndReason = "locked" | "logout" | "expired" | "changed";
+type GatePage = "app" | "change" | "changed";
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  const [page, setPage] = useState<GatePage>("app");
+  const [notice, setNotice] = useState<string>();
+  const query = useQueryClient();
+  const previousAuthenticated = useRef(false);
+  const channel = useRef<BroadcastChannel | undefined>(undefined);
+  const status = useQuery({
+    queryKey: authKey, queryFn: ({ signal }) => fetchAdminSession(signal), retry: false,
+    refetchInterval: (entry) => entry.state.data?.authenticated ? 30_000 : false,
+  });
+
+  const clearPrivate = useCallback((reason: EndReason, broadcast = true) => {
+    previousAuthenticated.current = false;
+    void query.cancelQueries();
+    query.removeQueries({ predicate: (entry) => entry.queryKey[0] !== authKey[0] });
+    query.getMutationCache().clear();
+    query.setQueryData<AuthSession>(authKey, {
+      configured: true, authenticated: false, server_now: Math.floor(Date.now() / 1000),
+    });
+    setPage(reason === "changed" ? "changed" : "app");
+    setNotice(reason === "expired" ? "Sesi berakhir. Masukkan PIN kembali." :
+      reason === "locked" ? "Aplikasi dikunci." : undefined);
+    if (reason === "logout") window.location.hash = "/beranda";
+    if (broadcast) channel.current?.postMessage("locked");
+  }, [query]);
+
+  useEffect(() => {
+    const expire = () => clearPrivate("expired", false);
+    window.addEventListener("gostock:session-expired", expire);
+    if (typeof BroadcastChannel !== "undefined") {
+      channel.current = new BroadcastChannel("gostock-admin-session");
+      channel.current.addEventListener("message", expire);
+    }
+    return () => {
+      window.removeEventListener("gostock:session-expired", expire);
+      channel.current?.close();
+      channel.current = undefined;
+    };
+  }, [clearPrivate]);
+
+  const auth = status.data;
+  const reload = status.refetch;
+  useEffect(() => {
+    if (!auth) return;
+    if (!auth.authenticated) {
+      if (previousAuthenticated.current) queueMicrotask(() => clearPrivate("expired", false));
+      return;
+    }
+    previousAuthenticated.current = true;
+    const delay = Math.max(500, ((auth.expires_at ?? auth.server_now) - auth.server_now) * 1000);
+    const timer = window.setTimeout(() => {
+      void reload().then((result) => {
+        if (result.isError) clearPrivate("expired", false);
+      });
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [auth, clearPrivate, reload]);
+
+  const authenticated = auth?.authenticated;
+  useEffect(() => {
+    if (!authenticated) return;
+    let lastSent = 0;
+    function record() {
+      if (document.visibilityState !== "visible" || Date.now() - lastSent < 30_000) return;
+      lastSent = Date.now();
+      void recordAdminActivity().catch(() => { /* Session checks report expiry and network status. */ });
+    }
+    document.addEventListener("pointerdown", record, { passive: true });
+    document.addEventListener("keydown", record);
+    return () => {
+      document.removeEventListener("pointerdown", record);
+      document.removeEventListener("keydown", record);
+    };
+  }, [authenticated]);
+
+  function accept(session: AuthSession) {
+    setNotice(undefined);
+    setPage("app");
+    query.setQueryData(authKey, session);
+  }
+
+  if (page === "changed") return <PINResult onContinue={() => setPage("app")} />;
+  if (!auth) {
+    return <PinFrame title={status.isError ? "Akses belum tersedia" : "Memeriksa sesi"} subtitle={status.isError ? "Koneksi ke GoStock belum berhasil." : "Menyiapkan akses ke GoStock"}>
+      {status.isError && <div className="pin-bottom">
+        <Button type="button" className="h-[52px] w-full rounded-full" onClick={() => { void status.refetch(); }}>Coba lagi</Button>
+      </div>}
+    </PinFrame>;
+  }
+  if (!auth.configured) return <PinFrame title="PIN belum disiapkan" subtitle="Siapkan PIN melalui terminal administrator.">
+    <div className="pin-bottom"><Button className="h-[52px] w-full rounded-full" onClick={() => { void status.refetch(); }}>Periksa kembali</Button></div>
+  </PinFrame>;
+  if (!auth.authenticated) return <LoginScreen initialDelay={auth.retry_after ?? 0} notice={notice} onAuthenticated={accept} />;
+  if (page === "change") return <PINChange onClose={() => setPage("app")} onChanged={() => clearPrivate("changed")} onExpired={() => clearPrivate("expired")} />;
+  return <AdminContext.Provider value={{ openPINChange: () => setPage("change"), endLocalSession: clearPrivate }}>
+    {children}
+  </AdminContext.Provider>;
+}

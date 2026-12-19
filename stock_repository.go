@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+const stockHistoryPageSize = 30
+
+type StockResult struct {
+	Updated int `json:"updated"`
+}
+
+type StockHistory struct {
+	Movements  []StockMovement `json:"movements"`
+	NextBefore int             `json:"next_before,omitempty"`
+}
+
+func validateStockRequest(request StockRequest) error {
+	switch request.Reason {
+	case "barang_masuk", "koreksi", "rusak":
+	default:
+		return inventoryInputError("Pilih alasan perubahan stok.")
+	}
+	if len(request.Changes) == 0 || len(request.Changes) > 500 {
+		return inventoryInputError("Pilih antara 1 dan 500 perubahan stok.")
+	}
+	seen := make(map[int]bool, len(request.Changes))
+	for _, change := range request.Changes {
+		if change.VariantID < 1 || seen[change.VariantID] {
+			return inventoryInputError("Ukuran stok tidak valid atau duplikat.")
+		}
+		seen[change.VariantID] = true
+		if change.Quantity == nil || *change.Quantity < 0 || *change.Quantity > maxInventoryValue {
+			return inventoryInputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
+		}
+		if request.Reason == "barang_masuk" && *change.Quantity == 0 {
+			return inventoryInputError("Jumlah barang masuk harus lebih dari nol.")
+		}
+		if request.Reason != "barang_masuk" && (change.Expected == nil || *change.Expected < 0) {
+			return inventoryInputError("Muat stok awal sebelum menyimpan koreksi.")
+		}
+	}
+	return nil
+}
+
+func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, request StockRequest, op inventoryOperation) (StockResult, error) {
+	var result StockResult
+	err := r.transact(ctx, func(tx *sql.Tx) error {
+		replayed, err := op.replay(ctx, tx, &result)
+		if err != nil || replayed {
+			return err
+		}
+		if _, err := activeProductPrice(ctx, tx, productID); err != nil {
+			return err
+		}
+		for _, change := range request.Changes {
+			updated, err := applyStockChange(ctx, tx, productID, request.Reason, change)
+			if err != nil {
+				return err
+			}
+			if updated {
+				result.Updated++
+			}
+		}
+		return op.save(ctx, tx, result)
+	})
+	return result, err
+}
+
+func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason string, change StockChange) (bool, error) {
+	before := Variant{ID: change.VariantID}
+	err := tx.QueryRowContext(ctx, `SELECT v.size, v.stock, v.reserved FROM variants v
+		JOIN motifs m ON m.id = v.motif_id WHERE v.id = ? AND m.product_id = ? AND m.archived_at IS NULL`,
+		change.VariantID, productID).Scan(&before.Size, &before.Stock, &before.Reserved)
+	if err != nil {
+		return false, err
+	}
+	after := *change.Quantity
+	if reason == "barang_masuk" {
+		if *change.Quantity > maxInventoryValue-before.Stock {
+			return false, inventoryInputError("Stok fisik melebihi batas.")
+		}
+		after += before.Stock
+	} else if *change.Expected != before.Stock {
+		return false, fmt.Errorf("%w: muat ulang stok fisik", errInventoryConflict)
+	}
+	if after < before.Reserved {
+		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", errInventoryConflict, before.Size)
+	}
+	if reason == "rusak" && after > before.Stock {
+		return false, inventoryInputError("Alasan Barang rusak hanya untuk pengurangan stok.")
+	}
+	if after == before.Stock {
+		return false, nil
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE variants SET stock = ? WHERE id = ?", after, before.ID)
+	if err != nil {
+		return false, fmt.Errorf("update variant stock: %w", err)
+	}
+	return true, insertMovement(ctx, tx, before, after, reason)
+}
+
+func insertMovement(ctx context.Context, tx *sql.Tx, before Variant, after int, reason string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO stock_movements
+		(variant_id, size, reason, physical_before, physical_after, reserved_before, reserved_after)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, before.ID, before.Size, reason, before.Stock, after, before.Reserved, before.Reserved)
+	if err != nil {
+		return fmt.Errorf("insert stock movement: %w", err)
+	}
+	return nil
+}
+
+func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID, before int) (StockHistory, error) {
+	var exists int
+	if err := r.db.QueryRowContext(ctx, "SELECT id FROM motifs WHERE id = ? AND product_id = ?", motifID, productID).Scan(&exists); err != nil {
+		return StockHistory{}, err
+	}
+	query := `SELECT s.id, s.variant_id, s.size, s.reason, s.physical_before, s.physical_after,
+		s.reserved_before, s.reserved_after, s.created_at, s.order_id
+		FROM variants v JOIN stock_movements s ON s.variant_id = v.id WHERE v.motif_id = ?`
+	args := []any{motifID}
+	if before > 0 {
+		query += " AND s.id < ?"
+		args = append(args, before)
+	}
+	query += " ORDER BY s.id DESC LIMIT ?"
+	args = append(args, stockHistoryPageSize+1)
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return StockHistory{}, fmt.Errorf("query stock history: %w", err)
+	}
+	defer rows.Close()
+	history := StockHistory{Movements: []StockMovement{}}
+	for rows.Next() {
+		var entry StockMovement
+		err := rows.Scan(&entry.ID, &entry.VariantID, &entry.Size, &entry.Reason, &entry.PhysicalBefore,
+			&entry.PhysicalAfter, &entry.ReservedBefore, &entry.ReservedAfter, &entry.CreatedAt, &entry.OrderID)
+		if err != nil {
+			return StockHistory{}, fmt.Errorf("read stock history: %w", err)
+		}
+		history.Movements = append(history.Movements, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return StockHistory{}, err
+	}
+	if len(history.Movements) > stockHistoryPageSize {
+		history.Movements = history.Movements[:stockHistoryPageSize]
+		history.NextBefore = history.Movements[stockHistoryPageSize-1].ID
+	}
+	return history, nil
+}

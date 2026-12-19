@@ -1,0 +1,91 @@
+import { useState } from "react";
+import { CatalogPhoto } from "@/components/catalog/catalog-photo";
+import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
+import { formatRupiah } from "@/components/catalog/catalog-format";
+import { InventorySheet } from "@/components/inventory/stock-sheet";
+import { StockQuantity } from "@/components/inventory/stock-controls";
+import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
+import { Button } from "@/components/ui/button";
+import type { Motif, Product } from "@/types/product";
+
+export type OrderDraft = Record<number, number>;
+
+export function OrderPicker({ products, selection, onChange, initialProduct, initialMotif }: {
+  products: Product[];
+  selection: OrderDraft;
+  onChange: (selection: OrderDraft) => void;
+  initialProduct?: number;
+  initialMotif?: number;
+}) {
+  const [productId, setProduct] = useState(initialProduct ?? products[0]?.id ?? 0);
+  const [search, setSearch] = useState("");
+  const [readyOnly, setReadyOnly] = useState(true);
+  const [editing, setEditing] = useState<number | undefined>(initialMotif);
+  const product = products.find(({ id }) => id === productId) ?? products[0];
+  const motifs = product?.motifs.filter((motif) =>
+    motif.name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")) &&
+    (!readyOnly || motif.variants.some((variant) => variant.available > 0 || selection[variant.id] > 0))) ?? [];
+  const motif = product?.motifs.find(({ id }) => id === editing);
+
+  return <>
+    <Field label="Model produk"><select className={fieldClass} value={product?.id ?? ""} onChange={(event) => {
+      setProduct(Number(event.currentTarget.value)); setSearch(""); setEditing(undefined);
+    }}>
+      {!products.length && <option value="">Belum ada model</option>}
+      {products.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+    </select></Field>
+    <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+      <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
+      <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
+        {readyOnly ? "Ready saja" : "Semua stok"}
+      </Button>
+    </div>
+    {motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5">
+      {motifs.map((item) => {
+        const ready = item.variants.reduce((sum, variant) => sum + variant.available, 0);
+        const chosen = item.variants.reduce((sum, variant) => sum + (selection[variant.id] ?? 0), 0);
+        const image = item.thumbnail_url || item.image_url;
+        const price = Math.min(...item.variants.map((variant) => variant.price));
+        return <li key={item.id} className="min-w-0">
+          <CatalogPhoto photo={image ? { src: image, alt: item.name } : undefined} placeholder="Foto motif" className="rounded-photo" />
+          <p className="mt-2 font-semibold wrap-anywhere">{item.name}</p>
+          <p className="text-sm text-muted-foreground">{Number.isFinite(price) ? formatRupiah(price) : "—"} · {item.variants.map((variant) => variant.size).join(", ")}</p>
+          <p className={ready ? "text-sm text-ready" : "text-sm text-destructive"}>{ready} pcs ready</p>
+          <Button className={`mt-2 w-full ${actionClass}`} variant={chosen ? "default" : "secondary"}
+            aria-label={`Pilih ukuran ${item.name}`} disabled={!ready && !chosen} onClick={() => setEditing(item.id)}>
+            {chosen ? `${chosen} pcs dipilih` : "Pilih ukuran"}
+          </Button>
+        </li>;
+      })}
+    </ul> : <div className="mt-4"><CatalogState status={{ kind: "empty", message: "Motif untuk pesanan tidak ditemukan." }} /></div>}
+    {product && motif && <OrderSizes key={motif.id} motif={motif} modelName={product.name} selection={selection}
+      onClose={() => setEditing(undefined)} onSave={(values) => { onChange({ ...selection, ...values }); setEditing(undefined); }} />}
+  </>;
+}
+
+function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
+  motif: Motif;
+  modelName: string;
+  selection: OrderDraft;
+  onClose: () => void;
+  onSave: (draft: OrderDraft) => void;
+}) {
+  const [draft, setDraft] = useState<Record<number, string>>(Object.fromEntries(motif.variants.map(({ id }) => [id, String(selection[id] ?? 0)])));
+  const invalid = motif.variants.some(({ id, available }) => !/^\d+$/.test(draft[id]) || Number(draft[id]) > available);
+  return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}>
+    <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
+      {motif.variants.map((variant) => <li key={variant.id} className="flex min-h-[68px] flex-wrap items-center justify-between gap-2 py-2">
+        <div>
+          <p className="font-semibold">Ukuran {variant.size}</p>
+          <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · <span className="text-ready">Tersedia {variant.available} pcs</span></p>
+        </div>
+        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available} value={draft[variant.id]}
+          onChange={(value) => setDraft((previous) => ({ ...previous, [variant.id]: value }))} />
+      </li>)}
+    </ul>
+    <Button className={`mt-4 w-full ${actionClass}`} disabled={invalid}
+      onClick={() => onSave(Object.fromEntries(Object.entries(draft).map(([id, value]) => [id, Number(value)])))}>
+      Simpan pilihan ukuran
+    </Button>
+  </InventorySheet>;
+}

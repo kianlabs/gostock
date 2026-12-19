@@ -1,0 +1,566 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+type inventoryFixture struct {
+	t      *testing.T
+	db     *sql.DB
+	router http.Handler
+}
+
+func openInventoryFixture(t *testing.T, path string) inventoryFixture {
+	t.Helper()
+	db, err := openDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := migrateDatabase(db); err != nil {
+		t.Fatal(err)
+	}
+	return inventoryFixture{t: t, db: db, router: newRouter(NewProductRepository(db))}
+}
+
+func newInventoryFixture(t *testing.T) inventoryFixture {
+	t.Helper()
+	return openInventoryFixture(t, filepath.Join(t.TempDir(), "inventory.db"))
+}
+
+func sendInventoryRequest(router http.Handler, method, path, contentType, key string, body io.Reader) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, body)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	if key != "" {
+		request.Header.Set("Idempotency-Key", key)
+	}
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	return response
+}
+
+func (f inventoryFixture) json(method, path, body, key string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return sendInventoryRequest(f.router, method, path, "application/json", key, strings.NewReader(body))
+}
+
+func (f inventoryFixture) multipart(method, path, data, key string, photos ...[]byte) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("data", data); err != nil {
+		f.t.Fatal(err)
+	}
+	for i, photo := range photos {
+		part, err := writer.CreateFormFile(fmt.Sprintf("photo_%d", i), "../../promo.png")
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if _, err := part.Write(photo); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+	return sendInventoryRequest(f.router, method, path, writer.FormDataContentType(), key, &body)
+}
+
+func requireInventoryStatus(t *testing.T, response *httptest.ResponseRecorder, expected ...int) {
+	t.Helper()
+	for _, status := range expected {
+		if response.Code == status {
+			return
+		}
+	}
+	t.Fatalf("status = %d, want %v, body = %s", response.Code, expected, response.Body)
+}
+
+func decodeInventoryResponse[T any](t *testing.T, response *httptest.ResponseRecorder) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
+		t.Fatalf("decode response %s: %v", response.Body, err)
+	}
+	return value
+}
+
+func (f inventoryFixture) createModel() string {
+	f.t.Helper()
+	response := f.json(http.MethodPost, "/api/products", `{"name":"Model uji","price":71000}`, "")
+	requireInventoryStatus(f.t, response, http.StatusCreated)
+	product := decodeInventoryResponse[Product](f.t, response)
+	if product.ID <= 0 || product.Name != "Model uji" || product.Price != 71000 {
+		f.t.Fatalf("unexpected created model: %+v", product)
+	}
+	return fmt.Sprintf("/api/products/%d", product.ID)
+}
+
+func (f inventoryFixture) model(path string) Product {
+	f.t.Helper()
+	response := f.json(http.MethodGet, path, "", "")
+	requireInventoryStatus(f.t, response, http.StatusOK)
+	return decodeInventoryResponse[Product](f.t, response)
+}
+
+func (f inventoryFixture) createMotif(modelPath, variants string) Motif {
+	f.t.Helper()
+	body := `[{"name":"","variants":` + variants + `}]`
+	response := f.multipart(http.MethodPost, modelPath+"/motifs", body, "")
+	requireInventoryStatus(f.t, response, http.StatusCreated)
+	product := f.model(modelPath)
+	return product.Motifs[len(product.Motifs)-1]
+}
+
+func (f inventoryFixture) count(query string, want int) {
+	f.t.Helper()
+	var got int
+	if err := f.db.QueryRow(query).Scan(&got); err != nil {
+		f.t.Fatalf("count %q: %v", query, err)
+	}
+	if got != want {
+		f.t.Fatalf("count %q = %d, want %d", query, got, want)
+	}
+}
+
+func testInventoryPoster(t *testing.T, blue uint8) []byte {
+	t.Helper()
+	poster := image.NewRGBA(image.Rect(0, 0, 600, 1000))
+	poster.Set(10, 12, color.RGBA{R: 125, B: blue, A: 255})
+	var output bytes.Buffer
+	if err := png.Encode(&output, poster); err != nil {
+		t.Fatal(err)
+	}
+	return output.Bytes()
+}
+
+func TestInventoryModelMotifAndVariantLifecycle(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[
+		{"size":" m ","price":null,"stock":4},
+		{"size":"Jumbo","price":95000,"stock":0}
+	]`)
+	if motif.Name == "" || len(motif.Variants) != 2 {
+		t.Fatalf("unexpected motif: %+v", motif)
+	}
+	if v := motif.Variants[0]; v.Size != "M" || v.Price != 71000 || !v.UsesDefaultPrice ||
+		v.Stock != 4 || v.Reserved != 0 || v.Available != 4 {
+		t.Fatalf("unexpected inherited variant: %+v", v)
+	}
+
+	response := f.json(http.MethodPatch, modelPath, `{"name":"Model diperbarui","price":76000}`, "")
+	requireInventoryStatus(t, response, http.StatusOK, http.StatusNoContent)
+	model := f.model(modelPath)
+	if model.Name != "Model diperbarui" || model.Price != 76000 ||
+		model.Motifs[0].Variants[0].Price != 76000 || model.Motifs[0].Variants[1].Price != 95000 {
+		t.Fatalf("new model price did not flow through correctly: %+v", model)
+	}
+
+	motifPath := fmt.Sprintf("%s/motifs/%d", modelPath, motif.ID)
+	response = f.multipart(http.MethodPatch, motifPath, `{"name":"Bunga Merah"}`, "", testInventoryPoster(t, 60))
+	requireInventoryStatus(t, response, http.StatusOK, http.StatusNoContent)
+	detailResponse := f.json(http.MethodGet, motifPath, "", "")
+	requireInventoryStatus(t, detailResponse, http.StatusOK)
+	if name := f.model(modelPath).Motifs[0].Name; name != "Bunga Merah" {
+		t.Fatalf("motif name = %q", name)
+	}
+
+	variantsPath := motifPath + "/variants"
+	response = f.json(http.MethodPost, variantsPath, `{"size":"Anak 5–6","price":80000,"stock":0}`, "")
+	requireInventoryStatus(t, response, http.StatusCreated)
+	custom := f.model(modelPath).Motifs[0].Variants[2]
+	if custom.Size != "Anak 5–6" || custom.Price != 80000 || custom.UsesDefaultPrice {
+		t.Fatalf("unexpected custom size: %+v", custom)
+	}
+	variantPath := fmt.Sprintf("%s/%d", variantsPath, custom.ID)
+	response = f.json(http.MethodPatch, variantPath, `{"size":"Anak 6–7","price":null}`, "")
+	requireInventoryStatus(t, response, http.StatusOK, http.StatusNoContent)
+	custom = f.model(modelPath).Motifs[0].Variants[2]
+	if custom.Size != "Anak 6–7" || custom.Price != 76000 || !custom.UsesDefaultPrice {
+		t.Fatalf("variant edit did not persist: %+v", custom)
+	}
+	requireInventoryStatus(t, f.json(http.MethodDelete, variantPath, "", ""), http.StatusNoContent, http.StatusOK)
+	if len(f.model(modelPath).Motifs[0].Variants) != 2 {
+		t.Fatal("unused size was not removed")
+	}
+
+	requireInventoryStatus(t, f.json(http.MethodDelete, modelPath, "", ""), http.StatusConflict, http.StatusBadRequest)
+	requireInventoryStatus(t, f.json(http.MethodDelete, motifPath, "", ""), http.StatusConflict, http.StatusBadRequest)
+	active := motif.Variants[0]
+	f.adjustStock(modelPath, active.ID, "koreksi", 0, active.Stock)
+	historicalSizePath := fmt.Sprintf("%s/%d", variantsPath, active.ID)
+	requireInventoryStatus(t, f.json(http.MethodDelete, historicalSizePath, "", ""), http.StatusConflict, http.StatusBadRequest)
+
+	requireInventoryStatus(t, f.json(http.MethodDelete, motifPath, "", ""), http.StatusNoContent, http.StatusOK)
+	requireInventoryStatus(t, f.json(http.MethodGet, motifPath, "", ""), http.StatusNotFound)
+	requireInventoryStatus(t, f.json(http.MethodDelete, modelPath, "", ""), http.StatusNoContent, http.StatusOK)
+	requireInventoryStatus(t, f.json(http.MethodGet, modelPath, "", ""), http.StatusNotFound)
+	response = f.json(http.MethodGet, "/api/products", "", "")
+	requireInventoryStatus(t, response, http.StatusOK)
+	if got := decodeInventoryResponse[[]Product](t, response); len(got) != 0 {
+		t.Fatalf("archived model appeared in catalog: %+v", got)
+	}
+	f.count("SELECT COUNT(*) FROM products WHERE archived_at IS NOT NULL", 1)
+	f.count("SELECT COUNT(*) FROM motifs WHERE archived_at IS NOT NULL", 1)
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE physical_after = 0 AND physical_before = 4", 1)
+}
+
+func (f inventoryFixture) adjustStock(modelPath string, variantID int, reason string, quantity, expected int) {
+	f.t.Helper()
+	body := fmt.Sprintf(`{"reason":%q,"changes":[{"variant_id":%d,"quantity":%d,"expected_physical":%d}]}`,
+		reason, variantID, quantity, expected)
+	requireInventoryStatus(f.t, f.json(http.MethodPost, modelPath+"/stock", body, ""), http.StatusOK)
+}
+
+func TestInventoryValidationAndBulkAtomicity(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	path := modelPath + "/motifs"
+	valid := `{"name":"","variants":[{"size":"All Size","price":null,"stock":2}]}`
+	photo := testInventoryPoster(t, 22)
+	invalidVariants := map[string]string{
+		"duplicate":        `[{"size":"Kids 2","stock":1},{"size":"  kids   2 ","stock":0}]`,
+		"exclusive":        `[{"size":"all size","stock":1},{"size":"XL","stock":2}]`,
+		"no stock":         `[{"size":"L","stock":0}]`,
+		"missing stock":    `[{"size":"L","stock":3},{"size":"XL"}]`,
+		"negative":         `[{"size":"L","stock":3},{"size":"XL","stock":-1}]`,
+		"fractional price": `[{"size":"XL","stock":1,"price":12000.5}]`,
+	}
+	for name, variants := range invalidVariants {
+		t.Run(name, func(t *testing.T) {
+			body := `[` + valid + `,{"name":"Baris tidak valid","variants":` + variants + `}]`
+			requireInventoryStatus(t, f.json(http.MethodPost, path+"/preview", body, ""), http.StatusBadRequest, http.StatusUnprocessableEntity)
+			requireInventoryStatus(t, f.multipart(http.MethodPost, path, body, "", photo, photo), http.StatusBadRequest, http.StatusUnprocessableEntity)
+		})
+	}
+	f.count("SELECT COUNT(*) FROM motifs", 0)
+	f.count("SELECT COUNT(*) FROM inventory_photos", 0)
+
+	// Force the second insert to fail after the first motif has written variants and history.
+	if _, err := f.db.Exec(`
+		CREATE TRIGGER test_reject_second_motif BEFORE INSERT ON motifs
+		WHEN NEW.name = 'Gagal di SQLite' BEGIN
+			SELECT RAISE(ABORT, 'test database failure');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	second := `{"name":"Gagal di SQLite","variants":[{"size":"S","stock":3},{"size":"XL","stock":0,"price":80000}]}`
+	requireInventoryStatus(t, f.multipart(http.MethodPost, path, `[`+valid+`,`+second+`]`, "failed-batch", photo, photo), http.StatusInternalServerError)
+	for _, table := range []string{"motifs", "variants", "inventory_photos", "stock_movements", "inventory_requests"} {
+		f.count("SELECT COUNT(*) FROM "+table, 0)
+	}
+
+	body := `[` + valid + `,` + strings.Replace(second, "Gagal di SQLite", "", 1) + `]`
+	requireInventoryStatus(t, f.json(http.MethodPost, path+"/preview", body, ""), http.StatusOK, http.StatusNoContent)
+	f.count("SELECT COUNT(*) FROM motifs", 0)
+	first := f.multipart(http.MethodPost, path, body, "same-batch", photo, photo)
+	requireInventoryStatus(t, first, http.StatusCreated)
+	replay := f.multipart(http.MethodPost, path, body, "same-batch", photo, photo)
+	requireInventoryStatus(t, replay, http.StatusCreated, http.StatusOK)
+	requireInventoryStatus(t, f.multipart(http.MethodPost, path, "["+valid+"]", "same-batch", photo), http.StatusConflict)
+	model := f.model(modelPath)
+	if len(model.Motifs) != 2 || model.Motifs[0].Name == model.Motifs[1].Name ||
+		len(model.Motifs[0].Variants) != 1 || len(model.Motifs[1].Variants) != 2 {
+		t.Fatalf("unexpected result of mixed-size bulk input and replay: %+v", model)
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE physical_before = 0 AND physical_after IN (2, 3)", 2)
+}
+
+func TestInventoryDoesNotReuseDeletedVariantIDs(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[{"size":"M","stock":2}]`)
+	variantsPath := fmt.Sprintf("%s/motifs/%d/variants", modelPath, motif.ID)
+	oldResponse := f.json(http.MethodPost, variantsPath, `{"size":"XL","stock":0}`, "")
+	requireInventoryStatus(t, oldResponse, http.StatusCreated)
+	old := decodeInventoryResponse[Variant](t, oldResponse)
+	requireInventoryStatus(t, f.json(http.MethodDelete, fmt.Sprintf("%s/%d", variantsPath, old.ID), "", ""), http.StatusNoContent)
+	newResponse := f.json(http.MethodPost, variantsPath, `{"size":"Jumbo","stock":0}`, "")
+	requireInventoryStatus(t, newResponse, http.StatusCreated)
+	replacement := decodeInventoryResponse[Variant](t, newResponse)
+	if replacement.ID <= old.ID {
+		t.Fatalf("replacement id %d must be greater than removed id %d", replacement.ID, old.ID)
+	}
+	stale := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":1}]}`, old.ID)
+	requireInventoryStatus(t, f.json(http.MethodPost, modelPath+"/stock", stale, ""), http.StatusNotFound)
+	if variant := f.model(modelPath).Motifs[0].Variants[1]; variant.Stock != 0 {
+		t.Fatalf("stale mutation changed replacement variant: %+v", variant)
+	}
+}
+
+func TestInventoryStockConsistencyAndHistory(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[{"size":"S","stock":5},{"size":"L","stock":9}]`)
+	first, second := motif.Variants[0].ID, motif.Variants[1].ID
+	if _, err := f.db.Exec("UPDATE variants SET reserved = 3 WHERE id = ?", first); err != nil {
+		t.Fatal(err)
+	}
+
+	stockPath := modelPath + "/stock"
+	invalid := fmt.Sprintf(`{"reason":"koreksi","changes":[
+		{"variant_id":%d,"quantity":8,"expected_physical":9},
+		{"variant_id":%d,"quantity":2,"expected_physical":5}
+	]}`, second, first)
+	requireInventoryStatus(t, f.json(http.MethodPost, stockPath, invalid, ""), http.StatusBadRequest, http.StatusConflict, http.StatusUnprocessableEntity)
+	stock := f.model(modelPath).Motifs[0].Variants
+	if stock[0].Stock != 5 || stock[1].Stock != 9 {
+		t.Fatalf("failed correction changed physical quantities: %+v", stock)
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE physical_before != 0", 0)
+
+	restock := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":4},{"variant_id":%d,"quantity":2}]}`, first, second)
+	requireInventoryStatus(t, f.json(http.MethodPost, stockPath, restock, "incoming-load"), http.StatusOK)
+	requireInventoryStatus(t, f.json(http.MethodPost, stockPath, restock, "incoming-load"), http.StatusOK)
+	stale := fmt.Sprintf(`{"reason":"koreksi","changes":[{"variant_id":%d,"quantity":4,"expected_physical":5}]}`, first)
+	requireInventoryStatus(t, f.json(http.MethodPost, stockPath, stale, ""), http.StatusConflict)
+
+	f.adjustStock(modelPath, first, "rusak", 6, 9)
+	stock = f.model(modelPath).Motifs[0].Variants
+	if stock[0].Stock != 6 || stock[0].Reserved != 3 || stock[0].Available != 3 || stock[1].Stock != 11 {
+		t.Fatalf("unexpected quantities after restock and correction: %+v", stock)
+	}
+	historyPath := fmt.Sprintf("%s/motifs/%d/history", modelPath, motif.ID)
+	historyResponse := f.json(http.MethodGet, historyPath, "", "")
+	requireInventoryStatus(t, historyResponse, http.StatusOK)
+	history := decodeInventoryResponse[struct{ Movements []StockMovement }](t, historyResponse).Movements
+	if len(history) < 3 {
+		t.Fatalf("missing movements: %+v", history)
+	}
+	latest := history[0]
+	if latest.VariantID != first || latest.Size != "S" || latest.Reason != "rusak" ||
+		latest.PhysicalBefore != 9 || latest.PhysicalAfter != 6 || latest.ReservedBefore != 3 ||
+		latest.ReservedAfter != 3 || latest.CreatedAt == "" {
+		t.Fatalf("incorrect correction movement: %+v", latest)
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason = 'barang_masuk' AND physical_before != 0", 2)
+}
+
+func TestInventoryConcurrentStockMutations(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[{"size":"All Size","stock":2}]`)
+	variantID := motif.Variants[0].ID
+	stockPath := modelPath + "/stock"
+	const workers = 12
+	results := make(chan *httptest.ResponseRecorder, workers)
+	start := make(chan struct{})
+	var work sync.WaitGroup
+	for worker := range workers {
+		work.Go(func() {
+			<-start
+			key := fmt.Sprintf("warehouse-%d", worker)
+			body := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":1}]}`, variantID)
+			results <- sendInventoryRequest(f.router, http.MethodPost, stockPath, "application/json", key, strings.NewReader(body))
+		})
+	}
+	close(start)
+	work.Wait()
+	close(results)
+	for response := range results {
+		requireInventoryStatus(t, response, http.StatusOK)
+	}
+	if variant := f.model(modelPath).Motifs[0].Variants[0]; variant.Stock != workers+2 || variant.Available != workers+2 {
+		t.Fatalf("concurrent updates lost stock: %+v", variant)
+	}
+	rows, err := f.db.Query("SELECT physical_before, physical_after FROM stock_movements WHERE reason = 'barang_masuk' AND physical_before != 0 ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	expected := 2
+	for rows.Next() {
+		var before, after int
+		if err := rows.Scan(&before, &after); err != nil {
+			t.Fatal(err)
+		}
+		if before != expected || after != expected+1 {
+			t.Fatalf("movement broke sequence at %d: %d → %d", expected, before, after)
+		}
+		expected = after
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if expected != workers+2 {
+		t.Fatalf("movement sequence ended at %d", expected)
+	}
+}
+
+func TestInventoryCorrectionRequiresAnExplicitQuantity(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[{"size":"All Size","stock":7}]`)
+	variantID := motif.Variants[0].ID
+	for _, quantity := range []string{"", `,"quantity":null`} {
+		body := fmt.Sprintf(`{"reason":"koreksi","changes":[{"variant_id":%d,"expected_physical":7%s}]}`, variantID, quantity)
+		response := f.json(http.MethodPost, modelPath+"/stock", body, "")
+		requireInventoryStatus(t, response, http.StatusBadRequest, http.StatusUnprocessableEntity)
+	}
+	if stock := f.model(modelPath).Motifs[0].Variants[0].Stock; stock != 7 {
+		t.Fatalf("missing quantity altered physical stock: %d", stock)
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason = 'koreksi'", 0)
+}
+
+func TestInventoryHistoryCursorAndArchivedRecords(t *testing.T) {
+	f := newInventoryFixture(t)
+	modelPath := f.createModel()
+	motif := f.createMotif(modelPath, `[{"size":"M","stock":1}]`)
+	variantID := motif.Variants[0].ID
+	for range 32 {
+		f.adjustStock(modelPath, variantID, "barang_masuk", 1, 0)
+	}
+	f.adjustStock(modelPath, variantID, "koreksi", 0, 33)
+
+	motifPath := fmt.Sprintf("%s/motifs/%d", modelPath, motif.ID)
+	requireInventoryStatus(t, f.json(http.MethodDelete, motifPath, "", ""), http.StatusNoContent, http.StatusOK)
+	historyPath := motifPath + "/history"
+	firstResponse := f.json(http.MethodGet, historyPath, "", "")
+	requireInventoryStatus(t, firstResponse, http.StatusOK)
+	first := decodeInventoryResponse[StockHistory](t, firstResponse)
+	if len(first.Movements) != 30 || first.NextBefore <= 0 {
+		t.Fatalf("unexpected history first page size %d or cursor %d", len(first.Movements), first.NextBefore)
+	}
+	secondResponse := f.json(http.MethodGet, fmt.Sprintf("%s?before=%d", historyPath, first.NextBefore), "", "")
+	requireInventoryStatus(t, secondResponse, http.StatusOK)
+	second := decodeInventoryResponse[StockHistory](t, secondResponse)
+	if len(second.Movements) != 4 || second.NextBefore != 0 {
+		t.Fatalf("unexpected history second page size %d or cursor %d", len(second.Movements), second.NextBefore)
+	}
+	for i, entry := range append(first.Movements, second.Movements...) {
+		if entry.ID != first.Movements[0].ID-i {
+			t.Fatalf("history omitted or duplicated at %d: %+v", i, entry)
+		}
+	}
+}
+
+func TestInventoryPhotoValidationReplacementAndPersistence(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "inventory.db")
+	f := openInventoryFixture(t, dbPath)
+	modelPath := f.createModel()
+	path := modelPath + "/motifs"
+	body := `[{"variants":[{"size":"M","stock":1}]}]`
+	photo := testInventoryPoster(t, 90)
+
+	invalidPhotos := map[string][]byte{
+		"markup":    []byte("<svg><title>not a poster</title></svg>"),
+		"truncated": photo[:30],
+		"oversize":  append(append([]byte(nil), photo...), make([]byte, 5<<20)...),
+	}
+	for name, data := range invalidPhotos {
+		t.Run(name, func(t *testing.T) {
+			response := f.multipart(http.MethodPost, path, body, "", data)
+			requireInventoryStatus(t, response, http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity)
+		})
+	}
+	f.count("SELECT COUNT(*) FROM inventory_photos", 0)
+	f.count("SELECT COUNT(*) FROM motifs", 0)
+
+	requireInventoryStatus(t, f.multipart(http.MethodPost, path, body, "", photo), http.StatusCreated)
+	motif := f.model(modelPath).Motifs[0]
+	if !strings.HasPrefix(motif.ImageURL, "/api/photos/") || strings.Contains(motif.ImageURL, "promo.png") || motif.ThumbnailURL == "" {
+		t.Fatalf("unexpected photo URLs: %+v", motif)
+	}
+	original := f.json(http.MethodGet, motif.ImageURL, "", "")
+	requireInventoryStatus(t, original, http.StatusOK)
+	if !bytes.Equal(original.Body.Bytes(), photo) || original.Header().Get("Content-Type") != "image/png" {
+		t.Fatal("original poster bytes or MIME type changed")
+	}
+	thumbnail := f.json(http.MethodGet, motif.ThumbnailURL, "", "")
+	requireInventoryStatus(t, thumbnail, http.StatusOK)
+	if thumbnail.Body.Len() == 0 || bytes.Equal(thumbnail.Body.Bytes(), photo) {
+		t.Fatal("expected a distinct thumbnail")
+	}
+
+	replacement := testInventoryPoster(t, 130)
+	motifPath := fmt.Sprintf("%s/%d", path, motif.ID)
+	requireInventoryStatus(t, f.multipart(http.MethodPatch, motifPath, `{"name":"Poster baru"}`, "", replacement), http.StatusOK, http.StatusNoContent)
+	requireInventoryStatus(t, f.json(http.MethodGet, motif.ImageURL, "", ""), http.StatusNotFound)
+	f.count("SELECT COUNT(*) FROM inventory_photos", 1)
+
+	snapshotPath := filepath.Join(t.TempDir(), "snapshot.db")
+	if _, err := f.db.Exec("VACUUM INTO ?", snapshotPath); err != nil {
+		t.Fatalf("create inventory snapshot: %v", err)
+	}
+	snapshot := openInventoryFixture(t, snapshotPath)
+	snapshotMotif := snapshot.model(modelPath).Motifs[0]
+	snapshotPoster := snapshot.json(http.MethodGet, snapshotMotif.ImageURL, "", "")
+	requireInventoryStatus(t, snapshotPoster, http.StatusOK)
+	if !bytes.Equal(snapshotPoster.Body.Bytes(), replacement) {
+		t.Fatal("backup did not include original poster")
+	}
+	snapshot.count("SELECT COUNT(*) FROM stock_movements", 1)
+	snapshot.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openInventoryFixture(t, dbPath)
+	motif = reopened.model(modelPath).Motifs[0]
+	if motif.Name != "Poster baru" || motif.Variants[0].Stock != 1 {
+		t.Fatalf("motif state did not survive reopen: %+v", motif)
+	}
+	response := reopened.json(http.MethodGet, motif.ImageURL, "", "")
+	requireInventoryStatus(t, response, http.StatusOK)
+	if !bytes.Equal(response.Body.Bytes(), replacement) {
+		t.Fatal("replacement poster did not survive reopen")
+	}
+}
+
+func TestInventoryMigrationPreservesExistingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := openDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(initialSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		PRAGMA user_version = 1;
+		INSERT INTO products (id, name, price) VALUES (7, 'Model lama', 69000);
+		INSERT INTO motifs (id, product_id, name, image_url) VALUES (5, 7, 'Bunga lama', '/catalog/legacy.jpg');
+		INSERT INTO variants (id, motif_id, size, price, stock, reserved) VALUES (4, 5, 'XL', 72000, 6, 2);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f := openInventoryFixture(t, path)
+	model := f.model("/api/products/7")
+	motif := model.Motifs[0]
+	variant := motif.Variants[0]
+	if motif.ImageURL != "/catalog/legacy.jpg" || variant.Price != 72000 || variant.UsesDefaultPrice ||
+		variant.Stock != 6 || variant.Reserved != 2 || variant.Available != 4 {
+		t.Fatalf("legacy fields changed after migration: %+v", motif)
+	}
+	var mode, integrity string
+	if err := f.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode = %q, err = %v", mode, err)
+	}
+	if err := f.db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("integrity check = %q, err = %v", integrity, err)
+	}
+	f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+}

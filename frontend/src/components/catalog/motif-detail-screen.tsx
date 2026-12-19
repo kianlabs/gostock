@@ -1,0 +1,133 @@
+import { AppLayout } from "@/components/layout/app-layout";
+import { Button } from "@/components/ui/button";
+import type { CatalogLink } from "@/lib/catalog-navigation";
+import { cn } from "@/lib/utils";
+import { catalogNumber, formatRupiah } from "./catalog-format";
+import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
+import { CatalogBackButton, CatalogState, type CatalogStatus } from "./catalog-ui";
+import { MotifPhotoViewer } from "./motif-photo-viewer";
+
+export interface MotifDetail {
+  modelName: string;
+  motifName: string;
+  price: number;
+  ready: number;
+  photo?: CatalogPhotoSource;
+  sizes: readonly MotifSizeRow[];
+}
+
+export interface MotifSizeRow {
+  id: number;
+  size: string;
+  price: number;
+  physical: number;
+  keep: number;
+  ready: number;
+}
+
+export interface MotifDetailScreenProps {
+  detail?: MotifDetail;
+  status?: CatalogStatus;
+  enterFrom?: "right" | "left";
+  backLink?: CatalogLink;
+  backLabel?: string;
+  onStockHistory?: () => void;
+  onAdjustStock?: () => void;
+  onManageMotif?: () => void;
+  notice?: string;
+  orderHref?: string;
+}
+
+export function MotifDetailScreen({
+  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, notice, orderHref,
+}: MotifDetailScreenProps) {
+  const canAct = !status && !!detail;
+  const actions = (
+    <div className="app-bottom" role="group" aria-label="Aksi motif">
+      <div className="grid min-h-[72px] grid-cols-[140fr_218fr] items-center gap-2.5 rounded-action-bar border border-border bg-card p-[9px]">
+        <Button variant="secondary" className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" onClick={onAdjustStock} disabled={!canAct || !onAdjustStock}>
+          Atur stok
+        </Button>
+        <Button className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" nativeButton={!orderHref} render={orderHref ? <a href={orderHref} /> : undefined} disabled={!canAct || !orderHref}>
+          Catat pesanan
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <AppLayout footer={actions} enterFrom={enterFrom} mainClassName="px-5 pt-[max(16px,env(safe-area-inset-top,0px))] pb-[calc(108px+env(safe-area-inset-bottom,0px))]">
+      <header className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3.5">
+        <CatalogBackButton label={backLabel} link={backLink} />
+        <h1 className="text-[clamp(1.125rem,5.8vw,1.5rem)] leading-tight font-semibold tracking-[-0.025em]">Detail motif</h1>
+        <Button variant="ghost" className="h-11 px-0 font-normal text-info" onClick={onStockHistory} disabled={!canAct || !onStockHistory}>
+          Riwayat stok
+        </Button>
+      </header>
+
+      {notice && <p role="status" className="mt-2 rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
+      <div className="mt-3.5">
+        {status ? <CatalogState status={status} /> : detail ? (
+          <>
+            {detail.photo?.src.trim() ? (
+              <MotifPhotoViewer key={detail.photo.src} photo={detail.photo} title={`${detail.modelName} · ${detail.motifName}`} />
+            ) : (
+              <CatalogPhoto photo={detail.photo} placeholder="Foto motif" className="mx-auto max-w-[268px] rounded-photo bg-card" eager />
+            )}
+            <div className="mt-3.5 tabular-nums">
+              <div className="flex items-center justify-between gap-2">
+                <p className="leading-5 text-muted-foreground wrap-anywhere">{detail.modelName}</p>
+                <Button className="h-11 rounded-full text-info" variant="ghost" onClick={onManageMotif}>Kelola motif</Button>
+              </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <h2 className="min-w-0 text-2xl leading-[30px] font-semibold tracking-[-0.02em] wrap-anywhere">{detail.motifName}</h2>
+                <p className="text-xl leading-[26px] font-semibold tracking-[-0.02em]">{formatRupiah(detail.price)}</p>
+              </div>
+              <p className={cn("mt-2 leading-5 font-semibold", detail.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(detail.ready)} ready</p>
+            </div>
+            <div className="mt-[13px]">
+              {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran." }} />}
+            </div>
+          </>
+        ) : <CatalogState status={{ kind: "empty", message: "Detail motif tidak tersedia." }} />}
+      </div>
+    </AppLayout>
+  );
+}
+
+function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
+  return (
+    <div className="rounded-search bg-card">
+      <table className="w-full border-separate border-spacing-0 text-right text-sm tabular-nums [&_td]:px-2 [&_th]:px-2 [&_tr>:first-child]:pl-3 [&_tr>:last-child]:pr-3">
+        <caption className="sr-only">Stok per ukuran. Harga dalam rupiah.</caption>
+        <colgroup>
+          <col className="w-[18%]" />
+          <col className="w-[22%]" />
+          <col className="w-[18%]" />
+          <col className="w-[18%]" />
+          <col className="w-[24%]" />
+        </colgroup>
+        <thead className="bg-secondary text-xs text-muted-foreground">
+          <tr className="h-[35px] [&_th]:font-medium">
+            <th scope="col" className="rounded-tl-search text-left">Ukuran</th>
+            <th scope="col">Harga</th>
+            <th scope="col">Fisik</th>
+            <th scope="col">Keep</th>
+            <th scope="col" className="rounded-tr-search">Ready</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sizes.map((row) => (
+            <tr key={row.id} className="h-[43px] [&>*]:border-t [&>*]:py-1 [&>*]:wrap-anywhere">
+              <th scope="row" className="text-left font-semibold">{row.size}</th>
+              <td>{catalogNumber.format(row.price)}</td>
+              <td>{catalogNumber.format(row.physical)}</td>
+              <td className={row.keep === 0 ? "text-muted-foreground" : "text-keep"}>{catalogNumber.format(row.keep)}</td>
+              <td className={cn("font-semibold", row.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(row.ready)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -1,14 +1,25 @@
-# Runtime data (jangan di-commit, rutin backup)
+# Local data and credentials
+.env
+.env.*
+!.env.example
 /data/
 *.db
-*.db-wal
-*.db-shm
-# Binary hasil build
-/stok-baju
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pepper
+*.pem
+*.key
+/uploads/
+/backups/
 
-# build artifacts
-stok-baju-android
-stok-baju
-
-# Local AI agent instructions
-AGENTS.md
+# Build and test output
+node_modules/
+dist/
+/bin/
+/gostock
+/gostock.exe
+*.test
+*.log

@@ -1,0 +1,56 @@
+@layer components {
+  html:has(.app-bottom) {
+    scroll-padding-block-end: calc(108px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-main {
+    margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+
+  .app-bottom {
+    position: fixed;
+    z-index: 10;
+    inset-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    bottom: max(18px, env(safe-area-inset-bottom, 0px));
+    max-width: var(--container-md);
+    margin-inline: auto;
+    padding-inline: 12px;
+  }
+
+  .app-control {
+    touch-action: manipulation;
+    transition: background-color 100ms ease-out, color 100ms ease-out, opacity 100ms ease-out;
+  }
+
+  .app-control:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .app-control:active:not(:disabled) {
+    opacity: 0.75;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app-main[data-enter-from="right"] {
+      --page-entry: 100%;
+      animation: app-page-enter 280ms ease-in-out;
+    }
+
+    .app-main[data-enter-from="left"] {
+      --page-entry: -100%;
+      animation: app-page-enter 250ms ease-in-out;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .app-control {
+      transition: none;
+    }
+  }
+}
+
+@keyframes app-page-enter {
+  from { transform: translateX(var(--page-entry)); }
+  to { transform: translateX(0); }
+}

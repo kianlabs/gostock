@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inputs []MotifInput, photos map[int]*inventoryPhoto, op inventoryOperation) ([]Motif, error) {
+	var motifs []Motif
+	err := r.transact(ctx, func(tx *sql.Tx) error {
+		replayed, err := op.replay(ctx, tx, &motifs)
+		if err != nil || replayed {
+			return err
+		}
+		defaultPrice, err := activeProductPrice(ctx, tx, productID)
+		if err != nil {
+			return err
+		}
+		motifs = make([]Motif, 0, len(inputs))
+		for index, input := range inputs {
+			motif, err := createMotif(ctx, tx, productID, defaultPrice, input, photos[index])
+			if err != nil {
+				return fmt.Errorf("create motif %d: %w", index+1, err)
+			}
+			motifs = append(motifs, motif)
+		}
+		return op.save(ctx, tx, motifs)
+	})
+	return motifs, err
+}
+
+func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, input MotifInput, photo *inventoryPhoto) (Motif, error) {
+	photoID, err := storePhoto(ctx, tx, photo)
+	if err != nil {
+		return Motif{}, err
+	}
+	motif := Motif{Name: input.Name, Variants: make([]Variant, 0, len(input.Variants))}
+	if photo != nil {
+		motif.ImageURL = "/api/photos/" + photo.ID
+		motif.ThumbnailURL = motif.ImageURL + "?thumbnail=1"
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO motifs (product_id, name, image_url, photo_id)
+		VALUES (?, ?, '', ?) RETURNING id`, productID, motif.Name, photoID).Scan(&motif.ID)
+	if err != nil {
+		return Motif{}, fmt.Errorf("insert motif: %w", err)
+	}
+	if motif.Name == "" {
+		motif.Name = fmt.Sprintf("Motif %03d", motif.ID)
+		if _, err := tx.ExecContext(ctx, "UPDATE motifs SET name = ? WHERE id = ?", motif.Name, motif.ID); err != nil {
+			return Motif{}, fmt.Errorf("name motif: %w", err)
+		}
+	}
+
+	for _, variant := range input.Variants {
+		created, err := createVariant(ctx, tx, motif.ID, defaultPrice, variant)
+		if err != nil {
+			return Motif{}, err
+		}
+		motif.Variants = append(motif.Variants, created)
+	}
+	return motif, nil
+}
+
+func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID int, name string, photo *inventoryPhoto) error {
+	return r.transact(ctx, func(tx *sql.Tx) error {
+		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
+			return err
+		}
+		var previous sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT photo_id FROM motifs WHERE id = ?", motifID).Scan(&previous); err != nil {
+			return err
+		}
+		photoID, err := storePhoto(ctx, tx, photo)
+		if err != nil {
+			return err
+		}
+		if name == "" {
+			name = fmt.Sprintf("Motif %03d", motifID)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE motifs SET name = ?, photo_id = COALESCE(?, photo_id) WHERE id = ?", name, photoID, motifID)
+		if err != nil {
+			return fmt.Errorf("update motif: %w", err)
+		}
+		return deleteUnusedPhoto(ctx, tx, previous)
+	})
+}
+
+func (r *ProductRepository) ArchiveMotif(ctx context.Context, productID, motifID int) error {
+	return r.transact(ctx, func(tx *sql.Tx) error {
+		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
+			return err
+		}
+		var hasStock bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM variants WHERE motif_id = ? AND stock > 0)", motifID).Scan(&hasStock)
+		if err != nil {
+			return err
+		}
+		if hasStock {
+			return fmt.Errorf("%w: arsip hanya untuk motif dengan stok fisik nol", errInventoryConflict)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE motifs SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", motifID)
+		return err
+	})
+}
+
+func createVariant(ctx context.Context, tx *sql.Tx, motifID, defaultPrice int, input VariantInput) (Variant, error) {
+	variant := Variant{Size: input.Size, Stock: *input.Stock, Available: *input.Stock, UsesDefaultPrice: input.Price == nil, Price: defaultPrice}
+	if input.Price != nil {
+		variant.Price = *input.Price
+	}
+	err := tx.QueryRowContext(ctx, `UPDATE variant_id_sequence
+		SET last_id = MAX(last_id, (SELECT COALESCE(MAX(id), 0) FROM variants)) + 1
+		WHERE singleton = 1 RETURNING last_id`).Scan(&variant.ID)
+	if err != nil {
+		return Variant{}, fmt.Errorf("allocate variant ID: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO variants (id, motif_id, size, price, stock, uses_default_price)
+		VALUES (?, ?, ?, ?, ?, ?)`, variant.ID, motifID, variant.Size, variant.Price, variant.Stock, variant.UsesDefaultPrice)
+	if err != nil {
+		return Variant{}, fmt.Errorf("insert variant: %w", err)
+	}
+	if variant.Stock > 0 {
+		before := Variant{ID: variant.ID, Size: variant.Size}
+		if err := insertMovement(ctx, tx, before, variant.Stock, "stok_awal"); err != nil {
+			return Variant{}, err
+		}
+	}
+	return variant, nil
+}
+
+func siblingSizes(ctx context.Context, tx *sql.Tx, motifID, exceptID int) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT size FROM variants WHERE motif_id = ? AND id <> ?", motifID, exceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sizes := []string{}
+	for rows.Next() {
+		var size string
+		if err := rows.Scan(&size); err != nil {
+			return nil, err
+		}
+		sizes = append(sizes, size)
+	}
+	return sizes, rows.Err()
+}
+
+func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID, variantID int, input VariantInput) (Variant, error) {
+	var variant Variant
+	err := r.transact(ctx, func(tx *sql.Tx) error {
+		defaultPrice, err := activeMotifPrice(ctx, tx, productID, motifID)
+		if err != nil {
+			return err
+		}
+		sizes, err := siblingSizes(ctx, tx, motifID, variantID)
+		if err != nil {
+			return err
+		}
+		if err := validateSizes(append(sizes, input.Size)); err != nil {
+			return err
+		}
+		if variantID == 0 {
+			variant, err = createVariant(ctx, tx, motifID, defaultPrice, input)
+			return err
+		}
+		variant.ID, variant.Size, variant.Price = variantID, input.Size, defaultPrice
+		variant.UsesDefaultPrice = input.Price == nil
+		if input.Price != nil {
+			variant.Price = *input.Price
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE variants SET size = ?, price = ?, uses_default_price = ?
+			WHERE id = ? AND motif_id = ? RETURNING stock, reserved`, variant.Size, variant.Price, variant.UsesDefaultPrice,
+			variantID, motifID).Scan(&variant.Stock, &variant.Reserved)
+		variant.Available = variant.Stock - variant.Reserved
+		return err
+	})
+	return variant, err
+}
+
+func (r *ProductRepository) DeleteVariant(ctx context.Context, productID, motifID, variantID int) error {
+	return r.transact(ctx, func(tx *sql.Tx) error {
+		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
+			return err
+		}
+		var stock int
+		var hasHistory bool
+		err := tx.QueryRowContext(ctx, `SELECT stock, EXISTS(SELECT 1 FROM stock_movements WHERE variant_id = variants.id)
+			FROM variants WHERE id = ? AND motif_id = ?`, variantID, motifID).Scan(&stock, &hasHistory)
+		if err != nil {
+			return err
+		}
+		if stock != 0 || hasHistory {
+			return fmt.Errorf("%w: ukuran dengan stok atau riwayat tidak dapat dihapus", errInventoryConflict)
+		}
+		sizes, err := siblingSizes(ctx, tx, motifID, variantID)
+		if err != nil {
+			return err
+		}
+		if len(sizes) == 0 {
+			return fmt.Errorf("%w: motif harus memiliki minimal satu ukuran", errInventoryConflict)
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM variants WHERE id = ?", variantID)
+		return err
+	})
+}

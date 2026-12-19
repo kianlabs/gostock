@@ -1,0 +1,50 @@
+.pin-screen {
+  --pin-height: 100svh;
+  --pin-key-size: clamp(46px, calc(var(--pin-height) * .0837), 74px);
+  min-height: var(--pin-height);
+  padding-top: max(env(safe-area-inset-top), clamp(56px, calc(var(--pin-height) * .1075), 95px));
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+
+.pin-wordmark {
+  font-size: 34px;
+  letter-spacing: -0.04em;
+  line-height: 42px;
+}
+
+.pin-icon {
+  margin-top: clamp(14px, calc(var(--pin-height) * .0238), 21px);
+}
+
+.pin-title {
+  margin-top: clamp(16px, calc(var(--pin-height) * .0362), 32px);
+  font-size: clamp(24px, 7.8vw, 30px);
+  line-height: 38px;
+}
+
+.pin-subtitle { margin-top: 7px; line-height: 24px; }
+.pin-back { top: max(16px, calc(env(safe-area-inset-top) + 12px), 5.8svh); left: max(24px, env(safe-area-inset-left)); }
+
+.pin-interaction {
+  margin-top: clamp(25px, calc(var(--pin-height) * .0645), 57px);
+}
+
+.pin-message { min-height: 20px; margin-top: 13px; }
+.pin-keys { grid-template-columns: repeat(3, var(--pin-key-size)); gap: 8px clamp(14px, 5.8vw, 24px); margin-top: clamp(20px, calc(var(--pin-height) * .0532), 47px); }
+.pin-key { width: var(--pin-key-size); height: var(--pin-key-size); font-size: clamp(23px, calc(var(--pin-key-size) * .405), 30px); }
+.pin-bottom { position: absolute; bottom: max(24px, env(safe-area-inset-bottom), 10svh); inset-inline: max(24px, 8.7%, env(safe-area-inset-left)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pin-error-dots { animation: pin-feedback-shake 340ms ease-in-out; }
+}
+
+@keyframes pin-feedback-shake {
+  25% { transform: translateX(-5px); }
+  65% { transform: translateX(5px); }
+}
+
+@media (max-height: 620px) {
+  .pin-screen { padding-top: max(32px, env(safe-area-inset-top)); }
+  .pin-icon { width: 48px; height: 48px; }
+  .pin-keys { margin-top: 16px; }
+}
