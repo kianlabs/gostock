@@ -93,7 +93,7 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
   const physicalDelta = movement.physical_after - movement.physical_before;
   const reservedDelta = movement.reserved_after - movement.reserved_before;
   const Icon = reservedDelta ? Bookmark : movement.reason === "rusak" ? TriangleAlert : physicalDelta > 0 ? PackagePlus : CircleCheck;
-  const tone = reservedDelta ? "text-keep" : physicalDelta > 0 ? "text-info" : "text-destructive";
+  const tone = physicalDelta ? (physicalDelta > 0 ? "text-info" : "text-destructive") : "text-keep";
   const reason = labelForReason(movement.reason);
   const date = new Date(movement.created_at);
   const signedQuantity = (amount: number) => `${amount > 0 ? "+" : ""}${catalogNumber.format(amount)} pcs`;
@@ -104,12 +104,13 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
       <div className="min-w-0 wrap-anywhere">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <h2 className="font-semibold">{reason}</h2>
-          <p className={`text-sm font-semibold tabular-nums ${tone}`}>{reservedDelta ? `${signedQuantity(reservedDelta)} keep` : signedQuantity(physicalDelta)}</p>
+          <p className={`text-sm font-semibold tabular-nums ${tone}`}>{physicalDelta ? signedQuantity(physicalDelta) : `${signedQuantity(reservedDelta)} keep`}</p>
         </div>
         {!Number.isNaN(date.getTime()) && <time dateTime={movement.created_at} className="text-sm text-muted-foreground">{movementDate.format(date)}</time>}
         <p className="text-xs leading-5 tabular-nums text-muted-foreground">
           Ukuran {movement.size} · Fisik {catalogNumber.format(movement.physical_before)} → {catalogNumber.format(movement.physical_after)} pcs
           {" · "}Keep {catalogNumber.format(movement.reserved_before)} → {catalogNumber.format(movement.reserved_after)}
+          {movement.order_id && <>{" · "}<a className="text-info underline" href={`#/pesanan/${movement.order_id}`}>Pesanan #{movement.order_id}</a></>}
         </p>
       </div>
     </li>
@@ -118,5 +119,8 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
 
 function labelForReason(reason: string) {
   if (reason === "stok_awal" || reason === "initial") return "Stok awal";
+  if (reason === "keep") return "Reservasi Keep";
+  if (reason === "batalkan_keep") return "Batalkan Keep";
+  if (reason === "serah_terima") return "Barang diserahkan";
   return stockReasons[reason as keyof typeof stockReasons] ?? reason;
 }

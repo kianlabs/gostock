@@ -8,6 +8,8 @@ const navigationItems = [
   { id: "customers", label: "Pelanggan", icon: Users },
 ] as const;
 
+const tabHrefs = { home: "#/beranda", stok: "#/stok", orders: "#/pesanan", customers: "#/pelanggan" };
+
 type NavigationTab = (typeof navigationItems)[number]["id"];
 
 export interface BottomNavProps {
@@ -21,7 +23,7 @@ export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
       <ul className="grid h-16 grid-cols-4 rounded-navigation border border-border bg-card p-1 px-[7px]">
         {navigationItems.map(({ id, label, icon: Icon }) => {
           const isActive = id === activeTab;
-          const href = hrefs?.[id];
+          const href = hrefs?.[id] ?? tabHrefs[id];
           const className = cn(
             "flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
             isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground",

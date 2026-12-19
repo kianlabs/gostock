@@ -1,0 +1,89 @@
+import { inventoryRequest } from "./inventory";
+
+export type Delivery = "btc" | "courier" | "direct";
+export type Payment = "cash" | "transfer";
+export type OrderStatus = "keep" | "prepared" | "completed" | "cancelled";
+
+export interface OrderSelection { variant_id: number; quantity: number }
+export interface OrderItem extends OrderSelection {
+  id: number;
+  model_name: string;
+  motif_name: string;
+  size: string;
+  unit_price: number;
+  photo_url: string;
+}
+export interface OrderInput {
+  customer_id: number;
+  owner: "Kyan" | "Mama";
+  channel: Delivery;
+  delivery_address: string;
+  shipping_fee: number;
+  notes: string;
+  payment_status: "paid" | "unpaid";
+  payment_method: Payment;
+  keep_until?: number;
+  fulfillment_at?: number;
+  items: OrderSelection[];
+}
+export interface Order extends Omit<OrderInput, "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
+  id: number;
+  customer_name: string;
+  customer_phone: string;
+  status: OrderStatus;
+  payment_status: "paid" | "unpaid" | "refunded";
+  subtotal: number;
+  quantity: number;
+  photo_url: string;
+  keep_until: number;
+  fulfillment_at: number;
+  created_at: number;
+  updated_at: number;
+}
+export interface OrderDetail extends Order {
+  items: OrderItem[];
+  events: { kind: string; detail?: string; created_at: number }[];
+}
+export interface OrderAction {
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items";
+  refund_confirmed?: boolean;
+  reason?: string;
+  paid_confirmed?: boolean;
+  payment_method?: Payment;
+  items?: OrderSelection[];
+}
+export interface PreparationRow {
+  id: number;
+  customer_name: string;
+  channel: Delivery;
+  status: OrderStatus;
+  delivery_address: string;
+  fulfillment_at: number;
+  items: OrderItem[];
+}
+
+export const ordersKey = ["orders"] as const;
+export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
+export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
+export const payments = { unpaid: "Belum bayar", paid: "Lunas", refunded: "Dikembalikan" };
+export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
+export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
+
+export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
+  return inventoryRequest<{ orders: Order[]; next: number }>(`/api/orders?${params}`, { signal });
+}
+export function fetchOrder(id: number, signal?: AbortSignal) {
+  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal });
+}
+export function fetchPreparation(channel: string, before: number, signal?: AbortSignal) {
+  const params = new URLSearchParams({ channel });
+  if (before) params.set("before", String(before));
+  return inventoryRequest<{ orders: PreparationRow[]; next: number }>(`/api/orders/preparation?${params}`, { signal });
+}
+export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
+  return inventoryRequest<{ id: number }>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify(body),
+  });
+}

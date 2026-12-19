@@ -125,12 +125,16 @@ function App() {
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
       />
-      {activeDialog?.kind === "select-model" && <InventorySheet title="Pilih model" onClose={closeDialog}>
+      {(activeDialog?.kind === "select-model" || (!status && route.view === "pilih-model")) && <InventorySheet title="Pilih model" onClose={() => {
+        closeDialog();
+        if (route.view === "pilih-model") replaceRoute(modelRoute);
+      }}>
+        {!products.length && <p className="my-3 text-sm text-muted-foreground">Tambahkan model sebelum menambah motif.</p>}
         <ul className="mt-3 grid gap-2">
           {products.map((product) => <li key={product.id}>
             <Button className="h-11 w-full justify-start rounded-full" variant="secondary" onClick={() => {
               closeDialog();
-              navigate({ kind: "gallery", productId: product.id, modelSearch: route.modelSearch, motifSearch: "", filter: "all", view: "bulk" });
+              navigate({ kind: "gallery", productId: product.id, modelSearch: route.modelSearch, motifSearch: "", filter: "all", view: route.view === "pilih-model" ? "single" : "bulk" });
             }}>{product.name}</Button>
           </li>)}
         </ul>
@@ -250,6 +254,7 @@ function App() {
       onStockHistory={motif ? () => navigate({ ...route, view: "history" }) : undefined}
       onAdjustStock={motif ? () => openStock(motif.id) : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
+      orderHref={motif ? `#/pesanan/catat?model=${route.productId}&motif=${route.motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
       onClose={closeDialog} onSaved={(message) => notify(message, detailRoute)} />}

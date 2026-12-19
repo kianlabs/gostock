@@ -30,6 +30,7 @@ func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 	registerInventoryRoutes(router, repo)
 	registerCustomerRoutes(router, repo)
 	registerOrderRoutes(router, repo)
+	router.GET("/api/dashboard", dashboardHandler(repo))
 
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false

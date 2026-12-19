@@ -29,6 +29,7 @@ export interface StockMovement {
   variant_id: number;
   size: string;
   reason: string;
+  order_id?: number;
   physical_before: number;
   physical_after: number;
   reserved_before: number;

@@ -9,7 +9,7 @@ export interface CatalogLink {
 interface ModelRoute {
   kind: "models";
   modelSearch: string;
-  view?: "restock";
+  view?: "restock" | "pilih-model";
 }
 
 interface ProductRoute {
@@ -36,7 +36,7 @@ function readRoute(hash: string): CatalogRoute | undefined {
   const match = path.match(/^\/stok(?:\/([1-9]\d*)(?:\/motif\/([1-9]\d*))?)?\/?$/);
   if (!match) return;
   const view = params.get("aksi");
-  if (!match[1]) return { kind: "models", modelSearch, view: view === "restock" ? view : undefined };
+  if (!match[1]) return { kind: "models", modelSearch, view: view === "restock" || view === "pilih-model" ? view : undefined };
 
   const productId = Number(match[1]);
   const motifId = Number(match[2]);

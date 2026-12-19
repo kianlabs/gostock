@@ -35,10 +35,11 @@ export interface MotifDetailScreenProps {
   onAdjustStock?: () => void;
   onManageMotif?: () => void;
   notice?: string;
+  orderHref?: string;
 }
 
 export function MotifDetailScreen({
-  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, notice,
+  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, notice, orderHref,
 }: MotifDetailScreenProps) {
   const canAct = !status && !!detail;
   const actions = (
@@ -47,8 +48,8 @@ export function MotifDetailScreen({
         <Button variant="secondary" className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" onClick={onAdjustStock} disabled={!canAct || !onAdjustStock}>
           Atur stok
         </Button>
-        <Button className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" onClick={onManageMotif} disabled={!canAct || !onManageMotif}>
-          Kelola motif
+        <Button className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" nativeButton={!orderHref} render={orderHref ? <a href={orderHref} /> : undefined} disabled={!canAct || !orderHref}>
+          Catat pesanan
         </Button>
       </div>
     </div>
@@ -74,7 +75,10 @@ export function MotifDetailScreen({
               <CatalogPhoto photo={detail.photo} placeholder="Foto motif" className="mx-auto max-w-[268px] rounded-photo bg-card" eager />
             )}
             <div className="mt-3.5 tabular-nums">
-              <p className="leading-5 text-muted-foreground wrap-anywhere">{detail.modelName}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="leading-5 text-muted-foreground wrap-anywhere">{detail.modelName}</p>
+                <Button className="h-11 rounded-full text-info" variant="ghost" onClick={onManageMotif}>Kelola motif</Button>
+              </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <h2 className="min-w-0 text-2xl leading-[30px] font-semibold tracking-[-0.02em] wrap-anywhere">{detail.motifName}</h2>
                 <p className="text-xl leading-[26px] font-semibold tracking-[-0.02em]">{formatRupiah(detail.price)}</p>

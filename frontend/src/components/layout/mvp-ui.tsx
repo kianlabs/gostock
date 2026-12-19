@@ -1,0 +1,40 @@
+import { ArrowLeft } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+export const fieldClass = "min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
+export const actionClass = "h-11 rounded-full px-4";
+export const panelClass = "rounded-motif bg-card p-4";
+
+export function BackLink({ href, label = "Kembali" }: { href: string; label?: string }) {
+  return <Button variant="secondary" className="size-11 rounded-full" size="icon" nativeButton={false} render={<a href={href} aria-label={label} />}>
+    <ArrowLeft aria-hidden="true" />
+  </Button>;
+}
+
+export function ScreenHeader({ title, back, action, subtitle }: { title: string; back?: string; action?: ReactNode; subtitle?: string }) {
+  return <header className="mb-4 flex items-center gap-3">
+    {back && <BackLink href={back} />}
+    <div className="min-w-0 flex-1"><h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
+      {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}</div>
+    {action}
+  </header>;
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="grid min-w-0 gap-1.5 text-sm text-muted-foreground">{label}{children}</label>;
+}
+
+export function Feedback({ error }: { error: unknown }) {
+  if (!error) return null;
+  return <p role="alert" className="rounded-search bg-destructive/10 p-3 text-sm text-destructive">
+    {error instanceof Error ? error.message : "Permintaan gagal."}
+  </p>;
+}
+
+export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className="app-bottom"><div className={cn("flex min-h-[72px] items-center gap-2 rounded-action-bar border bg-card px-3 py-2", className)}>
+    {children}
+  </div></div>;
+}
