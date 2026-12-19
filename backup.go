@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 )
@@ -143,36 +142,4 @@ func syncFile(path string) error {
 	}
 	defer file.Close()
 	return file.Sync()
-}
-
-// publishNewFile atomically links src to dst without overwriting. On Android
-// Termux, SELinux blocks link(2) with EACCES; fall back to an exclusive 0600
-// create + fsync copy so existing files are never overwritten.
-func publishNewFile(src, dst string) error {
-	err := os.Link(src, dst)
-	if err == nil || !errors.Is(err, os.ErrPermission) {
-		return err
-	}
-	return copyNewFile(src, dst)
-}
-
-func copyNewFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, in)
-	if copyErr == nil {
-		copyErr = out.Sync()
-	}
-	if err := errors.Join(copyErr, out.Close()); err != nil {
-		_ = os.Remove(dst)
-		return err
-	}
-	return nil
 }

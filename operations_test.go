@@ -185,15 +185,18 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 	}
 }
 
-func TestCopyNewFileNoOverwriteAndPrivateMode(t *testing.T) {
+func TestRenameNoReplaceIsAtomicAndPreservesExisting(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	dst := filepath.Join(dir, "dst")
 	if err := os.WriteFile(src, []byte("secret-payload"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyNewFile(src, dst); err != nil {
-		t.Fatalf("copyNewFile failed: %v", err)
+	if err := renameNoReplace(src, dst); err != nil {
+		t.Fatalf("renameNoReplace failed: %v", err)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatalf("expected source to be removed after rename, got err=%v", err)
 	}
 	info, err := os.Stat(dst)
 	if err != nil {
@@ -204,12 +207,12 @@ func TestCopyNewFileNoOverwriteAndPrivateMode(t *testing.T) {
 	}
 	got, err := os.ReadFile(dst)
 	if err != nil || string(got) != "secret-payload" {
-		t.Fatalf("unexpected copied contents: %q, %v", got, err)
+		t.Fatalf("unexpected published contents: %q, %v", got, err)
 	}
 	if err := os.WriteFile(src, []byte("replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyNewFile(src, dst); !errors.Is(err, os.ErrExist) {
+	if err := renameNoReplace(src, dst); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected ErrExist when dst exists, got %v", err)
 	}
 	got, err = os.ReadFile(dst)
