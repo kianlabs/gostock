@@ -26,6 +26,8 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     motif.name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")) &&
     (!readyOnly || motif.variants.some((variant) => variant.available > 0 || selection[variant.id] > 0))) ?? [];
   const motif = product?.motifs.find(({ id }) => id === editing);
+  const currentVariantIds = new Set(product?.motifs.flatMap((m) => m.variants.map((v) => v.id)) ?? []);
+  const otherModelPieces = Object.entries(selection).reduce((sum, [id, qty]) => (qty > 0 && !currentVariantIds.has(Number(id)) ? sum + qty : sum), 0);
 
   return <>
     <Field label="Model produk"><select className={fieldClass} value={product?.id ?? ""} onChange={(event) => {
@@ -34,13 +36,16 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
       {!products.length && <option value="">Belum ada model</option>}
       {products.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
     </select></Field>
+    {otherModelPieces > 0 && <p role="status" className="mt-2 rounded-search bg-card px-3 py-2 text-xs text-info">
+      {otherModelPieces} pcs sudah dipilih dari model lain.
+    </p>}
     <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
       <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
       <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
         {readyOnly ? "Ready saja" : "Semua stok"}
       </Button>
     </div>
-    {motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5">
+    {motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {motifs.map((item) => {
         const ready = item.variants.reduce((sum, variant) => sum + variant.available, 0);
         const chosen = item.variants.reduce((sum, variant) => sum + (selection[variant.id] ?? 0), 0);
@@ -71,7 +76,8 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
   onSave: (draft: OrderDraft) => void;
 }) {
   const [draft, setDraft] = useState<Record<number, string>>(Object.fromEntries(motif.variants.map(({ id }) => [id, String(selection[id] ?? 0)])));
-  const invalid = motif.variants.some(({ id, available }) => !/^\d+$/.test(draft[id]) || Number(draft[id]) > available);
+  const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(draft[id]) || Number(draft[id]) > available);
+  const invalid = !!invalidVariant;
   return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}>
     <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
       {motif.variants.map((variant) => <li key={variant.id} className="flex min-h-[68px] flex-wrap items-center justify-between gap-2 py-2">
@@ -83,6 +89,9 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
           onChange={(value) => setDraft((previous) => ({ ...previous, [variant.id]: value }))} />
       </li>)}
     </ul>
+    {invalidVariant && <p role="alert" className="mt-3 text-sm text-destructive">
+      Jumlah ukuran {invalidVariant.size} maksimal {invalidVariant.available} pcs (bilangan bulat nonnegatif).
+    </p>}
     <Button className={`mt-4 w-full ${actionClass}`} disabled={invalid}
       onClick={() => onSave(Object.fromEntries(Object.entries(draft).map(([id, value]) => [id, Number(value)])))}>
       Simpan pilihan ukuran

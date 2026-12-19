@@ -72,12 +72,15 @@ export function PINKeypad({ length, disabled, error, notice, busy, onDigit, onDe
         error ? <p role="alert" className="text-destructive">{error}</p> :
           notice ? <p role="status" className="text-info">{notice}</p> : null}
     </div>
-    <fieldset disabled={disabled} aria-label="Keypad PIN" className="pin-keys mx-auto grid w-fit">
-      {"123456789".split("").map((digit) => <Key key={digit} label={digit} onClick={() => onDigit(digit)}>{digit}</Key>)}
-      <span aria-hidden="true" />
-      <Key label="0" onClick={() => onDigit("0")}>0</Key>
-      <Key label="Hapus digit" onClick={onDelete}><Delete className="size-7!" aria-hidden="true" /></Key>
-    </fieldset>
+    <div className="relative mx-auto w-fit">
+      <fieldset disabled={disabled} aria-label="Keypad PIN" className="pin-keys mx-auto grid w-fit">
+        {"123456789".split("").map((digit) => <Key key={digit} label={digit} onClick={() => onDigit(digit)}>{digit}</Key>)}
+        <span aria-hidden="true" />
+        <Key label="0" onClick={() => onDigit("0")}>0</Key>
+        <Key label="Hapus digit" onClick={onDelete}><Delete className="size-7!" aria-hidden="true" /></Key>
+      </fieldset>
+      {busy && <div aria-hidden="true" className="absolute inset-0 rounded-[28px] bg-[#101113]/52 transition-opacity duration-150" />}
+    </div>
   </div>;
 }
 

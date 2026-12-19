@@ -7,11 +7,12 @@ import { LoginScreen, PINChange } from "./pin-flow";
 import { PinFrame, PINResult } from "./pin-screen";
 
 type EndReason = "locked" | "logout" | "expired" | "changed";
-type GatePage = "app" | "change" | "changed";
+type GatePage = "app" | "unlocking" | "change" | "changed";
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [page, setPage] = useState<GatePage>("app");
   const [notice, setNotice] = useState<string>();
+  const unlockTimer = useRef<number | undefined>(undefined);
   const query = useQueryClient();
   const previousAuthenticated = useRef(false);
   const channel = useRef<BroadcastChannel | undefined>(undefined);
@@ -84,13 +85,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
     };
   }, [authenticated]);
 
+  useEffect(() => () => window.clearTimeout(unlockTimer.current), []);
+
   function accept(session: AuthSession) {
     setNotice(undefined);
-    setPage("app");
     query.setQueryData(authKey, session);
+    const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setPage("app");
+      return;
+    }
+    setPage("unlocking");
+    window.clearTimeout(unlockTimer.current);
+    unlockTimer.current = window.setTimeout(() => setPage("app"), 700);
   }
 
   if (page === "changed") return <PINResult onContinue={() => setPage("app")} />;
+  if (page === "unlocking") {
+    return <div className="app-auth-success">
+      <PinFrame title="Akses dibuka" subtitle="Membuka GoStock…" icon="success" />
+    </div>;
+  }
   if (!auth) {
     return <PinFrame title={status.isError ? "Akses belum tersedia" : "Memeriksa sesi"} subtitle={status.isError ? "Koneksi ke GoStock belum berhasil." : "Menyiapkan akses ke GoStock"}>
       {status.isError && <div className="pin-bottom">
@@ -101,7 +116,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!auth.configured) return <PinFrame title="PIN belum disiapkan" subtitle="Siapkan PIN melalui terminal administrator.">
     <div className="pin-bottom"><Button className="h-[52px] w-full rounded-full" onClick={() => { void status.refetch(); }}>Periksa kembali</Button></div>
   </PinFrame>;
-  if (!auth.authenticated) return <LoginScreen initialDelay={auth.retry_after ?? 0} notice={notice} onAuthenticated={accept} />;
+  if (!auth.authenticated) return <LoginScreen initialDelay={auth.retry_after ?? 0} notice={notice} onAuthenticated={accept} onLockoutExpired={() => { void status.refetch(); }} />;
   if (page === "change") return <PINChange onClose={() => setPage("app")} onChanged={() => clearPrivate("changed")} onExpired={() => clearPrivate("expired")} />;
   return <AdminContext.Provider value={{ openPINChange: () => setPage("change"), endLocalSession: clearPrivate }}>
     {children}

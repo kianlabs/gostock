@@ -1,0 +1,19 @@
+{
+  "name": "GoStock",
+  "short_name": "GoStock",
+  "description": "Manajemen stok dan pesanan toko pakaian",
+  "lang": "id-ID",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101113",
+  "theme_color": "#101113",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

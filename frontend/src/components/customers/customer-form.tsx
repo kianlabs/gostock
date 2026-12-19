@@ -10,6 +10,7 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
   fixedSubmit?: boolean;
 }) {
   const [draft, setDraft] = useState<CustomerInput>(customer ?? { name: "", phone: "", address: "", notes: "" });
+  const [phoneHint, setPhoneHint] = useState<string>();
   const query = useQueryClient();
   const sending = useRef(false);
   const mutation = useMutation({
@@ -21,7 +22,10 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
     },
     onSettled: () => { sending.current = false; },
   });
-  const update = (field: keyof CustomerInput, value: string) => setDraft((previous) => ({ ...previous, [field]: value }));
+  const update = (field: keyof CustomerInput, value: string) => {
+    if (field === "phone") setPhoneHint(undefined);
+    setDraft((previous) => ({ ...previous, [field]: value }));
+  };
 
   const submit = <Button type="submit" className={`w-full ${actionClass}`} disabled={mutation.isPending}>
     {mutation.isPending ? "Menyimpan…" : "Simpan pelanggan"}
@@ -29,13 +33,19 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
   return <form className="grid gap-4" onSubmit={(event) => {
     event.preventDefault();
     if (sending.current) return;
+    const digits = draft.phone.replace(/[^\d]/g, "");
+    if (digits.length < 8 || digits.length > 15 || !/^\+?[\d\s().-]+$/.test(draft.phone.trim())) {
+      setPhoneHint("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…");
+      return;
+    }
     sending.current = true;
     mutation.mutate(draft);
   }}>
     <Field label="Nama pelanggan"><input autoComplete="name" className={fieldClass} maxLength={120} value={draft.name} required
       onChange={(event) => update("name", event.currentTarget.value)} /></Field>
-    <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} required
+    <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} required aria-invalid={!!phoneHint || undefined}
       placeholder="08… atau +62…" onChange={(event) => update("phone", event.currentTarget.value)} /></Field>
+    {phoneHint && <p role="alert" className="text-sm text-destructive">{phoneHint}</p>}
     <Field label="Alamat (opsional)"><textarea autoComplete="street-address" className={fieldClass} rows={2} maxLength={500} value={draft.address}
       onChange={(event) => update("address", event.currentTarget.value)} /></Field>
     <Field label="Catatan (opsional)"><textarea className={fieldClass} rows={2} maxLength={500} value={draft.notes}

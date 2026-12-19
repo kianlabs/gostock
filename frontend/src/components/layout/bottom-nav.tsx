@@ -1,4 +1,5 @@
 import { House, Package, ShoppingBag, Users } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const navigationItems = [
@@ -15,6 +16,37 @@ type NavigationTab = (typeof navigationItems)[number]["id"];
 export interface BottomNavProps {
   activeTab?: NavigationTab;
   hrefs?: Partial<Record<NavigationTab, string>>;
+}
+
+export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavProps & { admin?: ReactNode }) {
+  return (
+    <aside aria-label="Navigasi desktop" className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-border md:bg-card md:px-4 md:py-6">
+      <div className="mb-8 flex items-center justify-between px-2">
+        <a href="#/beranda" className="app-control rounded-search text-2xl leading-[30px] font-bold tracking-[-1.05px]">gostock.</a>
+        {admin}
+      </div>
+      <nav aria-label="Menu utama" className="grid gap-1">
+        {navigationItems.map(({ id, label, icon: Icon }) => {
+          const isActive = id === activeTab;
+          const href = hrefs?.[id] ?? tabHrefs[id];
+          return (
+            <a
+              key={id}
+              href={href}
+              aria-current={isActive ? "page" : undefined}
+              className={cn(
+                "app-control flex h-11 items-center gap-3 rounded-search px-3 text-sm font-medium",
+                isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <Icon aria-hidden="true" size={20} />
+              <span>{label}</span>
+            </a>
+          );
+        })}
+      </nav>
+    </aside>
+  );
 }
 
 export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {

@@ -1,5 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { CheckCircle2 } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AdminMenu } from "@/components/auth/admin-menu";
+import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
 import { CustomersScreen } from "@/components/customers/customers-screen";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
@@ -19,6 +21,71 @@ function watchHash(notify: () => void) {
 
 const readHash = () => window.location.hash;
 
+function ToastHost() {
+  const [toast, setToast] = useState<ToastMessage>();
+  const [closing, setClosing] = useState(false);
+  const autoTimer = useRef<number | undefined>(undefined);
+  const exitTimer = useRef<number | undefined>(undefined);
+
+  function dismiss(immediate = false) {
+    window.clearTimeout(autoTimer.current);
+    window.clearTimeout(exitTimer.current);
+    const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (immediate || reduced) {
+      setClosing(false);
+      setToast(undefined);
+      return;
+    }
+    setClosing(true);
+    exitTimer.current = window.setTimeout(() => {
+      setClosing(false);
+      setToast(undefined);
+    }, 180);
+  }
+
+  useEffect(() => {
+    const unsubscribe = subscribeToast((next) => {
+      window.clearTimeout(autoTimer.current);
+      window.clearTimeout(exitTimer.current);
+      setClosing(false);
+      setToast(next);
+      autoTimer.current = window.setTimeout(() => dismiss(false), 1400);
+    });
+    return () => {
+      unsubscribe();
+      window.clearTimeout(autoTimer.current);
+      window.clearTimeout(exitTimer.current);
+    };
+  }, []);
+
+  if (!toast) return null;
+  const content = (
+    <>
+      <CheckCircle2 aria-hidden="true" className="size-5 shrink-0 text-ready" />
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block text-sm font-semibold">{toast.title}</span>
+        {toast.detail && <span className="block text-xs text-muted-foreground">{toast.detail}</span>}
+      </span>
+    </>
+  );
+
+  return (
+    <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-[max(92px,calc(env(safe-area-inset-bottom,0px)+84px))] z-30 mx-auto w-[calc(100%-24px)] max-w-[388px] md:bottom-6 md:inset-x-auto md:right-6">
+      {toast.href ? (
+        <a href={toast.href} onClick={() => dismiss(true)}
+          className={`app-control flex min-h-[72px] w-full items-center gap-3 rounded-[36px] border border-border bg-card px-5 py-3 text-foreground ${closing ? "app-toast-exit" : "app-toast-enter"}`}>
+          {content}
+        </a>
+      ) : (
+        <button type="button" onClick={() => dismiss(false)}
+          className={`app-control flex min-h-[72px] w-full items-center gap-3 rounded-[36px] border border-border bg-card px-5 py-3 text-foreground ${closing ? "app-toast-exit" : "app-toast-enter"}`}>
+          {content}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function WorkspaceApp() {
   const hash = useSyncExternalStore(watchHash, readHash);
   const [pathname, query] = (hash.slice(1) || "/beranda").split("?", 2);
@@ -27,18 +94,32 @@ export default function WorkspaceApp() {
   const validId = Number.isSafeInteger(id) && id > 0;
   const params = new URLSearchParams(query);
 
+  let screen;
   switch (tab) {
-    case "stok": return <InventoryApp />;
+    case "stok": screen = <InventoryApp />; break;
     case "pelanggan":
-      return <CustomersScreen key={pathname} id={validId ? id : undefined}
+      screen = <CustomersScreen key={pathname} id={validId ? id : undefined}
         mode={section === "tambah" ? "new" : validId && action === "edit" ? "edit" : undefined} />;
+      break;
     case "pesanan":
       if (section === "catat" || (validId && action === "tambah")) {
-        return <QuickOrder key={pathname} params={params} existing={validId ? id : undefined} />;
+        screen = <QuickOrder key={pathname} params={params} existing={validId ? id : undefined} />;
+      } else if (validId) {
+        screen = <OrderDetailScreen key={id} id={id} />;
+      } else {
+        screen = <OrdersScreen key={`${pathname}?${params.get("pelanggan") ?? ""}`} params={params} />;
       }
-      if (validId) return <OrderDetailScreen key={id} id={id} />;
-      return <OrdersScreen key={hash} params={params} />;
-    case "siapkan": return <PreparationScreen />;
-    default: return <DashboardScreen admin={<AdminMenu />} />;
+      break;
+    case "siapkan": screen = <PreparationScreen />; break;
+    default: screen = <DashboardScreen admin={<AdminMenu />} />; break;
   }
+
+  return (
+    <>
+      <div key={tab || "beranda"} className="app-tab-dissolve">
+        {screen}
+      </div>
+      <ToastHost />
+    </>
+  );
 }

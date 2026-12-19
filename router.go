@@ -42,6 +42,7 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 			router.Static("/assets", filepath.Join(frontend[0], "assets"))
 			router.Static("/catalog", filepath.Join(frontend[0], "catalog"))
 			router.StaticFile("/favicon.svg", filepath.Join(frontend[0], "favicon.svg"))
+			router.StaticFile("/manifest.webmanifest", filepath.Join(frontend[0], "manifest.webmanifest"))
 		}
 	}
 	router.GET("/", home)

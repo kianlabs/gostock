@@ -8,6 +8,7 @@ import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Feedback, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { emitToast } from "@/lib/toast";
 import { OrderThumbnail } from "./orders-screen";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
@@ -32,17 +33,17 @@ export function OrderDetailScreen({ id }: { id: number }) {
 function OrderRecord({ order }: { order: OrderDetail }) {
   const [action, choose] = useState<OrderAction["action"]>();
   const active = order.status === "keep" || order.status === "prepared";
-  const now = useOrderTime();
+  const now = useOrderTime(order.server_now);
   const expired = active && order.keep_until <= now;
   return <div className="grid gap-4">
     <div className={`grid gap-1 text-sm ${panelClass}`}>
       <div className="flex justify-between gap-2"><span>Pembayaran</span><strong className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>
         {payments[order.payment_status]} · {order.payment_method === "cash" ? "Cash" : "Transfer"}</strong></div>
-      <div className="flex flex-wrap justify-between gap-2"><span>Batas Keep</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>
+      {active && <div className="flex flex-wrap justify-between gap-2"><span>Batas Keep</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
       {expired && <p className="text-destructive">Keep jatuh tempo. Stok masih direservasi.</p>}
     </div>
     <div className="flex items-center justify-between gap-2">
-      <a href={`#/pelanggan/${order.customer_id}`} className="min-w-0 wrap-anywhere">
+      <a href={`#/pelanggan/${order.customer_id}`} className="app-control flex min-h-11 min-w-0 flex-col justify-center rounded-search focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring wrap-anywhere">
         <p className="font-semibold">{order.customer_name}</p><p className="text-sm text-muted-foreground">+{order.customer_phone}</p>
       </a>
       <Button variant="secondary" className={actionClass} nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
@@ -87,7 +88,7 @@ function OrderRecord({ order }: { order: OrderDetail }) {
           {eventLabels[event.kind] ?? event.kind}{event.detail && <span className="block whitespace-pre-wrap wrap-anywhere text-muted-foreground">{event.detail}</span>} <span className="block text-xs text-muted-foreground">{orderDate.format(event.created_at * 1000)} WIB</span>
         </li>)}</ul>
     </section>
-    {action && <OrderActionSheet order={order} action={action} onClose={() => choose(undefined)} />}
+    {action && <OrderActionSheet order={order} action={action} onSwitchAction={choose} onClose={() => choose(undefined)} />}
   </div>;
 }
 
@@ -96,11 +97,26 @@ function Pair({ label, value }: { label: string; value: string }) {
     <dd className="text-right whitespace-pre-wrap wrap-anywhere">{value}</dd></div>;
 }
 
-function OrderActionSheet({ order, action, onClose }: { order: OrderDetail; action: OrderAction["action"]; onClose: () => void }) {
+function OrderActionSheet({ order, action, onSwitchAction, onClose }: {
+  order: OrderDetail;
+  action: OrderAction["action"];
+  onSwitchAction: (next: OrderAction["action"]) => void;
+  onClose: () => void;
+}) {
   const [method, setMethod] = useState<Payment>(order.payment_method);
   const [refunded, setRefunded] = useState(false);
   const [reason, setReason] = useState("");
-  const mutation = useOrderWrite(onClose);
+  const successLabels: Record<OrderAction["action"], string> = {
+    pay: "Pembayaran dicatat",
+    prepare: "Barang ditandai siap",
+    complete: "Serah terima selesai",
+    cancel: "Keep dibatalkan",
+    add_items: "Barang ditambahkan",
+  };
+  const mutation = useOrderWrite(() => {
+    emitToast({ title: successLabels[action], detail: `Pesanan ${orderNumber(order.id)}` });
+    onClose();
+  });
   const needsRefund = action === "cancel" && order.payment_status === "paid";
   const titles: Record<OrderAction["action"], string> = {
     pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
@@ -116,7 +132,17 @@ function OrderActionSheet({ order, action, onClose }: { order: OrderDetail; acti
         <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} maxLength={300} rows={2}
           value={reason} disabled={mutation.retryOnly} onChange={(event) => setReason(event.currentTarget.value)} /></Field>
       </>}
-      {action === "complete" && <p className="text-sm">{order.quantity} pcs akan dikurangi dari stok fisik dan Keep.</p>}
+      {action === "complete" && <>
+        <p className="text-sm">{order.quantity} pcs akan dikurangi dari stok fisik dan Keep.</p>
+        {order.payment_status === "unpaid" && (
+          <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
+            <p><strong>Pesanan ini belum lunas.</strong> Pastikan pembayaran diterima saat serah terima (tidak menerima utang).</p>
+            <Button type="button" variant="outline" className={actionClass} onClick={() => onSwitchAction("pay")}>
+              Tandai lunas dulu
+            </Button>
+          </div>
+        )}
+      </>}
       {needsRefund && <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
         Dana pelanggan sudah dikembalikan

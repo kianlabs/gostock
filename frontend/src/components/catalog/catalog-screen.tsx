@@ -44,7 +44,7 @@ export function CatalogScreen({ models = [], search, status, navigation, enterFr
           <p className="mt-2 text-sm leading-5 text-muted-foreground tabular-nums" role="status">
             {catalogNumber.format(models.length)} model
           </p>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-8" aria-label="Daftar model">
+          <ul className="app-list-enter mt-3 grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar model">
             {models.map((model, index) => (
               <li key={model.id} className="min-w-0"><ModelCard model={model} link={modelLink?.(model.id)} eager={index < 2} /></li>
             ))}

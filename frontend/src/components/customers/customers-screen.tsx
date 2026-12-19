@@ -1,5 +1,5 @@
 import { ChevronRight, MessageCircle, Plus } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { customerKey, fetchCustomer, fetchCustomers } from "@/api/customers";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
@@ -7,6 +7,8 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Feedback, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { CustomerOrders } from "@/components/orders/orders-screen";
+import { emitToast } from "@/lib/toast";
+import { replaceHashParams } from "@/lib/utils";
 import { CustomerForm } from "./customer-form";
 
 export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edit" }) {
@@ -22,10 +24,10 @@ export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edi
     <ScreenHeader title={mode === "new" ? "Tambah pelanggan" : mode === "edit" ? "Edit pelanggan" : "Detail pelanggan"} back={back}
       action={customer && !mode && <Button variant="secondary" className={actionClass} nativeButton={false}
         render={<a href={`#/pelanggan/${id}/edit`} />}>Edit</Button>} />
-    {mode === "new" ? <CustomerForm fixedSubmit onSaved={(saved) => { window.location.hash = `/pelanggan/${saved.id}`; }} />
+    {mode === "new" ? <CustomerForm fixedSubmit onSaved={(saved) => { emitToast({ title: "Pelanggan ditambahkan", detail: saved.name }); window.location.hash = `/pelanggan/${saved.id}`; }} />
       : record.error ? <Feedback error={record.error} />
       : !customer ? <CatalogState status={{ kind: "loading" }} />
-      : mode === "edit" ? <CustomerForm fixedSubmit key={id} customer={customer} onSaved={() => { window.location.hash = `/pelanggan/${id}`; }} />
+      : mode === "edit" ? <CustomerForm fixedSubmit key={id} customer={customer} onSaved={(saved) => { emitToast({ title: "Pelanggan diperbarui", detail: saved.name }); window.location.hash = `/pelanggan/${id}`; }} />
       : <div className="grid gap-4">
         <section className={panelClass}>
           <h2 className="text-xl font-semibold">{customer.name}</h2>
@@ -45,8 +47,11 @@ export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edi
 }
 
 function CustomerList() {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("q") ?? "");
   const term = useDeferredValue(search.trim());
+  useEffect(() => {
+    replaceHashParams("/pelanggan", { q: term });
+  }, [term]);
   const result = useInfiniteQuery({
     queryKey: [...customerKey, "list", term],
     initialPageParam: 0,
@@ -61,9 +66,9 @@ function CustomerList() {
     <CatalogSearch label="Cari nama atau WhatsApp" search={{ value: search, onChange: setSearch }} />
     <div className="mt-3 grid gap-2">
       {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{ kind: "error", message: "Pelanggan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />
-        : customers.length ? <ul className="divide-y divide-border overflow-hidden rounded-motif bg-card">
+        : customers.length ? <ul className="app-list-enter divide-y divide-border overflow-hidden rounded-motif bg-card">
           {customers.map((customer) => <li key={customer.id}>
-            <a className="flex min-h-[68px] items-center gap-3 p-3 focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
+            <a className="app-control flex min-h-[68px] items-center gap-3 p-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
               <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary font-semibold">{[...customer.name][0].toLocaleUpperCase("id-ID")}</span>
               <span className="min-w-0 flex-1"><span className="block font-semibold wrap-anywhere">{customer.name}</span><span className="text-sm text-muted-foreground">+{customer.phone}</span></span>
               <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />

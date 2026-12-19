@@ -5,6 +5,7 @@ import { InventoryRequestError } from "@/api/inventory";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
+import { generateRequestKey } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -95,7 +96,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     save.reset();
     const motifs = rows.map(({ name, photo }, index) => ({ name, photo, variants: states[index].variants }));
     preview.mutate(motifs, {
-      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: crypto.randomUUID() }),
+      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: generateRequestKey() }),
       onSettled: () => { busy.current = false; },
     });
   }

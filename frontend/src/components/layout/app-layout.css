@@ -17,6 +17,14 @@
     padding-inline: 12px;
   }
 
+  @media (min-width: 768px) {
+    .app-bottom {
+      inset-inline-start: 240px;
+      inset-inline-end: 0;
+      max-width: 32rem;
+    }
+  }
+
   .app-control {
     touch-action: manipulation;
     transition: background-color 100ms ease-out, color 100ms ease-out, opacity 100ms ease-out;
@@ -31,6 +39,22 @@
     opacity: 0.75;
   }
 
+  .app-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 200ms ease-out, opacity 180ms ease-out;
+  }
+
+  .app-collapse > * {
+    overflow: hidden;
+  }
+
+  .app-collapse[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .app-main[data-enter-from="right"] {
       --page-entry: 100%;
@@ -41,10 +65,39 @@
       --page-entry: -100%;
       animation: app-page-enter 250ms ease-in-out;
     }
+
+    .app-tab-dissolve {
+      animation: app-dissolve 120ms ease-out;
+    }
+
+    .app-list-enter {
+      animation: app-dissolve 180ms ease-out;
+    }
+
+    .app-sheet-exit {
+      animation: app-sheet-exit 200ms ease-in forwards;
+    }
+
+    .app-menu-exit {
+      animation: app-menu-exit 160ms ease-in-out forwards;
+    }
+
+    .app-toast-enter {
+      animation: app-toast-enter 220ms ease-out;
+    }
+
+    .app-toast-exit {
+      animation: app-toast-exit 180ms ease-out forwards;
+    }
+
+    .app-auth-success {
+      animation: app-dissolve 160ms ease-out;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .app-control {
+    .app-control,
+    .app-collapse {
       transition: none;
     }
   }
@@ -53,4 +106,29 @@
 @keyframes app-page-enter {
   from { transform: translateX(var(--page-entry)); }
   to { transform: translateX(0); }
+}
+
+@keyframes app-dissolve {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes app-sheet-exit {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(32px); opacity: 0; }
+}
+
+@keyframes app-menu-exit {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes app-toast-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes app-toast-exit {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(8px); }
 }

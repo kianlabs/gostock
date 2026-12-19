@@ -33,15 +33,20 @@ function usePINEntry() {
   return { entry, clear, add, backspace };
 }
 
-function usePINLockout(initialDelay = 0) {
+function usePINLockout(initialDelay = 0, onExpired?: () => void) {
   const [lockUntil, setLockUntil] = useState(() => Date.now() + initialDelay * 1000);
   const [seconds, setSeconds] = useState(initialDelay);
+  const expiredRef = useRef(onExpired);
+  useEffect(() => { expiredRef.current = onExpired; }, [onExpired]);
   useEffect(() => {
     if (lockUntil <= Date.now()) return;
     const timer = window.setInterval(() => {
       const left = Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000));
       setSeconds(left);
-      if (!left) clearInterval(timer);
+      if (!left) {
+        clearInterval(timer);
+        expiredRef.current?.();
+      }
     }, 250);
     return () => clearInterval(timer);
   }, [lockUntil]);
@@ -60,13 +65,14 @@ function LockedScreen({ seconds, onBack }: { seconds: number; onBack?: () => voi
   </PinFrame>;
 }
 
-export function LoginScreen({ initialDelay, notice, onAuthenticated }: {
+export function LoginScreen({ initialDelay, notice, onAuthenticated, onLockoutExpired }: {
   initialDelay: number;
   notice?: string;
   onAuthenticated: (session: AuthSession) => void;
+  onLockoutExpired?: () => void;
 }) {
   const pin = usePINEntry();
-  const lockout = usePINLockout(initialDelay);
+  const lockout = usePINLockout(initialDelay, onLockoutExpired);
 
   async function submit(value: string) {
     try {

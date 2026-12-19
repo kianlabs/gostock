@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { AdminMenu } from "@/components/auth/admin-menu";
 import { cn } from "@/lib/utils";
-import { BottomNav, type BottomNavProps } from "./bottom-nav";
+import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -21,7 +22,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
   }, [enterFrom]);
 
   return (
-    <div className="mx-auto min-h-dvh w-full max-w-md overflow-x-clip bg-background">
+    <div className="min-h-dvh w-full overflow-x-clip bg-background md:flex">
       <a
         href={`#${mainId}`}
         onClick={(event) => {
@@ -32,16 +33,22 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
       >
         Langsung ke konten
       </a>
-      <main
-        id={mainId}
-        ref={mainRef}
-        tabIndex={-1}
-        data-enter-from={enterFrom}
-        className={cn("app-main px-4 pt-4 pb-[calc(100px+env(safe-area-inset-bottom,0px))] focus:outline-none", mainClassName)}
-      >
-        {children}
-      </main>
-      {footer === undefined ? <BottomNav {...navigation} /> : footer}
+      <DesktopSidebar {...navigation} admin={<AdminMenu />} />
+      <div className="mx-auto min-w-0 w-full max-w-md flex-1 md:mx-0 md:max-w-none">
+        <main
+          id={mainId}
+          ref={mainRef}
+          tabIndex={-1}
+          data-enter-from={enterFrom}
+          className={cn(
+            "app-main mx-auto w-full max-w-md px-4 pt-4 pb-[calc(100px+env(safe-area-inset-bottom,0px))] focus:outline-none md:max-w-5xl md:px-8 md:pt-8 md:pb-24 xl:max-w-6xl",
+            mainClassName,
+          )}
+        >
+          {children}
+        </main>
+        {footer === undefined ? <div className="md:hidden"><BottomNav {...navigation} /></div> : footer}
+      </div>
     </div>
   );
 }
