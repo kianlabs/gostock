@@ -1,3 +1,4 @@
+import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -223,7 +224,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
   const qtyInvalid = parsed === undefined || parsed < 1 || parsed > item.quantity;
   const emptiesOrder = !qtyInvalid && order.quantity - parsed <= 0;
   return (
-    <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
+    <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <p className="text-sm text-muted-foreground">
           {item.model_name} · {item.motif_name} (Ukuran {item.size}) — saat ini {item.quantity} pcs
@@ -328,7 +329,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
   </ReviewOrder>;
 
   return (
-    <InventorySheet title="Edit informasi pesanan" dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
+    <InventorySheet title="Edit informasi pesanan" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <fieldset className="grid gap-1.5" disabled={mutation.busy || mutation.retryOnly}>
           <legend className="mb-1 text-sm text-muted-foreground">Pengambilan / Pengiriman</legend>
@@ -430,7 +431,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
     cancel: "Batalkan keep pesanan?", add_items: "Tambah barang",
   };
-  return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
+  return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
     <div className="mt-3 grid gap-3">
       <OrderSummary order={order} />
       {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.busy || mutation.retryOnly}

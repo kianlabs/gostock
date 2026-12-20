@@ -30,6 +30,25 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const currentVariantIds = new Set(product?.motifs.flatMap((m) => m.variants.map((v) => v.id)) ?? []);
   const otherModelPieces = Object.entries(selection).reduce((sum, [id, qty]) => (qty > 0 && !currentVariantIds.has(Number(id)) ? sum + qty : sum), 0);
 
+  function emptySelection() {
+    if (!product) return <CatalogState status={{
+      kind: "empty", message: "Catat barang yang sudah tiba sebelum membuat pesanan.",
+      action: { label: "Tambah model", onClick: () => { window.location.hash = "/stok/tambah-model"; } },
+    }} />;
+    if (!product.motifs.length) return <CatalogState status={{
+      kind: "empty", message: "Belum ada stok awal untuk model ini. Pilih model lain atau isi stok.",
+      action: { label: "Isi stok awal", onClick: () => { window.location.hash = `/stok/${product.id}?aksi=single`; } },
+    }} />;
+    if (search.trim()) return <CatalogState status={{
+      kind: "empty", message: "Tidak ada motif yang cocok dengan pencarian dan filter.",
+      action: { label: "Hapus pencarian", onClick: () => setSearch("") },
+    }} />;
+    return <CatalogState status={{
+      kind: "empty", message: "Semua stok model ini habis atau sedang di-keep.",
+      action: { label: "Lihat semua stok", onClick: () => setReadyOnly(false) },
+    }} />;
+  }
+
   return <>
     <Field label="Model produk"><select className={fieldClass} value={product?.id ?? ""} onChange={(event) => {
       setProduct(Number(event.currentTarget.value)); setSearch(""); setEditing(undefined);
@@ -40,12 +59,12 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     {otherModelPieces > 0 && <p role="status" className="mt-2 rounded-search bg-card px-3 py-2 text-xs text-info">
       {otherModelPieces} pcs sudah dipilih dari model lain.
     </p>}
-    <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
+    {!!product?.motifs.length && <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
       <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
       <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
         {readyOnly ? "Ready saja" : "Semua stok"}
       </Button>
-    </div>
+    </div>}
     {motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {motifs.map((item) => {
         const single = item.variants.length === 1 ? item.variants[0] : undefined;
@@ -73,7 +92,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           </Button>}
         </li>;
       })}
-    </ul> : <div className="mt-4"><CatalogState status={{ kind: "empty", message: "Motif untuk pesanan tidak ditemukan." }} /></div>}
+    </ul> : <div className="mt-4">{emptySelection()}</div>}
     {product && motif && <OrderSizes key={motif.id} motif={motif} modelName={product.name} selection={selection}
       onClose={() => setEditing(undefined)} onSave={(values) => { onChange({ ...selection, ...values }); setEditing(undefined); }} />}
   </>;
@@ -92,7 +111,8 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
   const quantityFor = (id: number) => draft[id] ?? "0";
   const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(quantityFor(id)) || Number(quantityFor(id)) > available);
   const invalid = !!invalidVariant;
-  return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}>
+  return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}
+    beforeClose={() => !dirty || window.confirm("Buang perubahan jumlah barang?")}>
     <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
       {motif.variants.map((variant) => <li key={variant.id} className="flex min-h-[68px] flex-wrap items-center justify-between gap-2 py-2">
         <div>
