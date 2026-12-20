@@ -4,7 +4,7 @@ export type Delivery = "btc" | "courier" | "direct";
 export type Payment = "cash" | "transfer";
 export type OrderStatus = "keep" | "prepared" | "completed" | "cancelled";
 
-export interface OrderSelection { variant_id: number; quantity: number }
+export interface OrderSelection { variant_id: number; quantity: number; expected_size?: string }
 export interface OrderItem extends OrderSelection {
   id: number;
   model_name: string;

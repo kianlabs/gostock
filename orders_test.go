@@ -497,7 +497,7 @@ func TestOrderSameSecondEdits(t *testing.T) {
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
 	repo := NewProductRepository(f.db)
 	now := time.Date(2026, 12, 20, 14, 59, 42, 0, warehouseTime)
-	order, err := repo.createOrder(t.Context(), mvpOrderInput(c.ID, OrderSelection{v.ID, 2}), inventoryOperation{}, now)
+	order, err := repo.createOrder(t.Context(), mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), inventoryOperation{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,9 +523,9 @@ func TestOrderPaymentRequiresConfirmedSnapshot(t *testing.T) {
 	model := f.createModel()
 	v := f.createMotif(model, `[{"size":"M","stock":5,"price":70000}]`).Variants[0]
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
-	id := createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{v.ID, 2}), "create").ID
+	id := createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), "create").ID
 	old := mvpOrderDetail(t, f, id)
-	sendOrderAction(t, f, id, "append", OrderAction{ExpectedRevision: old.Revision, Action: "add_items", Items: []OrderSelection{{v.ID, 1}}}, 200)
+	sendOrderAction(t, f, id, "append", OrderAction{ExpectedRevision: old.Revision, Action: "add_items", Items: []OrderSelection{{VariantID: v.ID, Quantity: 1}}}, 200)
 	pay := OrderAction{Action: "pay", PaymentMethod: "cash", ExpectedRevision: old.Revision, ConfirmedTotal: new(old.Subtotal)}
 	sendOrderAction(t, f, id, "stale", pay, 409)
 	current := mvpOrderDetail(t, f, id)
@@ -551,13 +551,13 @@ func TestOrderActionRevisionRequired(t *testing.T) {
 	model := f.createModel()
 	v := f.createMotif(model, `[{"size":"M","stock":5}]`).Variants[0]
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
-	id := createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{v.ID, 2}), "create").ID
+	id := createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), "create").ID
 	sendOrderAction(t, f, id, "edit", OrderAction{Action: "edit_info", ExpectedRevision: 1, Notes: new("awal")}, 200)
 	before := mvpOrderDetail(t, f, id)
 	for _, action := range []string{"pay", "prepare", "complete", "cancel", "add_items", "reduce_item", "edit_info"} {
 		t.Run(action, func(t *testing.T) {
 			for i, revision := range []any{nil, 0, -1, 1} {
-				body := map[string]any{"action": action, "payment_method": "cash", "confirmed_total": 142000, "item_id": before.Items[0].ID, "remove_quantity": 1, "items": []OrderSelection{{v.ID, 1}}}
+				body := map[string]any{"action": action, "payment_method": "cash", "confirmed_total": 142000, "item_id": before.Items[0].ID, "remove_quantity": 1, "items": []OrderSelection{{VariantID: v.ID, Quantity: 1}}}
 				if revision != nil {
 					body["expected_revision"] = revision
 				}
@@ -589,7 +589,7 @@ func TestOrderCompetingDevices(t *testing.T) {
 	model := a.createModel()
 	v := a.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
 	c := createMVPCustomer(t, a, CustomerInput{Name: "Uji", Phone: "081234567890"})
-	id := createMVPOrder(t, a, mvpOrderInput(c.ID, OrderSelection{v.ID, 2}), "create").ID
+	id := createMVPOrder(t, a, mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), "create").ID
 	race := func(first, second OrderAction) {
 		t.Helper()
 		ready := make(chan struct{})
@@ -635,7 +635,7 @@ func TestOrderConfirmedTotalsRollback(t *testing.T) {
 	model := f.createModel()
 	v := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
-	input := mvpOrderInput(c.ID, OrderSelection{v.ID, 1})
+	input := mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 1})
 	input.PaymentStatus = "paid"
 	input.Channel, input.Address, input.ShippingFee = "direct", "Uji", 10000
 	for _, amount := range []*int64{nil, new(int64(71000))} {
@@ -725,4 +725,14 @@ func TestOrderScheduleWIBBoundaries(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOrderChecksSelectedSizeBeforeReservation(t *testing.T) {
+	f := newInventoryFixture(t)
+	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	model := f.createModel()
+	f.createMotif(model, `[{"size":"L","stock":3}]`)
+	resp := f.json("POST", "/api/orders", fmt.Sprintf(`{"customer_id":%d,"owner":"Mama","channel":"btc","payment_status":"unpaid","payment_method":"cash","confirmed_total":71000,"items":[{"variant_id":1,"quantity":1,"expected_size":"M"}]}`, c.ID), "size-changed")
+	requireInventoryStatus(t, resp, 409)
+	assertMVPStock(t, f, model, 3, 0)
 }

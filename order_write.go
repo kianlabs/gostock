@@ -73,6 +73,9 @@ func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections 
 		if err != nil {
 			return 0, err
 		}
+		if selection.ExpectedSize != "" && selection.ExpectedSize != before.Size {
+			return 0, orderConflict("Ukuran berubah. Periksa kembali pilihan barang.")
+		}
 		if selection.Quantity > before.Stock-before.Reserved {
 			return 0, orderConflict(fmt.Sprintf("Stok Ready %s · %s · %s tinggal %d.", model, motif, before.Size, before.Stock-before.Reserved))
 		}
