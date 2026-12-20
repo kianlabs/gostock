@@ -37,6 +37,9 @@ func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, o
 		if err != nil {
 			return err
 		}
+		if err := checkOrderTotal(input.ConfirmedTotal, amount+int64(input.ShippingFee), input.PaymentStatus == "paid"); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE orders SET subtotal=? WHERE id=?", amount, receipt.ID); err != nil {
 			return err
 		}
@@ -120,24 +123,31 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			return err
 		}
 		var status, payment, method, channel, address, notes string
-		var subtotal, fee, fulfillmentAt, updatedAt int64
-		err = tx.QueryRowContext(ctx, `SELECT status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,updated_at
+		var subtotal, fee, fulfillmentAt, revision int64
+		err = tx.QueryRowContext(ctx, `SELECT status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
 			FROM orders WHERE id=?`, id).
-			Scan(&status, &payment, &method, &channel, &address, &notes, &subtotal, &fee, &fulfillmentAt, &updatedAt)
+			Scan(&status, &payment, &method, &channel, &address, &notes, &subtotal, &fee, &fulfillmentAt, &revision)
 		if err != nil {
 			return err
 		}
-		if status != "keep" && status != "prepared" && !(status == "completed" && action.Action == "pay") {
+		if action.ExpectedRevision != revision {
+			return orderConflict("Versi pesanan tidak sesuai. Tinjau pesanan terbaru sebelum melanjutkan.")
+		}
+		// Older orders could be handed over before payment was recorded.
+		if status != "keep" && status != "prepared" && !(status == "completed" && payment == "unpaid" && action.Action == "pay") {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
 		eventDetail := ""
 		switch action.Action {
 		case "pay":
-			if payment == "paid" {
+			if payment != "unpaid" {
 				return orderConflict("Pembayaran sudah dicatat.")
 			}
 			if !validPaymentMethod(action.PaymentMethod) {
 				return inventoryInputError("Pilih metode pembayaran.")
+			}
+			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, true); err != nil {
+				return err
 			}
 			payment, method = "paid", action.PaymentMethod
 		case "prepare":
@@ -149,7 +159,6 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			if status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
 			}
-			// Fulfillment strictly requires recorded payment inside the same transaction.
 			if payment != "paid" {
 				return orderConflict("Catat pembayaran hingga lunas sebelum serah terima.")
 			}
@@ -160,6 +169,9 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 		case "cancel":
 			if payment == "paid" && !action.RefundConfirmed {
 				return orderConflict("Konfirmasi pengembalian dana sebelum membatalkan pesanan lunas.")
+			}
+			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, payment == "paid"); err != nil {
+				return err
 			}
 			if err := settleOrderStock(ctx, tx, id, false); err != nil {
 				return err
@@ -194,70 +206,20 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 				return err
 			}
 			subtotal += added
+			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, payment == "paid"); err != nil {
+				return err
+			}
 			status = "keep"
 		case "reduce_item":
-			if action.ExpectedUpdatedAt > 0 && action.ExpectedUpdatedAt != updatedAt {
-				return orderConflict("Pesanan sudah diubah di perangkat lain. Muat ulang pesanan.")
-			}
 			if payment == "paid" {
 				return orderConflict("Pesanan sudah lunas. Pengurangan barang pada pesanan lunas belum didukung karena pencatatan pengembalian dana sebagian belum tersedia; batalkan pesanan dengan konfirmasi refund jika perlu.")
 			}
-			if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
-				return inventoryInputError("Pilih barang dan jumlah pengurangan yang valid.")
-			}
-			var variantID, itemQty int
-			var modelName, motifName, itemSize string
-			err := tx.QueryRowContext(ctx, `SELECT variant_id,model_name,motif_name,size,quantity
-				FROM order_items WHERE id=? AND order_id=?`, action.ItemID, id).
-				Scan(&variantID, &modelName, &motifName, &itemSize, &itemQty)
-			if errors.Is(err, sql.ErrNoRows) {
-				return orderConflict("Barang pada pesanan tidak ditemukan.")
-			}
+			subtotal, eventDetail, err = reduceOrderItem(ctx, tx, id, action)
 			if err != nil {
 				return err
 			}
-			if action.RemoveQuantity > itemQty {
-				return inventoryInputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
-			}
-			var totalQty int
-			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
-				return err
-			}
-			if totalQty-action.RemoveQuantity <= 0 {
-				return orderConflict("Tidak dapat menghapus seluruh barang. Gunakan Batalkan keep untuk membatalkan pesanan.")
-			}
-			var before Variant
-			before.ID = variantID
-			if err := tx.QueryRowContext(ctx, "SELECT size,stock,reserved FROM variants WHERE id=?", variantID).
-				Scan(&before.Size, &before.Stock, &before.Reserved); err != nil {
-				return err
-			}
-			if action.RemoveQuantity == itemQty {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM order_items WHERE id=? AND order_id=?", action.ItemID, id); err != nil {
-					return err
-				}
-			} else {
-				if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-? WHERE id=? AND order_id=?", action.RemoveQuantity, action.ItemID, id); err != nil {
-					return err
-				}
-			}
-			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
-				return err
-			}
-			if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
-				return err
-			}
-			if status == "prepared" {
-				status = "keep"
-			}
-			eventDetail = fmt.Sprintf("%s · %s (%s) -%d pcs", modelName, motifName, itemSize, action.RemoveQuantity)
+			status = "keep"
 		case "edit_info":
-			if action.ExpectedUpdatedAt <= 0 {
-				return inventoryInputError("Muat ulang pesanan sebelum menyimpan perubahan.")
-			}
-			if action.ExpectedUpdatedAt != updatedAt {
-				return orderConflict("Pesanan sudah diubah di perangkat lain. Muat ulang pesanan.")
-			}
 			nextChannel := channel
 			if action.Channel != "" {
 				nextChannel = action.Channel
@@ -294,7 +256,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			nextFulfillment := fulfillmentAt
 			if action.FulfillmentAt != nil && *action.FulfillmentAt != fulfillmentAt {
 				candidate := *action.FulfillmentAt
-				if candidate < now.Unix()-60 || candidate > now.AddDate(1, 0, 0).Unix() {
+				if candidate < now.Unix()-60 || candidate > now.In(warehouseTime).AddDate(1, 0, 0).Unix() {
 					return inventoryInputError("Jadwal penerimaan tidak valid.")
 				}
 				nextFulfillment = candidate
@@ -330,8 +292,12 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 		default:
 			return inventoryInputError("Aksi pesanan tidak valid.")
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=? WHERE id=?`,
-			status, payment, method, channel, address, fee, notes, fulfillmentAt, subtotal, now.Unix(), id)
+		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
+			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
+			status, payment, method, channel, address, fee, notes, fulfillmentAt, subtotal, now.Unix(), id, action.ExpectedRevision).Scan(&receipt.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
+		}
 		if err != nil {
 			return err
 		}
@@ -339,10 +305,59 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			id, action.Action, eventDetail, now.Unix()); err != nil {
 			return err
 		}
-		receipt.ID = id
 		return op.save(ctx, tx, receipt)
 	})
 	return receipt, err
+}
+
+func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (int64, string, error) {
+	var subtotal int64
+	if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
+		return 0, "", inventoryInputError("Pilih barang dan jumlah pengurangan yang valid.")
+	}
+	var variantID, itemQty int
+	var modelName, motifName, itemSize string
+	err := tx.QueryRowContext(ctx, `SELECT variant_id,model_name,motif_name,size,quantity
+				FROM order_items WHERE id=? AND order_id=?`, action.ItemID, id).
+		Scan(&variantID, &modelName, &motifName, &itemSize, &itemQty)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", orderConflict("Barang pada pesanan tidak ditemukan.")
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	if action.RemoveQuantity > itemQty {
+		return 0, "", inventoryInputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
+	}
+	var totalQty int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
+		return 0, "", err
+	}
+	if totalQty-action.RemoveQuantity <= 0 {
+		return 0, "", orderConflict("Tidak dapat menghapus seluruh barang. Gunakan Batalkan keep untuk membatalkan pesanan.")
+	}
+	var before Variant
+	before.ID = variantID
+	if err := tx.QueryRowContext(ctx, "SELECT size,stock,reserved FROM variants WHERE id=?", variantID).
+		Scan(&before.Size, &before.Stock, &before.Reserved); err != nil {
+		return 0, "", err
+	}
+	if action.RemoveQuantity == itemQty {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM order_items WHERE id=? AND order_id=?", action.ItemID, id); err != nil {
+			return 0, "", err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-? WHERE id=? AND order_id=?", action.RemoveQuantity, action.ItemID, id); err != nil {
+			return 0, "", err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
+		return 0, "", err
+	}
+	if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
+		return 0, "", err
+	}
+	return subtotal, fmt.Sprintf("%s · %s (%s) -%d pcs", modelName, motifName, itemSize, action.RemoveQuantity), nil
 }
 
 func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) error {

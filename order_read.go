@@ -10,7 +10,7 @@ import (
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
 	o.shipping_fee,o.notes,o.status,o.payment_status,o.payment_method,o.subtotal,o.keep_until,o.fulfillment_at,
-	o.created_at,o.updated_at,
+	o.created_at,o.updated_at,o.revision,
 	COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0),
 	COALESCE((SELECT COALESCE('/api/photos/' || i.photo_id || '?thumbnail=1',i.legacy_photo) FROM order_items i
 		WHERE i.order_id=o.id ORDER BY i.id LIMIT 1),'')`
@@ -21,7 +21,7 @@ func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
 		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.KeepUntil,
-		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Quantity, &order.PhotoURL)
+		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.PhotoURL)
 	return order, err
 }
 
@@ -56,7 +56,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 			digits = "62" + digits[1:]
 		}
 		add(`(instr(lower(o.customer_name),lower(?))>0 OR CAST(o.id AS TEXT)=? OR
-			(?<>'' AND instr(o.customer_phone,?)>0))`, f.Search, raw, digits, digits)
+			(?<>'' AND instr(o.customer_phone,?)>0))`, f.Search, strings.TrimLeft(raw, "0"), digits, digits)
 	}
 	switch f.Status {
 	case "active":
@@ -148,6 +148,7 @@ func readOrderItems(ctx context.Context, tx *sql.Tx, id int) ([]OrderItem, error
 }
 
 type PreparationOrder struct {
+	Revision      int64       `json:"revision"`
 	ID            int         `json:"id"`
 	Customer      string      `json:"customer_name"`
 	Channel       string      `json:"channel"`
@@ -166,10 +167,10 @@ type PreparationPage struct {
 func (r *ProductRepository) preparation(ctx context.Context, channel string, before int) (PreparationPage, error) {
 	// Limit orders before joining items. One query covers the whole page of picking rows.
 	rows, err := r.db.QueryContext(ctx, `WITH selected AS (
-		SELECT id,customer_name,channel,delivery_address,status,fulfillment_at FROM orders
+		SELECT id,customer_name,channel,delivery_address,status,fulfillment_at,revision FROM orders
 		WHERE status IN ('keep','prepared') AND (?='' OR channel=?) AND (?=0 OR id<?)
 		ORDER BY id DESC LIMIT 21
-	) SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,
+	) SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.revision,
 		i.id,i.variant_id,i.model_name,i.motif_name,i.size,i.quantity,i.unit_price,
 		COALESCE('/api/photos/'||i.photo_id||'?thumbnail=1',i.legacy_photo)
 		FROM selected o JOIN order_items i ON i.order_id=o.id ORDER BY o.id DESC,i.id`, channel, channel, before, before)
@@ -181,7 +182,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, bef
 	for rows.Next() {
 		var order PreparationOrder
 		var item OrderItem
-		if err := rows.Scan(&order.ID, &order.Customer, &order.Channel, &order.Address, &order.Status, &order.FulfillmentAt,
+		if err := rows.Scan(&order.ID, &order.Customer, &order.Channel, &order.Address, &order.Status, &order.FulfillmentAt, &order.Revision,
 			&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL); err != nil {
 			return page, err
 		}

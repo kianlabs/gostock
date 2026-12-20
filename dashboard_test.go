@@ -18,13 +18,14 @@ func TestMVPDashboardSummariesFollowOrderTransitions(t *testing.T) {
 	waiting := createMVPOrder(t, f, input, "dashboard-unpaid")
 	input = mvpOrderInput(customer.ID, OrderSelection{VariantID: second.ID, Quantity: 1})
 	input.PaymentStatus = "paid"
+	input.ConfirmedTotal = new(int64(71000 * input.Items[0].Quantity))
 	paid := createMVPOrder(t, f, input, "dashboard-paid")
 	now := time.Now()
 	if _, err := f.db.Exec("UPDATE orders SET keep_until = CASE id WHEN ? THEN ? ELSE ? END",
 		waiting.ID, now.Add(-time.Hour).Unix(), now.Add(3*time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	sendOrderAction(t, f, paid.ID, "dashboard-prepare", OrderAction{Action: "prepare"}, http.StatusOK)
+	sendOrderAction(t, f, paid.ID, "dashboard-prepare", OrderAction{ExpectedRevision: 1, Action: "prepare"}, http.StatusOK)
 
 	check := func(expected map[string]int64) {
 		t.Helper()
@@ -40,10 +41,10 @@ func TestMVPDashboardSummariesFollowOrderTransitions(t *testing.T) {
 
 	check(map[string]int64{"models": 2, "motifs": 2, "physical": 7, "keep": 3, "ready": 4,
 		"active": 2, "unpaid": 1, "unpaid_amount": 146000, "prepared": 1, "expiring": 1})
-	sendOrderAction(t, f, paid.ID, "dashboard-complete", OrderAction{Action: "complete"}, http.StatusOK)
+	sendOrderAction(t, f, paid.ID, "dashboard-complete", OrderAction{ExpectedRevision: 2, Action: "complete"}, http.StatusOK)
 	check(map[string]int64{"physical": 6, "keep": 2, "ready": 4,
 		"active": 1, "unpaid": 1, "unpaid_amount": 146000, "prepared": 0, "expiring": 1})
-	sendOrderAction(t, f, waiting.ID, "dashboard-cancel", OrderAction{Action: "cancel"}, http.StatusOK)
+	sendOrderAction(t, f, waiting.ID, "dashboard-cancel", OrderAction{ExpectedRevision: 1, Action: "cancel"}, http.StatusOK)
 	check(map[string]int64{"physical": 6, "keep": 0, "ready": 6,
 		"active": 0, "unpaid": 0, "unpaid_amount": 0, "prepared": 0, "expiring": 0})
 }
