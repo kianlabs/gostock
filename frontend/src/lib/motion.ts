@@ -11,6 +11,7 @@ export function transitionPage(back: boolean, update: () => void, tabs = false) 
   }
   const root = document.documentElement;
   root.dataset.travel = tabs ? "tabs" : back ? "back" : "forward";
+  const width = innerWidth, height = innerHeight;
   const transition = document.startViewTransition(() => flushSync(update));
   // An interrupted transition must not clear the next transition's direction.
   current = transition;
@@ -18,7 +19,12 @@ export function transitionPage(back: boolean, update: () => void, tabs = false) 
   function reportTransitionError(error: unknown) {
     if (!(error instanceof DOMException && error.name === "AbortError")) window.reportError(error);
   }
-  void transition.ready.catch(reportTransitionError);
+  void transition.ready.catch((error: unknown) => {
+    // WebKit also skips animation if the viewport rotates during capture.
+    if (error instanceof DOMException && error.name === "InvalidStateError" &&
+        (width !== innerWidth || height !== innerHeight)) return;
+    reportTransitionError(error);
+  });
   void transition.finished.finally(() => {
     if (current === transition) {
       delete root.dataset.travel;
