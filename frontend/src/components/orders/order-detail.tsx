@@ -26,7 +26,7 @@ export function OrderDetailScreen({ id }: { id: number }) {
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
-      action={order.data && <span className="text-xs text-keep">{statuses[order.data.status]}</span>} />
+      action={order.data && <span key={order.data.status} className="app-count text-xs text-keep">{statuses[order.data.status]}</span>} />
     {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
       kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
     }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
@@ -45,7 +45,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   return <div className="grid gap-4">
     {retryLoad && <CatalogState status={{ kind: "error", message: "Pesanan gagal diperbarui.", onRetry: retryLoad }} />}
     <div className={`grid gap-1 text-sm ${panelClass}`}>
-      <div className="flex justify-between gap-2"><span>Pembayaran</span><strong className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>
+      <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
         {payments[order.payment_status]} · {order.payment_method === "cash" ? "Cash" : "Transfer"}</strong></div>
       {active && <div className="flex flex-wrap justify-between gap-2"><span>Batas Keep</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
       {expired && <p className="text-destructive">Keep jatuh tempo. Stok masih direservasi.</p>}

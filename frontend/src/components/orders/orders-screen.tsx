@@ -1,3 +1,4 @@
+import { useMovingList } from "@/lib/motion";
 import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
@@ -141,12 +142,13 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
 }
 
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
+  const list = useMovingList();
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
   if (result.isError) return <CatalogState status={{ kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />;
   const orders = result.data.pages.flatMap((page) => page.orders);
-  const group = (entries: Order[]) => <ul className="app-list-enter grid divide-y">
+  const group = (entries: Order[]) => <ul ref={showCustomer ? list : undefined} className="app-list-enter grid divide-y">
     {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={showCustomer} /></li>)}
   </ul>;
   const active = orders.filter((order) => order.status === "keep" || order.status === "prepared");

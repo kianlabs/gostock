@@ -1,3 +1,4 @@
+import { useMovingList } from "@/lib/motion";
 import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -56,6 +57,7 @@ export function MotifGalleryScreen({
   ].filter(Boolean).join(" · ");
   const contentStatus = status ?? (motifs.length === 0 ? { kind: "empty", message: "Belum ada motif." } as const : undefined);
 
+  const list = useMovingList();
   return (
     <AppLayout navigation={navigation} enterFrom={enterFrom} mainClassName="pt-[max(16px,env(safe-area-inset-top,0px))]">
       <header className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3">
@@ -112,7 +114,7 @@ export function MotifGalleryScreen({
       {notice && <p role="status" className="mt-2 rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
       <div className="mt-[13px]">
         {contentStatus ? <CatalogState status={contentStatus} /> : (
-          <ul className="app-list-enter grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar motif">
+          <ul ref={list} className="app-list-enter grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar motif">
             {motifs.map((motif, index) => (
               <li key={motif.id} className="min-w-0"><MotifCard motif={motif} link={motifLink?.(motif.id)} eager={index < 2} /></li>
             ))}

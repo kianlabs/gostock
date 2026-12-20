@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useState } from "react";
+import { reducedMotion } from "@/lib/motion";
+import { useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
 
@@ -10,13 +11,27 @@ export function MotifPhotoViewer({ photo, title }: {
   const [zoomed, setZoomed] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
 
+  const trigger = useRef<HTMLButtonElement>(null);
+  const expand = useCallback((poster: HTMLDivElement | null) => {
+    if (!poster?.animate || !trigger.current || reducedMotion()) return;
+    const start = trigger.current.getBoundingClientRect();
+    const end = poster.getBoundingClientRect();
+    if (!start.width || !end.width) return;
+    // Animate the inner image independently of the zoom transform on its parent.
+    const animation = poster.animate([
+      { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width})` },
+      { transform: "none" },
+    ], { id: "poster-expand", duration: 200, easing: "cubic-bezier(.2,.75,.3,1)" });
+    return () => animation.cancel();
+  }, []);
+
   if (unavailable) {
     return <CatalogPhoto placeholder="Foto motif" className="mx-auto max-w-[268px] rounded-photo bg-card" />;
   }
 
   return (
     <Dialog.Root onOpenChange={(open) => { if (open) setZoomed(false); }}>
-      <Dialog.Trigger className="app-control mx-auto block w-full max-w-[268px] rounded-photo" aria-label={`Buka foto ${title}`}>
+      <Dialog.Trigger ref={trigger} className="app-control mx-auto block w-full max-w-[268px] rounded-photo" aria-label={`Buka foto ${title}`}>
         <CatalogPhoto photo={photo} placeholder="Foto motif" className="rounded-photo bg-card" eager onUnavailable={() => setUnavailable(true)} />
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -27,7 +42,9 @@ export function MotifPhotoViewer({ photo, title }: {
             </Dialog.Title>
             <div className="motif-viewer-stage overflow-hidden" data-zoomed={zoomed}>
               <div className="motif-viewer-photo">
-                <CatalogPhoto photo={photo} placeholder="Foto motif" className="bg-background" eager />
+                <div ref={expand} className="origin-top-left">
+                  <CatalogPhoto photo={photo} placeholder="Foto motif" className="bg-background" eager />
+                </div>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-1 px-5 pt-8 pb-[max(30px,env(safe-area-inset-bottom,0px))]">

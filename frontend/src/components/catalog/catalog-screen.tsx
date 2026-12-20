@@ -1,3 +1,4 @@
+import { useMovingList } from "@/lib/motion";
 import { Check } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
@@ -22,6 +23,7 @@ export interface CatalogScreenProps {
 export function CatalogScreen({ models = [], search, status, navigation, enterFrom, modelLink, addModelLink, notice, onAddMany, onRestockMany }: CatalogScreenProps) {
   const contentStatus = status ?? (models.length === 0 ? { kind: "empty", message: "Belum ada model." } as const : undefined);
 
+  const list = useMovingList();
   return (
     <AppLayout navigation={navigation} enterFrom={enterFrom} mainClassName="px-5 pt-[max(54px,env(safe-area-inset-top,0px))]">
       <header className="grid grid-cols-[1fr_auto] items-center gap-2">
@@ -44,7 +46,7 @@ export function CatalogScreen({ models = [], search, status, navigation, enterFr
           <p className="mt-2 text-sm leading-5 text-muted-foreground tabular-nums" role="status">
             {catalogNumber.format(models.length)} model
           </p>
-          <ul className="app-list-enter mt-3 grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar model">
+          <ul ref={list} className="app-list-enter mt-3 grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar model">
             {models.map((model, index) => (
               <li key={model.id} className="min-w-0"><ModelCard model={model} link={modelLink?.(model.id)} eager={index < 2} /></li>
             ))}

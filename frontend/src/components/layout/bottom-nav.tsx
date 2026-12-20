@@ -57,15 +57,15 @@ export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
           const isActive = id === activeTab;
           const href = hrefs?.[id] ?? tabHrefs[id];
           const className = cn(
-            "flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
-            isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground",
+            "relative isolate flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
+            isActive ? "font-semibold text-foreground" : "text-muted-foreground",
           );
-          const content = <><Icon aria-hidden="true" size={20} /><span>{label}</span></>;
+          const content = <>{isActive && <span aria-hidden="true" className="app-indicator absolute inset-0 -z-10 rounded-tab bg-accent" />}<Icon aria-hidden="true" size={20} /><span>{label}</span></>;
 
           return (
             <li key={id} className="grid min-w-0">
               {href ? (
-                <a href={href} aria-current={isActive ? "page" : undefined} className={cn("app-control hover:bg-accent hover:text-foreground", className)}>
+                <a href={href} aria-current={isActive ? "page" : undefined} className={cn("app-control hover:text-foreground", className)}>
                   {content}
                 </a>
               ) : (

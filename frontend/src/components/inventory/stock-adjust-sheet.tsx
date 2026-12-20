@@ -88,7 +88,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
         </label>
         <div className="mt-4 flex justify-between border-t border-border px-0 pt-2 pr-8 text-sm text-muted-foreground">
           <span>Total stok fisik (pcs)</span>
-          <output className="text-lg font-semibold tabular-nums text-foreground">{error ? "—" : catalogNumber.format(total)}</output>
+          <output className="text-lg font-semibold tabular-nums text-foreground"><span className="app-count" key={total}>{error ? "—" : catalogNumber.format(total)}</span></output>
         </div>
         {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
         {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}

@@ -27,7 +27,7 @@ export function PinFrame({ title, subtitle, icon = "lock", onBack, children }: P
     </Button>}
     <div className="pin-wordmark font-bold">gostock.</div>
     <div className={cn("pin-icon mx-auto grid size-16 place-items-center rounded-full border bg-card",
-      icon === "success" && "text-ready", icon === "warning" && "text-destructive", icon === "checking" && "text-info motion-safe:animate-spin")}>
+      icon === "success" && "app-check text-ready", icon === "warning" && "text-destructive", icon === "checking" && "text-info motion-safe:animate-spin")}>
       <Icon size={25} aria-hidden="true" />
     </div>
     <h1 tabIndex={-1} ref={heading} id={titleId} className="pin-title px-4 font-semibold focus:outline-none">{title}</h1>

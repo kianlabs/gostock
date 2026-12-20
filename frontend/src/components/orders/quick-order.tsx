@@ -1,3 +1,4 @@
+import { transitionPage } from "@/lib/motion";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
@@ -90,13 +91,13 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
   return <AppLayout key={step} footer={<ActionBar className="justify-between">
     <div className="min-w-0 pl-1 text-sm wrap-anywhere">
-      <p className={review ? "text-muted-foreground" : "text-base font-semibold"}>{quantity} pcs {existing ? "tambahan" : "dipilih"}</p>
+      <p className={review ? "text-muted-foreground" : "text-base font-semibold"}><span className="app-count" key={quantity}>{quantity}</span> pcs {existing ? "tambahan" : "dipilih"}</p>
       <p className={review ? "text-xl font-semibold tabular-nums" : "text-xs text-muted-foreground tabular-nums"}>
         {formatRupiah(existing ? subtotal : total)}{!review && " · Belum dikunci"}
       </p>
     </div>
-    {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={next}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
-      reviewRequired ? <Button className={buttonClass} onClick={reviewItems}>Tinjau ulang</Button> :
+    {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={() => transitionPage(false, next)}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
+      reviewRequired ? <Button className={buttonClass} onClick={() => transitionPage(true, reviewItems)}>Tinjau ulang</Button> :
       <Button className={`${buttonClass} w-[184px]`} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))}
         onClick={mutation.retryOnly ? mutation.retry : submit}>
         {mutation.busy ? "Menyimpan pesanan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
@@ -104,7 +105,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   </ActionBar>} enterFrom="right">
     <ScreenHeader title={step === 1 ? (existing ? "Tambah barang" : "Catat pesanan") : existing ? "Tinjau tambahan" : "Informasi pesanan"}
       back={step === 1 ? back : undefined} subtitle={step === 1 ? "Langkah 1 dari 2 · Pilih barang" : "Langkah 2 dari 2"}
-      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={reviewItems} disabled={locked}>Ubah barang</Button>} />
+      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={() => transitionPage(true, reviewItems)} disabled={locked}>Ubah barang</Button>} />
     {customerId > 0 && customer.isPending && <p role="status" className="mb-2 text-sm text-muted-foreground">Memuat data pelanggan…</p>}
     {customerId > 0 && customer.isError && <div className="mb-2"><Feedback error={customer.error} /></div>}
     {existing && existingOrder.isPending && <p role="status">Memuat pesanan…</p>}

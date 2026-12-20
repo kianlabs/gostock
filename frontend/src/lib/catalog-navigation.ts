@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type MouseEventHandler } from "react";
+import { transitionPage } from "./motion";
+import { useRef, useCallback, useEffect, useState, type MouseEventHandler } from "react";
 import type { MotifFilter } from "@/components/catalog/motif-gallery-screen";
 
 export interface CatalogLink {
@@ -87,9 +88,19 @@ function syncLocation(previous: CatalogLocation, hash: string): CatalogLocation 
 
 export function useCatalogNavigation() {
   const [location, setLocation] = useState<CatalogLocation>(() => ({ hash: window.location.hash }));
+  const lastHash = useRef(location.hash);
   const sync = useCallback(() => {
     const hash = window.location.hash;
-    setLocation((previous) => syncLocation(previous, hash));
+    if (hash === lastHash.current) return;
+    const from = readRoute(lastHash.current);
+    const to = readRoute(hash);
+    lastHash.current = hash;
+    const update = () => setLocation((previous) => syncLocation(previous, hash));
+    const oldView = from && "view" in from && from.view;
+    const newView = to && "view" in to && to.view;
+    if (from && to && (from.kind !== to.kind || oldView !== newView)) {
+      transitionPage(depth[to.kind] < depth[from.kind] || !!oldView && !newView, update);
+    } else update();
   }, []);
 
   useEffect(() => {

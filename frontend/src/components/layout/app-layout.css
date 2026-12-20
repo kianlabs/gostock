@@ -55,18 +55,20 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .app-main[data-enter-from="right"] {
-      --page-entry: 100%;
-      animation: app-page-enter 280ms ease-in-out;
-    }
+    @supports not (view-transition-name: none) {
+      .app-main[data-enter-from="right"] {
+        --page-entry: 100%;
+        animation: app-page-enter 280ms ease-in-out;
+      }
 
-    .app-main[data-enter-from="left"] {
-      --page-entry: -100%;
-      animation: app-page-enter 250ms ease-in-out;
-    }
+      .app-main[data-enter-from="left"] {
+        --page-entry: -100%;
+        animation: app-page-enter 250ms ease-in-out;
+      }
 
-    .app-tab-dissolve {
-      animation: app-dissolve 120ms ease-out;
+      .app-tab-dissolve {
+        animation: app-dissolve 120ms ease-out;
+      }
     }
 
     .app-list-enter {
@@ -77,21 +79,24 @@
       animation: app-sheet-exit 200ms ease-in forwards;
     }
 
-    .app-menu-enter,
+    .app-menu-enter {
+      animation: app-rise 160ms var(--spring);
+    }
+
     .app-auth-success {
-      animation: app-dissolve 160ms ease-in-out;
+      animation: app-login 160ms ease-in-out;
     }
 
     .app-menu-exit {
-      animation: app-fade-out 160ms ease-in-out forwards;
+      animation: app-drop 160ms ease-in-out forwards;
     }
 
     .app-toast-enter {
-      animation: app-dissolve 200ms ease-out;
+      animation: app-rise 200ms var(--spring);
     }
 
     .app-toast-exit {
-      animation: app-fade-out 180ms ease-out forwards;
+      animation: app-drop 180ms ease-out forwards;
     }
   }
 
@@ -115,10 +120,103 @@
 
 @keyframes app-sheet-exit {
   from { transform: translateY(0); opacity: 1; }
-  to { transform: translateY(32px); opacity: 0; }
+  to { transform: translateY(100%); opacity: 0; }
 }
 
 @keyframes app-fade-out {
   from { opacity: 1; }
   to { opacity: 0; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --spring: cubic-bezier(.18,.76,.24,1.08);
+    --travel: 280ms cubic-bezier(.32,.04,.2,1);
+    --press: 80ms;
+    --release: 180ms;
+  }
+
+  .app-button, .app-control {
+    transition: scale var(--release) var(--spring), background-color 100ms,
+      border-color 100ms, color 100ms, opacity 100ms;
+  }
+
+  .pin-key.app-button { transition: scale var(--release) var(--spring); }
+  .app-stepper, .pin-key, .app-bottom ul { --pressed: .9; }
+  :is(.app-button, .app-control):active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--pressed, .97);
+    transition-duration: var(--press);
+  }
+
+  /* Normalized FigCraft spring sampled over its settling time (m=1, k=290, c=34). */
+  @supports (animation-timing-function: linear(0, 1)) {
+    .app-sheet-enter, .app-menu-enter {
+      --spring: linear(0, .049 5%, .158 10%, .417 20%, .638 30%, .79 40%,
+        .884 50%, .94 60%, .97 70%, .987 80%, .996 90%, 1);
+    }
+  }
+  .app-sheet-enter { animation: app-lift 250ms var(--spring); }
+  .inventory-sheet[open]::backdrop { animation: app-dissolve 180ms ease-out; }
+  .inventory-sheet:is(.app-sheet-exit, .app-menu-exit)::backdrop {
+    animation: app-fade-out 160ms ease-in forwards;
+  }
+
+  .app-count { display: inline-block; font-variant-numeric: tabular-nums; }
+  .app-count, .pin-dot.bg-foreground, .app-bottom [aria-current] svg {
+    animation: app-pop 180ms var(--spring);
+  }
+  .app-check path, .app-toast-enter svg path {
+    stroke-dasharray: 48;
+    animation: app-draw 220ms ease-out both;
+  }
+  .app-list-enter > li:nth-child(-n+12) { animation: app-row 180ms ease-out; }
+  .app-list-enter > li:nth-child(n+3):nth-child(-n+12) { animation-delay: 30ms; animation-fill-mode: backwards; }
+
+  :root[data-travel] {
+    --arrive: 28%;
+    --depart: -14%;
+  }
+  :root[data-travel="back"] {
+    --arrive: -14%;
+    --depart: 28%;
+    --travel: 250ms cubic-bezier(.32,.04,.2,1);
+  }
+  :root[data-travel="tabs"] {
+    --arrive: 0%;
+    --depart: 0%;
+    --travel: 120ms ease-out;
+  }
+  /* Keep the moving fill behind the labels in the transition overlay. */
+  [data-travel] .app-bottom li:nth-child(1) { view-transition-name: home-tab; }
+  [data-travel] .app-bottom li:nth-child(2) { view-transition-name: stock-tab; }
+  [data-travel] .app-bottom li:nth-child(3) { view-transition-name: orders-tab; }
+  [data-travel] .app-bottom li:nth-child(4) { view-transition-name: customers-tab; }
+  ::view-transition-group(home-tab), ::view-transition-group(stock-tab),
+  ::view-transition-group(orders-tab), ::view-transition-group(customers-tab) {
+    z-index: 2;
+    animation-duration: 120ms;
+  }
+  [data-travel] .app-indicator { view-transition-name: capsule; }
+  [data-travel] .app-bottom { view-transition-name: dock; }
+  [data-travel] aside[aria-label="Navigasi desktop"] { view-transition-name: sidebar; }
+  ::view-transition-group(capsule) { z-index: 1; animation-duration: 240ms; animation-timing-function: var(--spring); }
+  ::view-transition-group(dock), ::view-transition-group(sidebar) { animation-duration: 120ms; }
+  ::view-transition-group(root) { animation-duration: 120ms; }
+  ::view-transition-old(root) { animation: app-depart var(--travel) both; }
+  ::view-transition-new(root) { animation: app-arrive var(--travel) both; }
+  ::view-transition { pointer-events: none; }
+}
+
+@keyframes app-arrive { from { opacity: 0; transform: translateX(var(--arrive)); } }
+@keyframes app-depart { to { opacity: 0; transform: translateX(var(--depart)); } }
+@keyframes app-login { from { opacity: 0; scale: .99; } }
+@keyframes app-lift { from { transform: translateY(100%); } }
+@keyframes app-rise { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@keyframes app-drop { to { opacity: 0; transform: translateY(10px) scale(.97); } }
+@keyframes app-pop {
+  from { scale: .82; }
+  62% { scale: 1.1; }
+  to { scale: 1; }
+}
+@keyframes app-draw { from { stroke-dashoffset: 48; } to { stroke-dashoffset: 0; } }
+@keyframes app-row { from { opacity: .4; translate: 0 6px; } }

@@ -1,3 +1,4 @@
+import { useQuantityMotion } from "@/lib/motion";
 import { Minus, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
@@ -35,17 +36,18 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
   disabled?: boolean;
   withBorder?: boolean;
 }) {
+  const input = useQuantityMotion(value);
   const parsed = quantityValue(value);
   const quantity = parsed ?? min;
   const hasRestock = withBorder && quantity > 0 && quantity <= max;
   return (
-    <div className="flex shrink-0 items-center justify-end gap-1">
+    <div className="app-stepper flex shrink-0 items-center justify-end gap-1">
       <Button type="button" variant="outline" size="icon" className="size-11 rounded-full border-muted-foreground/40 bg-transparent" aria-label={`Kurangi ${label}`} disabled={disabled || quantity <= min} onClick={() => onChange(String(Math.max(min, quantity - 1)))}>
         <Minus aria-hidden="true" />
       </Button>
       <div className="relative">
         {hasRestock && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm font-semibold text-ready">+</span>}
-        <input
+        <input ref={input}
           type="text"
           inputMode="numeric"
           autoComplete="off"

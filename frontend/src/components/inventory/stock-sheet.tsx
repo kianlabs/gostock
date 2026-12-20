@@ -45,7 +45,7 @@ export function InventorySheet({ title, onClose, dismissible = true, centered = 
         centered ? "inset-y-0 my-auto w-[calc(100%-32px)] max-w-[380px] rounded-[14px] p-[17px]" :
           "top-auto bottom-0 w-full max-w-md rounded-t-(--radius-sheet) px-[max(17px,env(safe-area-inset-left,0px))] pt-3 pb-[max(32px,env(safe-area-inset-bottom,0px))] md:max-w-lg",
         centered ? (closing ? "app-menu-exit" : "app-menu-enter") :
-          closing ? "app-sheet-exit" : "motion-safe:animate-in motion-safe:slide-in-from-bottom motion-safe:duration-[250ms] motion-safe:ease-out",
+          closing ? "app-sheet-exit" : "app-sheet-enter",
       )}
     >
       {!centered && <div aria-hidden="true" className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/40" />}

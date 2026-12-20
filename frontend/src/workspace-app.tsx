@@ -1,6 +1,7 @@
 import { CheckCircle2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AdminMenu } from "@/components/auth/admin-menu";
+import { transitionPage } from "@/lib/motion";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
 import { CustomersScreen } from "@/components/customers/customers-screen";
@@ -11,11 +12,26 @@ import { PreparationScreen } from "@/components/orders/preparation-screen";
 import { QuickOrder } from "@/components/orders/quick-order";
 
 function watchHash(notify: () => void) {
-  window.addEventListener("hashchange", notify);
-  window.addEventListener("popstate", notify);
+  let hash = location.hash;
+  function change() {
+    if (hash === location.hash) return;
+    const path = hash.split("?")[0];
+    hash = location.hash;
+    const next = hash.split("?")[0];
+    const from = path.split("/");
+    const to = next.split("/");
+    if (next === path) return notify();
+    if (from[1] === "stok" && to[1] === "stok") {
+      notify(); // Catalog owns its pushState and history transitions.
+      return;
+    }
+    transitionPage(to.length < from.length, notify, from.length <= 2 && to.length <= 2);
+  }
+  window.addEventListener("hashchange", change);
+  window.addEventListener("popstate", change);
   return () => {
-    window.removeEventListener("hashchange", notify);
-    window.removeEventListener("popstate", notify);
+    window.removeEventListener("hashchange", change);
+    window.removeEventListener("popstate", change);
   };
 }
 
@@ -70,7 +86,8 @@ function ToastHost() {
     </>
   );
 
-  function finishExit() {
+  function finishExit(event: React.AnimationEvent) {
+    if (event.target !== event.currentTarget) return;
     if (!exitMs) return;
     window.clearTimeout(exitTimer.current);
     setExitMs(0);
@@ -123,7 +140,7 @@ export default function WorkspaceApp() {
     <>
       <div key={tab || "beranda"} className={entering ? "app-auth-success" : "app-tab-dissolve"}
         onAnimationEnd={(event) => {
-          if (entering && event.target === event.currentTarget) setEntering(false);
+          if (entering && event.target === event.currentTarget && event.animationName === "app-login") setEntering(false);
         }}>
         {screen}
       </div>
