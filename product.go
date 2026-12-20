@@ -35,9 +35,10 @@ type Motif struct {
 }
 
 type CreateProductRequest struct {
-	Expected *catalogSnapshot `json:"expected,omitempty"`
-	Name     string           `json:"name"`
-	Price    int              `json:"price"`
+	Expected     *catalogSnapshot `json:"expected,omitempty"`
+	Name         string           `json:"name"`
+	Price        int              `json:"price"`
+	InitialMotif *MotifInput      `json:"initial_motif,omitempty"`
 }
 
 func productHandler(repo *ProductRepository) gin.HandlerFunc {
@@ -60,12 +61,17 @@ func productHandler(repo *ProductRepository) gin.HandlerFunc {
 
 func createProductHandler(repo *ProductRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		req, photo, err := readProductForm(c)
+		req, photos, err := readProductForm(c)
 		if err != nil {
 			inventoryError(c, err)
 			return
 		}
-		product, err := repo.CreateProductWithPhoto(c.Request.Context(), req, photo)
+		op, err := requestOperation(c, "products:create", req, photos)
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		product, err := repo.CreateProduct(c.Request.Context(), req, photos[0], op)
 		if err != nil {
 			inventoryError(c, err)
 			return

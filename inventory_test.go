@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"mime/multipart"
@@ -527,6 +528,59 @@ func TestInventoryPhotoValidationReplacementAndPersistence(t *testing.T) {
 	}
 }
 
+func TestInventoryIncompleteUploadRejectsTheForm(t *testing.T) {
+	f := newInventoryFixture(t)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("data", `{"name":"Dahlia","price":71000}`); err != nil {
+		t.Fatal(err)
+	}
+	file, err := form.CreateFormFile("photo_0", "poster.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("partial upload")); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a truncated multipart request without the closing boundary.
+	response := sendInventoryRequest(f.router, http.MethodPost, "/api/products", form.FormDataContentType(), "truncated", &body)
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+	f.count("SELECT COUNT(*) FROM products", 0)
+	f.count("SELECT COUNT(*) FROM inventory_requests", 0)
+}
+
+func TestInventoryThumbnailOrientationFallsBackForInvalidMetadata(t *testing.T) {
+	var source bytes.Buffer
+	if err := jpeg.Encode(&source, image.NewRGBA(image.Rect(0, 0, 120, 180)), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		orientation   byte
+		width, height int
+	}{
+		{1, 120, 180},
+		{6, 180, 120},
+		{9, 120, 180},
+	} {
+		// A single little-endian EXIF orientation tag in a JPEG APP1 segment.
+		header := []byte{0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0,
+			'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0,
+			0x12, 0x01, 3, 0, 1, 0, 0, 0, tc.orientation, 0, 0, 0, 0, 0, 0, 0}
+		original := append(header, source.Bytes()[2:]...)
+		photo, err := readPhoto(bytes.NewReader(original))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(photo.Thumbnail))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Width != tc.width || cfg.Height != tc.height || !bytes.Equal(photo.Original, original) {
+			t.Errorf("orientation %d: preview %dx%d, want %dx%d and unmodified original", tc.orientation, cfg.Width, cfg.Height, tc.width, tc.height)
+		}
+	}
+}
+
 func TestInventoryMigrationPreservesExistingData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	db, err := openDatabase(path)
@@ -608,4 +662,31 @@ func TestInventoryStaleCatalogEdits(t *testing.T) {
 	}
 	requireInventoryStatus(t, f.json(http.MethodPatch, variantPath, `{"size":"XL","price":91000}`, ""), http.StatusConflict)
 	requireInventoryStatus(t, f.json(http.MethodPatch, variantPath, `{"size":"M","price":93000}`, ""), http.StatusOK)
+}
+
+func TestInventoryStaleSizeRenameCannotRelabelNewStock(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":1},{"size":"S","stock":0}]`)
+	size := motif.Variants[1]
+	path := fmt.Sprintf("%s/motifs/%d/variants/%d", model, motif.ID, size.ID)
+	f.adjustStock(model, size.ID, "barang_masuk", 2, 0)
+	stale := `{"size":"L","price":null,"expected":{"size":"S","price":71000,"uses_default_price":true,"stock":0}}`
+	requireInventoryStatus(t, f.json(http.MethodPatch, path, stale, ""), http.StatusConflict)
+	if v := f.model(model).Motifs[0].Variants[1]; v.Size != "S" || v.Stock != 2 {
+		t.Fatalf("stale rename changed restocked size: %+v", v)
+	}
+	priceOnly := `{"size":"S","price":73000,"expected":{"size":"S","price":71000,"uses_default_price":true,"stock":0}}`
+	requireInventoryStatus(t, f.json(http.MethodPatch, path, priceOnly, ""), http.StatusOK)
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE size='S' AND physical_after=2", 1)
+}
+
+func TestInventoryStaleDeleteCannotRemoveRenamedSize(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":1},{"size":"S","stock":0}]`)
+	path := fmt.Sprintf("%s/motifs/%d/variants/%d", model, motif.ID, motif.Variants[1].ID)
+	requireInventoryStatus(t, f.json(http.MethodPatch, path, `{"size":"XL","price":null}`, ""), http.StatusOK)
+	requireInventoryStatus(t, f.json(http.MethodDelete, path+"?expected_size=S", "", ""), http.StatusConflict)
+	requireInventoryStatus(t, f.json(http.MethodDelete, path+"?expected_size=XL", "", ""), http.StatusNoContent)
 }

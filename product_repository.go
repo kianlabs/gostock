@@ -117,27 +117,3 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 	}
 	return products, nil
 }
-
-func (r *ProductRepository) Create(ctx context.Context, name string, price int) (Product, error) {
-	query := `
-		INSERT INTO products (name, price)
-		VALUES (?, ?)
-		RETURNING id, name, price
-	`
-
-	product := Product{
-		Motifs: make([]Motif, 0),
-	}
-
-	err := r.db.QueryRowContext(ctx, query, name, price).Scan(
-		&product.ID,
-		&product.Name,
-		&product.Price,
-	)
-
-	if err != nil {
-		return Product{}, fmt.Errorf("failed to create product: %w", err)
-	}
-
-	return product, nil
-}

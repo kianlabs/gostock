@@ -30,6 +30,9 @@ func readMotifs(c *gin.Context, preview bool) ([]MotifInput, map[int]*inventoryP
 		}
 	}
 	for i, input := range inputs {
+		if input.ModelPhotoURL != "" && photos[i] != nil {
+			return nil, nil, inventoryInputError(fmt.Sprintf("Motif %d: pilih foto model atau unggah foto baru.", i+1))
+		}
 		inputs[i], err = validateMotif(input)
 		if err != nil {
 			return nil, nil, fmt.Errorf("Motif %d: %w", i+1, err)
@@ -45,7 +48,7 @@ func (h inventoryHTTP) previewMotifs(c *gin.Context) {
 	}
 	inputs, _, err := readMotifs(c, true)
 	if err == nil {
-		err = h.repo.CheckActiveProduct(c.Request.Context(), productID)
+		err = h.repo.CheckMotifDefaults(c.Request.Context(), productID, inputs)
 	}
 	if err != nil {
 		inventoryError(c, err)
@@ -184,7 +187,7 @@ func (h inventoryHTTP) deleteVariant(c *gin.Context) {
 		return
 	}
 	if variantID, ok := routeInventoryID(c, "variant"); ok {
-		sendInventoryNoContent(c, h.repo.DeleteVariant(c.Request.Context(), productID, motifID, variantID))
+		sendInventoryNoContent(c, h.repo.DeleteVariant(c.Request.Context(), productID, motifID, variantID, c.Query("expected_size")))
 	}
 }
 
