@@ -91,6 +91,7 @@ function ToastHost() {
 }
 
 export default function WorkspaceApp() {
+  const [entering, setEntering] = useState(true);
   const hash = useSyncExternalStore(watchHash, readHash);
   const [pathname, query] = (hash.slice(1) || "/beranda").split("?", 2);
   const [, tab, section, action] = pathname.split("/");
@@ -120,7 +121,10 @@ export default function WorkspaceApp() {
 
   return (
     <>
-      <div key={tab || "beranda"} className="app-tab-dissolve">
+      <div key={tab || "beranda"} className={entering ? "app-auth-success" : "app-tab-dissolve"}
+        onAnimationEnd={(event) => {
+          if (entering && event.target === event.currentTarget) setEntering(false);
+        }}>
         {screen}
       </div>
       <ToastHost />

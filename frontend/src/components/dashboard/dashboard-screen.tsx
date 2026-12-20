@@ -57,7 +57,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
     <section className="mt-[27px]">
       <div className="mb-1 flex items-center justify-between"><h2 className="text-xl font-semibold">Perlu ditangani</h2>
         <a className="app-control grid min-h-11 place-items-center rounded-search px-2 text-xs text-muted-foreground" href="#/pesanan">Lihat semua</a></div>
-      {data?.active === 0 ? <CatalogState status={{ kind: "empty", message: "Tidak ada tugas hari ini.", action: { label: "Cek stok", onClick: () => { window.location.hash = "/stok"; } } }} /> :
+      {data?.active === 0 && data.unpaid === 0 ? <CatalogState status={{ kind: "empty", message: "Tidak ada tugas hari ini.", action: { label: "Cek stok", onClick: () => { window.location.hash = "/stok"; } } }} /> :
         <ul className="divide-y divide-border">
           {work.map(({ label, count, detail, href, icon: Icon, color }) => <li key={href}><a className="app-control flex min-h-[51px] items-center gap-2 rounded-search px-4 max-[360px]:px-1" href={href}>
             <Icon className={`mr-1 size-5 shrink-0 ${color}`} aria-hidden="true" /><span className="min-w-0 flex-1">{label}</span>

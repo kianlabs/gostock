@@ -9,12 +9,20 @@ export interface CustomerInput {
 
 export interface Customer extends CustomerInput { id: number }
 
+interface CustomerSummary extends Customer {
+  order_count: number;
+  active_count: number;
+  overdue: boolean;
+  last_order_id: number;
+  last_order_at: number;
+}
+
 export const customerKey = ["customers"] as const;
 
 export function fetchCustomers(q: string, after = 0, signal?: AbortSignal) {
   const params = new URLSearchParams({ q });
   if (after) params.set("after", String(after));
-  return inventoryRequest<{ customers: Customer[]; next: number }>(`/api/customers?${params}`, { signal });
+  return inventoryRequest<{ customers: CustomerSummary[]; next: number }>(`/api/customers?${params}`, { signal });
 }
 
 export function fetchCustomer(id: number, signal?: AbortSignal) {

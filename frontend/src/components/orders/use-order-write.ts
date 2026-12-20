@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { generateRequestKey, InventoryRequestError } from "@/api/inventory";
+import { customerKey } from "@/api/customers";
 import { dashboardKey } from "@/api/dashboard";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
@@ -15,7 +16,7 @@ export function useOrderWrite(onSaved?: (id: number) => void) {
   const sending = useRef(false);
   const query = useQueryClient();
   function refresh() {
-    return Promise.all([ordersKey, productsQueryKey, dashboardKey, ["stock-history"]]
+    return Promise.all([ordersKey, productsQueryKey, dashboardKey, ["stock-history"], [...customerKey, "list"]]
       .map((queryKey) => query.invalidateQueries({ queryKey })));
   }
 

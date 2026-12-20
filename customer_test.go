@@ -95,3 +95,32 @@ func TestCustomerStaleEditAndInternationalPhone(t *testing.T) {
 		t.Fatalf("stale edit changed record: %+v", stored)
 	}
 }
+
+func TestCustomerListOrderSummary(t *testing.T) {
+	f := newInventoryFixture(t)
+	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	createMVPCustomer(t, f, CustomerInput{Name: "Baru", Phone: "081234567891"})
+	v := f.createMotif(f.createModel(), `[{"size":"M","stock":3}]`).Variants[0]
+	for _, key := range []string{"first", "second"} {
+		createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 1}), key)
+	}
+	sendOrderAction(t, f, 1, "prepare", OrderAction{Action: "prepare", ExpectedRevision: 1}, 200)
+	sendOrderAction(t, f, 2, "cancel", OrderAction{Action: "cancel", ExpectedRevision: 1}, 200)
+	if _, err := f.db.Exec("UPDATE orders SET keep_until=1"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(active int) {
+		t.Helper()
+		page := decodeInventoryResponse[struct{ Customers []map[string]any }](t, f.json("GET", "/api/customers", "", ""))
+		if len(page.Customers) != 2 {
+			t.Fatal(len(page.Customers))
+		}
+		a, b := page.Customers[0], page.Customers[1]
+		if a["order_count"] != float64(2) || a["active_count"] != float64(active) || a["last_order_id"] != float64(2) || a["overdue"] != (active > 0) || b["order_count"] != float64(0) || b["overdue"] != false {
+			t.Fatal("unexpected customer summary")
+		}
+	}
+	check(1)
+	sendOrderAction(t, f, 1, "cancel2", OrderAction{Action: "cancel", ExpectedRevision: 2}, 200)
+	check(0)
+}

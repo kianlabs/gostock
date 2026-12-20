@@ -25,6 +25,15 @@ type Customer struct {
 	CustomerInput
 }
 
+type customerSummary struct {
+	Customer
+	OrderCount  int   `json:"order_count"`
+	ActiveCount int   `json:"active_count"`
+	Overdue     bool  `json:"overdue"`
+	LastOrderID int   `json:"last_order_id"`
+	LastOrderAt int64 `json:"last_order_at"`
+}
+
 func phoneDigits(raw string) (string, bool) {
 	var result strings.Builder
 	for i, c := range strings.TrimSpace(raw) {
@@ -71,24 +80,36 @@ func validateCustomer(input CustomerInput) (CustomerInput, error) {
 	return input, err
 }
 
-func (r *ProductRepository) customers(ctx context.Context, search string, after int) ([]Customer, error) {
+func (r *ProductRepository) customers(ctx context.Context, search string, after int) ([]customerSummary, error) {
 	digits, _ := phoneDigits(search)
 	if strings.HasPrefix(digits, "0") && !strings.HasPrefix(digits, "00") {
 		digits = "62" + digits[1:]
 	} else {
 		digits = strings.TrimPrefix(digits, "00")
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, name, phone, address, notes FROM customers
+	rows, err := r.db.QueryContext(ctx, `WITH page AS (
+		SELECT id, name, phone, address, notes FROM customers
 		WHERE id > ? AND (instr(lower(name), lower(?)) > 0 OR (? != '' AND instr(phone, ?) > 0))
-		ORDER BY id LIMIT 51`, after, search, digits, digits)
+		ORDER BY id LIMIT 51
+	), totals AS (
+		SELECT p.id, count(o.id) AS orders,
+			count(*) FILTER (WHERE o.status IN ('keep','prepared')) AS active,
+			count(*) FILTER (WHERE o.status IN ('keep','prepared') AND o.keep_until<=unixepoch()) AS overdue,
+			max(o.id) AS last_id
+		FROM page p LEFT JOIN orders o ON o.customer_id=p.id GROUP BY p.id
+	)
+	SELECT p.id,p.name,p.phone,p.address,p.notes,t.orders,t.active,t.overdue>0,
+		coalesce(t.last_id,0),coalesce(last.created_at,0)
+	FROM page p JOIN totals t ON t.id=p.id LEFT JOIN orders last ON last.id=t.last_id ORDER BY p.id`, after, search, digits, digits)
 	if err != nil {
 		return nil, fmt.Errorf("list customers: %w", err)
 	}
 	defer rows.Close()
-	result := []Customer{}
+	result := []customerSummary{}
 	for rows.Next() {
-		var customer Customer
-		if err := rows.Scan(&customer.ID, &customer.Name, &customer.Phone, &customer.Address, &customer.Notes); err != nil {
+		var customer customerSummary
+		if err := rows.Scan(&customer.ID, &customer.Name, &customer.Phone, &customer.Address, &customer.Notes,
+			&customer.OrderCount, &customer.ActiveCount, &customer.Overdue, &customer.LastOrderID, &customer.LastOrderAt); err != nil {
 			return nil, err
 		}
 		result = append(result, customer)

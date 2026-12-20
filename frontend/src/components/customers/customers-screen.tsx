@@ -2,6 +2,7 @@ import { ChevronRight, MessageCircle, Plus } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { customerKey, fetchCustomer, fetchCustomers } from "@/api/customers";
+import { orderDate, orderNumber } from "@/api/orders";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
@@ -56,26 +57,39 @@ function CustomerList() {
   const result = useInfiniteQuery({
     queryKey: [...customerKey, "list", term],
     initialPageParam: 0,
+    refetchInterval: 60_000,
     queryFn: ({ pageParam, signal }) => fetchCustomers(term, pageParam, signal),
     getNextPageParam: (page) => page.next || undefined,
   });
   const customers = result.data?.pages.flatMap((page) => page.customers) ?? [];
-  return <AppLayout navigation={{ activeTab: "customers" }} mainClassName="px-5 pt-[max(54px,env(safe-area-inset-top,0px))]">
-    <ScreenHeader title="Pelanggan" action={<Button className={actionClass} nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
-      <Plus aria-hidden="true" /> Pelanggan
-    </Button>} />
-    <CatalogSearch label="Cari nama atau WhatsApp" search={{ value: search, onChange: setSearch }} />
-    <div className="mt-3 grid gap-2">
+  return <AppLayout navigation={{ activeTab: "customers" }} mainClassName="px-4 pt-[max(28px,env(safe-area-inset-top,0px))]">
+    <header className="mb-5 flex items-center justify-between gap-2">
+      <h1 className="text-[clamp(24px,7.8vw,32px)] font-semibold tracking-tight">Pelanggan</h1>
+      <Button className="h-11 rounded-photo px-3" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
+        <Plus aria-hidden="true" /> Pelanggan
+      </Button>
+    </header>
+    <CatalogSearch label="Cari nama atau nomor WA" search={{ value: search, onChange: setSearch }} />
+    <div className="mt-5 grid gap-2">
       {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{ kind: "error", message: "Pelanggan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />
-        : customers.length ? <ul className="app-list-enter divide-y divide-border overflow-hidden rounded-motif bg-card">
+        : customers.length ? <ul className="app-list-enter divide-y divide-border">
           {customers.map((customer) => <li key={customer.id}>
-            <a className="app-control flex min-h-[68px] items-center gap-3 p-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
-              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary font-semibold">{[...customer.name][0].toLocaleUpperCase("id-ID")}</span>
-              <span className="min-w-0 flex-1"><span className="block font-semibold wrap-anywhere">{customer.name}</span><span className="text-sm text-muted-foreground">+{customer.phone}</span></span>
+            <a className="app-control flex min-h-[100px] items-center gap-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
+              <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary font-semibold">{[...customer.name][0].toLocaleUpperCase("id-ID")}</span>
+              <span className="grid min-w-0 flex-1 gap-0.5 text-sm text-muted-foreground">
+                <span className="flex flex-wrap items-center gap-x-4">
+                  <strong className="text-base font-semibold text-foreground wrap-anywhere">{customer.name}</strong>
+                  {customer.overdue ? <span className="text-xs text-destructive">Keep jatuh tempo</span> :
+                    customer.active_count > 0 && <span className="text-xs text-keep">{customer.active_count} keep aktif</span>}
+                </span>
+                <span className="wrap-anywhere">+{customer.phone} · {customer.order_count} pesanan</span>
+                {customer.last_order_id > 0 && <span>Terakhir · {orderNumber(customer.last_order_id)} · {orderDate.format(customer.last_order_at * 1000)} WIB</span>}
+              </span>
               <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
             </a>
           </li>)}
-        </ul> : <CatalogState status={{ kind: "empty", message: term ? "Pelanggan tidak ditemukan." : "Belum ada pelanggan." }} />}
+        </ul> : <CatalogState status={{ kind: "empty", message: term ? "Pelanggan tidak ditemukan." : "Belum ada pelanggan.",
+          action: term ? undefined : { label: "Tambah kontak", onClick: () => { window.location.hash = "/pelanggan/tambah"; } }, }} />}
       {result.hasNextPage && <Button variant="secondary" className={actionClass} disabled={result.isFetchingNextPage}
         onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}
     </div>
