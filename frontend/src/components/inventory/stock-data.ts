@@ -16,10 +16,3 @@ export function formatPriceRange(motif: Motif, fallback: number) {
   const high = Math.max(...prices);
   return low === high ? formatRupiah(low) : `${formatRupiah(low)} – ${formatRupiah(high)}`;
 }
-
-export function quantityValue(value: string) {
-  const clean = value.trim();
-  if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(clean)) return undefined;
-  const number = Number(clean.replaceAll(".", ""));
-  return Number.isSafeInteger(number) && number >= 0 && number <= 2_000_000_000 ? number : undefined;
-}

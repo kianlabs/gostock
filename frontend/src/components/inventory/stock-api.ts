@@ -58,10 +58,6 @@ export function fetchStockHistory(productId: number, motifId: number, before: nu
   return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
 }
 
-function newRequestKey() {
-  return generateRequestKey();
-}
-
 function isAmbiguous(error: unknown) {
   return !!error && (!(error instanceof InventoryRequestError) || error.status === 0 || error.status === 408 || error.status >= 500);
 }
@@ -100,7 +96,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
 
   function save(request: StockRequest) {
     if (!request.changes.length || isAmbiguous(mutation.error)) return;
-    send({ productId, body: JSON.stringify(request), key: newRequestKey() });
+    send({ productId, body: JSON.stringify(request), key: generateRequestKey() });
   }
 
   function retry() {

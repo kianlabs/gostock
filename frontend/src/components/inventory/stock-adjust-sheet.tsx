@@ -6,8 +6,9 @@ import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
 import type { Motif, Product, Variant } from "@/types/product";
 import { StockMotifHeader, StockMutationError, StockQuantity } from "./stock-controls";
-import { formatPriceRange, quantityValue } from "./stock-data";
+import { formatPriceRange } from "./stock-data";
 import { maxStock, stockReasons, useStockMutation, type StockChange, type StockReason } from "./stock-api";
+import { inventoryInteger } from "./motif-draft";
 import { InventorySheet } from "./stock-sheet";
 
 function initialDraft(motif: Motif, initialDelta: number) {
@@ -117,7 +118,7 @@ function prepareStockAdjustment(variants: readonly Variant[], draft: Record<numb
   const changes: StockChange[] = [];
   for (const variant of variants) {
     const raw = draft[variant.id]?.trim() ?? "";
-    const quantity = quantityValue(raw);
+    const quantity = inventoryInteger(raw);
     if (quantity === undefined) {
       const numeric = Number(raw.replaceAll(".", ""));
       if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw) && Number.isFinite(numeric) && numeric > maxStock) {

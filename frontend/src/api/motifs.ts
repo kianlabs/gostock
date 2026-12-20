@@ -19,9 +19,13 @@ function motifPath(productId: number, motifId?: number) {
   return motifId === undefined ? path : `${path}/${motifId}`;
 }
 
+function motifData(motifs: NewMotif[]) {
+  return JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({ name, variants, model_photo_url })));
+}
+
 export function createMotifs(productId: number, motifs: NewMotif[], key: string) {
   const body = new FormData();
-  body.set("data", JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({ name, variants, model_photo_url }))));
+  body.set("data", motifData(motifs));
   motifs.forEach(({ photo }, index) => {
     if (photo) body.set(`photo_${index}`, photo);
   });
@@ -56,6 +60,6 @@ export function previewMotifs(productId: number, motifs: NewMotif[]) {
   return inventoryRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({ name, variants, model_photo_url }))),
+    body: motifData(motifs),
   });
 }

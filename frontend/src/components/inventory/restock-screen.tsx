@@ -10,7 +10,8 @@ import type { Product, Variant } from "@/types/product";
 import { RestockFillSheet } from "./restock-fill-sheet";
 import { maxStock, maxStockChanges, useStockMutation } from "./stock-api";
 import { StockMotifHeader, StockMutationError, StockQuantity } from "./stock-controls";
-import { quantityValue, summarizeStock } from "./stock-data";
+import { summarizeStock } from "./stock-data";
+import { inventoryInteger } from "./motif-draft";
 import { InventorySheet } from "./stock-sheet";
 
 type RestockFilter = "all" | "unfilled" | "out";
@@ -74,7 +75,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
     motif,
     summary: summarizeStock(motif),
     changes: motif.variants.flatMap((variant) => {
-      const quantity = quantityValue(draft[variant.id]?.value ?? "0");
+      const quantity = inventoryInteger(draft[variant.id]?.value ?? "0");
       return quantity && quantity <= maxStock - variant.stock ? [{ variant_id: variant.id, quantity, expected_size: variant.size }] : [];
     }),
   }));
@@ -207,7 +208,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
 }
 
 function isRestockQuantityValid(draft: RestockDraft, variant: Variant) {
-  const amount = quantityValue(draft[variant.id]?.value ?? "0");
+  const amount = inventoryInteger(draft[variant.id]?.value ?? "0");
   return amount !== undefined && (amount === 0 || amount <= maxStock - variant.stock);
 }
 
@@ -220,7 +221,7 @@ function RestockVariant({ motifName, variant, mode, draft, locked, onChange }: {
   onChange: (value: string) => void;
 }) {
   const value = draft[variant.id]?.value ?? "0";
-  const amount = quantityValue(value);
+  const amount = inventoryInteger(value);
   const valid = isRestockQuantityValid(draft, variant);
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2.5">

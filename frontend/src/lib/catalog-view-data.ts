@@ -1,3 +1,4 @@
+import { summarizeStock } from "@/components/inventory/stock-data";
 import type { CatalogMotif } from "@/components/catalog/motif-card";
 import type { MotifDetail } from "@/components/catalog/motif-detail-screen";
 import type { StockSummary } from "@/components/catalog/motif-gallery-screen";
@@ -8,16 +9,6 @@ import type { Motif, Product } from "@/types/product";
 function getPhoto(motif: Motif | undefined, alt: string, thumbnail = true) {
   const src = ((thumbnail && motif?.thumbnail_url) || motif?.image_url)?.trim();
   return src ? { src, alt } : undefined;
-}
-
-function getMotifStock(motif: Motif): StockSummary {
-  const summary = { physical: 0, keep: 0, ready: 0 };
-  for (const variant of motif.variants) {
-    summary.physical += variant.stock;
-    summary.keep += variant.reserved;
-    summary.ready += variant.available;
-  }
-  return summary;
 }
 
 export function toCatalogModel(product: Product): CatalogModel {
@@ -33,7 +24,7 @@ export function toCatalogModel(product: Product): CatalogModel {
 export function toMotifGallery(product: Product) {
   const summary: StockSummary = { physical: 0, keep: 0, ready: 0 };
   const motifs = product.motifs.map((motif): CatalogMotif => {
-    const stock = getMotifStock(motif);
+    const stock = summarizeStock(motif);
     summary.physical += stock.physical;
     summary.keep += stock.keep;
     summary.ready += stock.ready;
@@ -64,7 +55,7 @@ export function toMotifDetail(product: Product, motif: Motif): MotifDetail {
     modelName: product.name,
     motifName: motif.name,
     price: motif.variants.length ? Math.min(...motif.variants.map(({ price }) => price)) : product.price,
-    ready: getMotifStock(motif).ready,
+    ready: summarizeStock(motif).ready,
     photo: getPhoto(motif, `Foto promosi ${product.name} · ${motif.name}`, false),
     sizes: motif.variants.map((variant) => ({
       id: variant.id,
