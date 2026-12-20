@@ -275,3 +275,27 @@ func TestAdminFailedAttemptsAreAtomicAndBounded(t *testing.T) {
 		t.Fatalf("wrong/locked: %d/%d", wrong, locked)
 	}
 }
+
+func TestAdminForwardedHeadersDoNotChangeTrust(t *testing.T) {
+	f := newAdminFixture(t)
+	f.configure(t, authFixturePIN, false)
+	auth := f.auth(t, true)
+	router := buildRouter(auth.repo, auth)
+	router.GET("/test-client", func(c *gin.Context) { c.String(200, c.ClientIP()) })
+	for _, path := range []string{"/test-client", "/api/orders", "/api/photos/invalid", "/catalog/posters/test.jpg"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		for _, name := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"} {
+			req.Header.Set(name, "192.0.2.10")
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if path == "/test-client" {
+			if res.Body.String() != "127.0.0.1" {
+				t.Error("untrusted client header was used")
+			}
+		} else if res.Code != 401 || res.Header().Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s: status %d", path, res.Code)
+		}
+	}
+}

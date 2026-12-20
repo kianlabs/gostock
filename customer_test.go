@@ -63,5 +63,64 @@ func TestMVPCustomerLifecycleAndPhoneDuplicates(t *testing.T) {
 			t.Fatalf("search %q returned %+v", query, page.Customers)
 		}
 	}
-	requireInventoryStatus(t, f.json(http.MethodGet, "/api/customers/99999", "", ""), http.StatusNotFound)
+	missing := f.json(http.MethodGet, "/api/customers/99999", "", "")
+	requireInventoryStatus(t, missing, http.StatusNotFound)
+	if !bytes.Contains(missing.Body.Bytes(), []byte("Pelanggan tidak ditemukan.")) {
+		t.Fatalf("unexpected 404 message for customer: %s", missing.Body.String())
+	}
+	invalid := f.json(http.MethodGet, "/api/customers/abc", "", "")
+	requireInventoryStatus(t, invalid, http.StatusBadRequest)
+	if !bytes.Contains(invalid.Body.Bytes(), []byte("ID pelanggan tidak valid.")) {
+		t.Fatalf("unexpected 400 message for customer: %s", invalid.Body.String())
+	}
+}
+
+func TestCustomerStaleEditAndInternationalPhone(t *testing.T) {
+	f := newInventoryFixture(t)
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Contoh", Phone: "+81 90 1234 5678"})
+	path := fmt.Sprintf("/api/customers/%d", customer.ID)
+	patch := func(notes string) *httptest.ResponseRecorder {
+		return sendMVP(t, f, http.MethodPatch, path, "", map[string]any{
+			"name": customer.Name, "notes": notes, "phone": customer.Phone, "expected": customer.CustomerInput,
+		})
+	}
+	first := patch("Catatan baru")
+	requireInventoryStatus(t, first, http.StatusOK)
+	if got := decodeInventoryResponse[Customer](t, first).Phone; got != customer.Phone {
+		t.Fatalf("unchanged international number became %q", got)
+	}
+	requireInventoryStatus(t, patch("Catatan lama"), http.StatusConflict)
+	stored := decodeInventoryResponse[Customer](t, f.json(http.MethodGet, path, "", ""))
+	if stored.Notes != "Catatan baru" {
+		t.Fatalf("stale edit changed record: %+v", stored)
+	}
+}
+
+func TestCustomerListOrderSummary(t *testing.T) {
+	f := newInventoryFixture(t)
+	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	createMVPCustomer(t, f, CustomerInput{Name: "Baru", Phone: "081234567891"})
+	v := f.createMotif(f.createModel(), `[{"size":"M","stock":3}]`).Variants[0]
+	for _, key := range []string{"first", "second"} {
+		createMVPOrder(t, f, mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 1}), key)
+	}
+	sendOrderAction(t, f, 1, "prepare", OrderAction{Action: "prepare", ExpectedRevision: 1}, 200)
+	sendOrderAction(t, f, 2, "cancel", OrderAction{Action: "cancel", ExpectedRevision: 1}, 200)
+	if _, err := f.db.Exec("UPDATE orders SET keep_until=1"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(active int) {
+		t.Helper()
+		page := decodeInventoryResponse[struct{ Customers []map[string]any }](t, f.json("GET", "/api/customers", "", ""))
+		if len(page.Customers) != 2 {
+			t.Fatal(len(page.Customers))
+		}
+		a, b := page.Customers[0], page.Customers[1]
+		if a["order_count"] != float64(2) || a["active_count"] != float64(active) || a["last_order_id"] != float64(2) || a["overdue"] != (active > 0) || b["order_count"] != float64(0) || b["overdue"] != false {
+			t.Fatal("unexpected customer summary")
+		}
+	}
+	check(1)
+	sendOrderAction(t, f, 1, "cancel2", OrderAction{Action: "cancel", ExpectedRevision: 2}, 200)
+	check(0)
 }

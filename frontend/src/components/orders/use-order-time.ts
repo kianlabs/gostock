@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 
-export function useOrderTime() {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+export function useOrderTime(serverNow?: number) {
+  const [clock, setClock] = useState(() => ({ serverNow, now: serverNow ?? Math.floor(Date.now() / 1000) }));
+
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 15_000);
+    const start = performance.now();
+    const base = serverNow ?? Math.floor(Date.now() / 1000);
+    const timer = window.setInterval(() => {
+      setClock({ serverNow, now: base + Math.floor((performance.now() - start) / 1000) });
+    }, 15_000);
     return () => window.clearInterval(timer);
-  }, []);
-  return now;
+  }, [serverNow]);
+
+  return serverNow !== clock.serverNow ? (serverNow ?? clock.now) : clock.now;
 }

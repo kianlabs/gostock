@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { inventoryRequest, InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, inventoryRequest, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -17,6 +17,7 @@ export interface StockChange {
   variant_id: number;
   quantity: number;
   expected_physical?: number;
+  expected_size: string;
 }
 
 interface StockRequest {
@@ -44,21 +45,21 @@ interface HistoryPage {
 
 const stockHistoryKey = ["stock-history"] as const;
 
-export function stockHistoryQueryKey(productId: number, motifId: number) {
-  return [...stockHistoryKey, productId, motifId] as const;
+export function stockHistoryQueryKey(productId: number, motifId: number, type = "") {
+  return [...stockHistoryKey, productId, motifId, type] as const;
 }
 
-export function fetchStockHistory(productId: number, motifId: number, before: number, signal: AbortSignal) {
+export function fetchStockHistory(productId: number, motifId: number, before: number, signal: AbortSignal, type = "") {
+  const params = new URLSearchParams();
+  if (before) params.set("before", String(before));
+  if (type && type !== "all") params.set("type", type);
+  const query = params.toString();
   const path = `/api/products/${productId}/motifs/${motifId}/history`;
-  return inventoryRequest<HistoryPage>(before ? `${path}?before=${before}` : path, { signal });
+  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
 }
 
 function newRequestKey() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function isStockConflict(error: unknown) {
-  return error instanceof InventoryRequestError && error.status === 409;
+  return generateRequestKey();
 }
 
 function isAmbiguous(error: unknown) {
@@ -86,7 +87,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     },
     onError: async (error) => {
       if (!isAmbiguous(error)) lastRequest.current = undefined;
-      if (isStockConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
     onSettled: () => { active.current = false; },
   });
@@ -111,7 +112,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     save,
     retry,
     pending: mutation.isPending,
-    conflict: isStockConflict(mutation.error),
+    conflict: isInventoryConflict(mutation.error),
     uncertain: isAmbiguous(mutation.error),
     error: mutation.error,
     reset: mutation.reset,

@@ -15,22 +15,24 @@ const (
 var warehouseTime = time.FixedZone("WIB", 7*60*60)
 
 type OrderSelection struct {
-	VariantID int `json:"variant_id"`
-	Quantity  int `json:"quantity"`
+	ExpectedSize string `json:"expected_size,omitempty"`
+	VariantID    int    `json:"variant_id"`
+	Quantity     int    `json:"quantity"`
 }
 
 type OrderInput struct {
-	CustomerID    int              `json:"customer_id"`
-	Owner         string           `json:"owner"`
-	Channel       string           `json:"channel"`
-	Address       string           `json:"delivery_address"`
-	ShippingFee   int              `json:"shipping_fee"`
-	Notes         string           `json:"notes"`
-	PaymentStatus string           `json:"payment_status"`
-	PaymentMethod string           `json:"payment_method"`
-	KeepUntil     int64            `json:"keep_until"`
-	FulfillmentAt int64            `json:"fulfillment_at"`
-	Items         []OrderSelection `json:"items"`
+	ConfirmedTotal *int64           `json:"confirmed_total,omitempty"`
+	CustomerID     int              `json:"customer_id"`
+	Owner          string           `json:"owner"`
+	Channel        string           `json:"channel"`
+	Address        string           `json:"delivery_address"`
+	ShippingFee    int              `json:"shipping_fee"`
+	Notes          string           `json:"notes"`
+	PaymentStatus  string           `json:"payment_status"`
+	PaymentMethod  string           `json:"payment_method"`
+	KeepUntil      int64            `json:"keep_until"`
+	FulfillmentAt  int64            `json:"fulfillment_at"`
+	Items          []OrderSelection `json:"items"`
 }
 
 type OrderItem struct {
@@ -45,6 +47,7 @@ type OrderItem struct {
 }
 
 type Order struct {
+	Revision      int64  `json:"revision"`
 	ID            int    `json:"id"`
 	CustomerID    int    `json:"customer_id"`
 	CustomerName  string `json:"customer_name"`
@@ -68,8 +71,9 @@ type Order struct {
 
 type OrderDetail struct {
 	Order
-	Items  []OrderItem  `json:"items"`
-	Events []OrderEvent `json:"events"`
+	Items     []OrderItem  `json:"items"`
+	Events    []OrderEvent `json:"events"`
+	ServerNow int64        `json:"server_now"`
 }
 
 type OrderEvent struct {
@@ -79,12 +83,21 @@ type OrderEvent struct {
 }
 
 type OrderAction struct {
-	Reason          string           `json:"reason,omitempty"`
-	Action          string           `json:"action"`
-	RefundConfirmed bool             `json:"refund_confirmed"`
-	PaymentMethod   string           `json:"payment_method"`
-	Items           []OrderSelection `json:"items"`
-	PaidConfirmed   bool             `json:"paid_confirmed"`
+	Reason           string           `json:"reason,omitempty"`
+	Action           string           `json:"action"`
+	RefundConfirmed  bool             `json:"refund_confirmed"`
+	PaymentMethod    string           `json:"payment_method"`
+	Items            []OrderSelection `json:"items"`
+	PaidConfirmed    bool             `json:"paid_confirmed"`
+	ItemID           int              `json:"item_id,omitempty"`
+	RemoveQuantity   int              `json:"remove_quantity,omitempty"`
+	Channel          string           `json:"channel,omitempty"`
+	Address          *string          `json:"delivery_address,omitempty"`
+	ShippingFee      *int             `json:"shipping_fee,omitempty"`
+	Notes            *string          `json:"notes,omitempty"`
+	FulfillmentAt    *int64           `json:"fulfillment_at,omitempty"`
+	ExpectedRevision int64            `json:"expected_revision,omitempty"`
+	ConfirmedTotal   *int64           `json:"confirmed_total,omitempty"`
 }
 
 type OrderReceipt struct {
@@ -149,10 +162,20 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 	if fulfillment == 0 {
 		fulfillment = keep
 	}
-	if fulfillment < now.Unix()-60 || fulfillment > now.AddDate(1, 0, 0).Unix() {
+	if fulfillment < now.Unix()-60 || fulfillment > local.AddDate(1, 0, 0).Unix() {
 		return 0, 0, inventoryInputError("Jadwal penerimaan tidak valid.")
 	}
 	return keep, fulfillment, nil
+}
+
+func checkOrderTotal(confirmed *int64, actual int64, required bool) error {
+	if confirmed == nil && !required {
+		return nil
+	}
+	if confirmed == nil || *confirmed != actual {
+		return orderConflict("Total belum dikonfirmasi atau berubah. Periksa kembali harga dan ongkir.")
+	}
+	return nil
 }
 
 func orderConflict(message string) error {

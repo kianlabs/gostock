@@ -1,38 +1,60 @@
-import { X } from "lucide-react";
-import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
+import { TriangleAlert, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { cn, useDialogExit } from "@/lib/utils";
 import "./stock-sheet.css";
 
-export function InventorySheet({ title, onClose, dismissible = true, children, footer }: {
+export function InventorySheet({ title, onClose, dismissible = true, centered = false, children, footer }: {
   title: string;
   onClose: () => void;
   dismissible?: boolean;
+  centered?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const { closing, closeAfterExit } = useDialogExit(ref);
   const titleId = useId();
 
   useLayoutEffect(() => {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current;
     dialog?.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      triggerRef.current?.focus({ preventScroll: true });
+    };
   }, []);
+
+  function requestClose() {
+    if (dismissible && !closing) closeAfterExit(onClose);
+  }
 
   return (
     <dialog
       ref={ref}
+      inert={closing}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        if (dismissible) onClose();
+        requestClose();
       }}
-      className="inventory-sheet fixed inset-x-0 top-auto bottom-0 mx-auto max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-(--radius-sheet) bg-card px-[max(17px,env(safe-area-inset-left,0px))] pt-3 pb-[max(32px,env(safe-area-inset-bottom,0px))] text-foreground backdrop:bg-[#07080a]/80 motion-safe:animate-in motion-safe:slide-in-from-bottom-8 motion-safe:duration-200"
+      className={cn(
+        "inventory-sheet fixed inset-x-0 mx-auto max-h-[90dvh] overflow-y-auto overscroll-contain bg-card text-foreground backdrop:bg-[#07080a]/80",
+        centered ? "inset-y-0 my-auto w-[calc(100%-32px)] max-w-[380px] rounded-[14px] p-[17px]" :
+          "top-auto bottom-0 w-full max-w-md rounded-t-(--radius-sheet) px-[max(17px,env(safe-area-inset-left,0px))] pt-3 pb-[max(32px,env(safe-area-inset-bottom,0px))] md:max-w-lg",
+        centered ? (closing ? "app-menu-exit" : "app-menu-enter") :
+          closing ? "app-sheet-exit" : "app-sheet-enter",
+      )}
     >
-      <div aria-hidden="true" className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/40" />
-      <header className="flex min-h-11 items-center justify-between gap-3">
-        <h2 id={titleId} className="text-xl font-semibold tracking-tight">{title}</h2>
-        <Button type="button" variant="outline" size="icon" className="size-11 rounded-full bg-transparent" aria-label="Tutup" disabled={!dismissible} onClick={onClose}>
+      {!centered && <div aria-hidden="true" className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/40" />}
+      <header className="flex min-h-11 items-center gap-3">
+        {centered && <span className="grid size-11 shrink-0 place-items-center rounded-full border border-destructive bg-secondary text-destructive">
+          <TriangleAlert aria-hidden="true" size={20} />
+        </span>}
+        <h2 id={titleId} className="min-w-0 flex-1 text-xl font-semibold tracking-tight wrap-anywhere">{title}</h2>
+        <Button type="button" variant="outline" size="icon" className="size-11 rounded-full bg-transparent" aria-label="Tutup" disabled={!dismissible || closing} onClick={requestClose}>
           <X aria-hidden="true" size={18} />
         </Button>
       </header>

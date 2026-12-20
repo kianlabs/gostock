@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Bookmark, CircleCheck, PackagePlus, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -12,16 +12,16 @@ import { StockMotifHeader } from "./stock-controls";
 import { summarizeStock } from "./stock-data";
 
 const filters = [
-  { id: "all", label: "Semua" },
-  { id: "in", label: "Masuk" },
-  { id: "keep", label: "Keep" },
-  { id: "out", label: "Keluar" },
+  { id: "all", label: "Semua", query: "" },
+  { id: "in", label: "Masuk", query: "masuk" },
+  { id: "keep", label: "Keep", query: "keep" },
+  { id: "out", label: "Keluar", query: "keluar" },
 ] as const;
 
 type HistoryFilter = (typeof filters)[number]["id"];
 
 const movementDate = new Intl.DateTimeFormat("id-ID", {
-  day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  timeZone: "Asia/Jakarta", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
 });
 
 export function StockHistoryScreen({ product, motif, backLink }: {
@@ -29,16 +29,27 @@ export function StockHistoryScreen({ product, motif, backLink }: {
   motif: Motif;
   backLink: CatalogLink;
 }) {
-  const [filter, setFilter] = useState<HistoryFilter>("all");
+  const [filter, setFilter] = useState<HistoryFilter>(() => {
+    const raw = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("type");
+    return raw === "masuk" ? "in" : raw === "keep" ? "keep" : raw === "keluar" ? "out" : "all";
+  });
+  const serverType = filters.find((item) => item.id === filter)?.query ?? "";
+  useEffect(() => {
+    const [path, query] = window.location.hash.split("?");
+    const params = new URLSearchParams(query);
+    if (params.get("aksi") !== "history") return;
+    if (serverType) params.set("type", serverType);
+    else params.delete("type");
+    window.history.replaceState(window.history.state, "", `${path}?${params}`);
+  }, [serverType]);
   const history = useInfiniteQuery({
-    queryKey: stockHistoryQueryKey(product.id, motif.id),
+    queryKey: stockHistoryQueryKey(product.id, motif.id, serverType),
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => fetchStockHistory(product.id, motif.id, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => fetchStockHistory(product.id, motif.id, pageParam, signal, serverType),
     getNextPageParam: (lastPage) => lastPage.next_before || undefined,
   });
   const summary = summarizeStock(motif);
-  const movements = history.data?.pages.flatMap((page) => page.movements) ?? [];
-  const visible = movements.filter((movement) => matchesFilter(movement, filter));
+  const visible = history.data?.pages.flatMap((page) => page.movements) ?? [];
 
   return (
     <AppLayout mainClassName="pt-[max(16px,env(safe-area-inset-top,0px))]" footer={null}>
@@ -53,7 +64,7 @@ export function StockHistoryScreen({ product, motif, backLink }: {
       </div>
       <div className="mt-6 flex flex-wrap gap-1" role="group" aria-label="Filter riwayat stok">
         {filters.map(({ id, label }) => (
-          <Button type="button" key={id} variant="secondary" className={`h-11 rounded-search text-xs ${filter === id ? "bg-[#3f444c]" : "bg-card"}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
+          <Button type="button" key={id} variant="secondary" className={`h-11 rounded-search border text-xs ${filter === id ? "border-border bg-secondary text-foreground" : "border-transparent bg-card"}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
             {label}
           </Button>
         ))}
@@ -61,11 +72,11 @@ export function StockHistoryScreen({ product, motif, backLink }: {
       <div className="mt-3">
         {history.isPending ? <CatalogState status={{ kind: "loading" }} /> : (
           <>
-            {visible.length > 0 && <ul className="divide-y divide-border">{visible.map((movement) => <HistoryRow key={movement.id} movement={movement} />)}</ul>}
+            {visible.length > 0 && <ul className="app-list-enter divide-y divide-border">{visible.map((movement) => <HistoryRow key={movement.id} movement={movement} />)}</ul>}
             {history.isError ? <CatalogState status={{ kind: "error", message: "Riwayat stok gagal dimuat.", onRetry: history.isFetchNextPageError ? () => void history.fetchNextPage() : () => void history.refetch() }} /> :
               visible.length === 0 && <CatalogState status={{
                 kind: "empty",
-                message: filter === "all" ? "Belum ada perubahan stok." : history.hasNextPage ? "Belum ada kecocokan di riwayat yang dimuat." : "Tidak ada perubahan stok untuk filter ini.",
+                message: filter === "all" ? "Belum ada perubahan stok." : "Tidak ada perubahan stok untuk filter ini.",
               }} />}
             {history.hasNextPage && !history.isError && (
               <Button type="button" variant="secondary" className="mt-4 h-11 w-full rounded-full" disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>
@@ -77,16 +88,6 @@ export function StockHistoryScreen({ product, motif, backLink }: {
       </div>
     </AppLayout>
   );
-}
-
-function matchesFilter(movement: StockMovement, filter: HistoryFilter) {
-  const delta = movement.physical_after - movement.physical_before;
-  switch (filter) {
-    case "in": return delta > 0;
-    case "out": return delta < 0;
-    case "keep": return movement.reserved_before !== movement.reserved_after;
-    default: return true;
-  }
 }
 
 function HistoryRow({ movement }: { movement: StockMovement }) {
@@ -106,11 +107,11 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
           <h2 className="font-semibold">{reason}</h2>
           <p className={`text-sm font-semibold tabular-nums ${tone}`}>{physicalDelta ? signedQuantity(physicalDelta) : `${signedQuantity(reservedDelta)} keep`}</p>
         </div>
-        {!Number.isNaN(date.getTime()) && <time dateTime={movement.created_at} className="text-sm text-muted-foreground">{movementDate.format(date)}</time>}
+        {!Number.isNaN(date.getTime()) && <time dateTime={movement.created_at} className="text-sm text-muted-foreground">{movementDate.format(date)} WIB</time>}
         <p className="text-xs leading-5 tabular-nums text-muted-foreground">
           Ukuran {movement.size} · Fisik {catalogNumber.format(movement.physical_before)} → {catalogNumber.format(movement.physical_after)} pcs
           {" · "}Keep {catalogNumber.format(movement.reserved_before)} → {catalogNumber.format(movement.reserved_after)}
-          {movement.order_id && <>{" · "}<a className="text-info underline" href={`#/pesanan/${movement.order_id}`}>Pesanan #{movement.order_id}</a></>}
+          {movement.order_id && <>{" · "}<a className="inline-flex min-h-11 items-center text-info underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={`#/pesanan/${movement.order_id}`}>Pesanan #{movement.order_id}</a></>}
         </p>
       </div>
     </li>
@@ -120,6 +121,7 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
 function labelForReason(reason: string) {
   if (reason === "stok_awal" || reason === "initial") return "Stok awal";
   if (reason === "keep") return "Reservasi Keep";
+  if (reason === "kurangi_keep") return "Pengurangan Keep";
   if (reason === "batalkan_keep") return "Batalkan Keep";
   if (reason === "serah_terima") return "Barang diserahkan";
   return stockReasons[reason as keyof typeof stockReasons] ?? reason;

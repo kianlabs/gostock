@@ -206,9 +206,6 @@ func photoHandler(repo *ProductRepository) gin.HandlerFunc {
 		}
 		etag := strconv.Quote(fmt.Sprintf("%s-%t", id, thumbnail))
 		c.Header("ETag", etag)
-		if c.Writer.Header().Get("Cache-Control") == "" {
-			c.Header("Cache-Control", "private, max-age=31536000, immutable")
-		}
 		c.Header("X-Content-Type-Options", "nosniff")
 		if c.GetHeader("If-None-Match") == etag {
 			c.Status(http.StatusNotModified)

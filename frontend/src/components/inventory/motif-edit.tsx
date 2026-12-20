@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { deleteMotifVariant, saveMotifVariant, updateMotif } from "@/api/motifs";
+import { isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -15,6 +16,7 @@ import { InventorySheet } from "./stock-sheet";
 export function MotifEdit({ product, motif, onClose, onSaved }: {
   product: Product; motif: Motif; onClose: () => void; onSaved: (message: string) => void;
 }) {
+  const [baseline] = useState({ name: motif.name, image_url: motif.image_url });
   const [name, setName] = useState(motif.name);
   const [photo, setPhoto] = useState<File>();
   const [photoError, setPhotoError] = useState("");
@@ -25,27 +27,32 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
   const busy = useRef(false);
   const queryClient = useQueryClient();
   const save = useMutation({
-    mutationFn: () => updateMotif(product.id, motif.id, name, photo),
+    mutationFn: () => updateMotif(product.id, motif.id, name, baseline, photo),
     networkMode: "always",
+    onError: async (error) => {
+      if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       onSaved("Motif berhasil diperbarui.");
     },
   });
 
+  const conflict = isInventoryConflict(save.error);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current || photoError) return;
+    if (busy.current || photoError || conflict) return;
     busy.current = true;
     save.mutate(undefined, { onSettled: () => { busy.current = false; } });
   }
 
   return <AppLayout enterFrom="right" footer={
     <div className="app-bottom bottom-[max(18px,env(safe-area-inset-bottom,0px))] px-4">
+      {conflict ? <Button type="button" className="h-[52px] w-full rounded-full" onClick={onClose}>Periksa motif terbaru</Button> :
       <Button type="submit" form={formId} className="h-[52px] w-full rounded-full"
-        disabled={save.isPending || Boolean(photoError) || (!photo && name.trim() === motif.name.trim())}>
+        disabled={save.isPending || Boolean(photoError) || (!photo && name.trim() === baseline.name.trim())}>
         {save.isPending ? "Menyimpan…" : "Simpan perubahan"}
-      </Button>
+      </Button>}
     </div>
   }>
     <header className="mb-4 flex items-center gap-3">
@@ -132,10 +139,13 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
       await saveMotifVariant(product.id, motif.id, {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,
-        ...(variant ? {} : { stock: inventoryInteger(stock) }),
+        ...(variant ? { expected: variant } : { stock: inventoryInteger(stock) }),
       }, variant?.id);
     },
     networkMode: "always",
+    onError: async (error) => {
+      if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+    },
     onSuccess: async (_data, action) => {
       await queryClient.invalidateQueries({ queryKey: productsQueryKey });
       onSaved(action === "delete" ? "Ukuran berhasil dihapus." : "Ukuran berhasil disimpan.");
@@ -146,7 +156,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     event.preventDefault();
     const normalized = normalizeSize(size);
     const others = motif.variants.filter((item) => item.id !== variant?.id);
-    if (busy.current) return;
+    if (busy.current || isInventoryConflict(mutation.error)) return;
     if (!normalized || [...normalized].length > 40) setValidation("Isi ukuran, maksimal 40 karakter.");
     else if (others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
     else if (others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
@@ -177,14 +187,15 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     </> : <form className="space-y-3" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="space-y-3">
         <div role="group" aria-label="Ukuran standar" className="flex flex-wrap gap-1.5">
-          {standardSizes.map((option) => <Button type="button" key={option} onClick={() => setSize(option)}
+          {standardSizes.map((option) => <Button type="button" disabled={!!variant?.reserved} key={option} onClick={() => setSize(option)}
             aria-pressed={sameSize(option, size)} variant={sameSize(option, size) ? "default" : "outline"} className="h-11 min-w-11 rounded-search px-2 text-xs">
             {option}
           </Button>)}
         </div>
         <label className="block text-sm text-muted-foreground">Ukuran
-          <input className={cn(motifInputClass, "mt-1 text-foreground")} maxLength={40} value={size} onChange={(event) => setSize(event.target.value)} />
+          <input className={cn(motifInputClass, "mt-1 text-foreground")} maxLength={40} readOnly={!!variant?.reserved} value={size} onChange={(event) => setSize(event.target.value)} />
         </label>
+        {!!variant?.reserved && <p className="text-sm text-muted-foreground">Ukuran terkunci selama masih ada Keep.</p>}
         <label className="block text-sm text-muted-foreground">Harga khusus (opsional)
           <input className={cn(motifInputClass, "mt-1 text-foreground")} inputMode="numeric" placeholder={formatRupiah(product.price)} value={price}
             onChange={(event) => setPrice(event.target.value)} />
@@ -194,9 +205,11 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
             onChange={(event) => setStock(event.target.value)} />
         </label>}
       </fieldset>
+      {isInventoryConflict(mutation.error) ?
+        <Button type="button" className={cn(motifActionClass, "w-full")} onClick={onClose}>Periksa ukuran terbaru</Button> :
       <Button type="submit" className={cn(motifActionClass, "w-full")} disabled={mutation.isPending}>
         {mutation.isPending ? "Menyimpan…" : "Simpan ukuran"}
-      </Button>
+      </Button>}
       {variant && variant.stock === 0 && motif.variants.length > 1 && <Button type="button" variant="ghost"
         className={cn(motifActionClass, "w-full text-destructive")} disabled={mutation.isPending}
         onClick={() => { setDeleting(true); setValidation(""); mutation.reset(); }}>

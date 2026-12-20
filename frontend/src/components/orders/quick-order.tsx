@@ -1,40 +1,62 @@
+import { transitionPage } from "@/lib/motion";
 import { useQuery } from "@tanstack/react-query";
+import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { customerKey, fetchCustomer } from "@/api/customers";
-import { fetchOrder } from "@/api/orders";
+import { fetchOrder, orderNumber, payments, statuses } from "@/api/orders";
 import { fetchProducts, productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
+import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
 import { ActionBar, actionClass, Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { emitToast } from "@/lib/toast";
 import { OrderPicker, type OrderDraft } from "./order-picker";
 import { OrderInformation } from "./order-information";
-import { buildOrderInput, initialOrderForm, type OrderFormDraft } from "./order-form-data";
+import { buildOrderInput, initialOrderForm, maxOrderTotal, orderFormError, parseShippingFee, type OrderFormDraft } from "./order-form-data";
 import { useOrderWrite } from "./use-order-write";
 
 export function QuickOrder({ params, existing }: { params: URLSearchParams; existing?: number }) {
   const [selection, setSelection] = useState<OrderDraft>({});
-  const [step, setStep] = useState(1);
+  const [review, setReview] = useState<{ revision?: number; signature: string }>();
+  const step = review ? 2 : 1;
   const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [draft, setDraft] = useState<OrderFormDraft>(initialOrderForm);
-  const customerId = Number(params.get("pelanggan"));
+  const customerId = existing ? 0 : Number(params.get("pelanggan"));
   const customer = useQuery({ queryKey: [...customerKey, customerId], queryFn: ({ signal }) => fetchCustomer(customerId, signal), enabled: customerId > 0 });
   const existingOrder = useQuery({ queryKey: ["orders", existing], queryFn: ({ signal }) => fetchOrder(existing!, signal), enabled: !!existing });
-  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: fetchProducts });
-  const mutation = useOrderWrite((id) => { window.location.hash = `/pesanan/${id}`; });
+  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal) });
+  const mutation = useOrderWrite((id) => {
+    emitToast({
+      title: existing ? `Barang ditambahkan ke ${orderNumber(id)}` : `Pesanan ${orderNumber(id)} tersimpan`,
+      detail: "Ketuk untuk membuka detail pesanan",
+      href: `#/pesanan/${id}`,
+    });
+    window.location.hash = `/pesanan/${id}`;
+  });
   const products = catalog.data ?? [];
   const lines = products.flatMap((product) => product.motifs.flatMap((motif) => motif.variants
     .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: `${product.name} · ${motif.name}` }))));
-  const items = lines.map(({ variant, quantity }) => ({ variant_id: variant.id, quantity }));
+  const items = lines.map(({ variant, quantity }) => ({ variant_id: variant.id, quantity, expected_size: variant.size }));
   const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = lines.reduce((sum, item) => sum + item.quantity * item.variant.price, 0);
-  const ready = items.length > 0 && items.length <= 200 && items.length === Object.values(selection).filter((value) => value > 0).length &&
-    lines.every((item) => item.quantity <= item.variant.available);
+  const order = existingOrder.data;
+  const active = order?.status === "keep" || order?.status === "prepared";
+  const fees = existing ? (order?.shipping_fee ?? 0) : (draft.channel !== "btc" ? (parseShippingFee(draft.fee) ?? 0) : 0);
+  const total = subtotal + (order?.subtotal ?? 0) + fees;
+  const totalOverflow = total > maxOrderTotal;
+  const lineCountInvalid = items.length + (order?.items.length ?? 0) > 200;
+  const missingItems = items.length !== Object.values(selection).filter((value) => value > 0).length;
+  const stockMismatch = missingItems || lines.some((item) => item.quantity > item.variant.available);
+  const ready = items.length > 0 && !lineCountInvalid && !stockMismatch && !totalOverflow && !catalog.isError &&
+    (!existing || (active && !existingOrder.isError)) && !(customerId > 0 && customer.isPending);
+  const signature = JSON.stringify(lines.map(({ variant, quantity, name }) => [variant.id, variant.size, name, variant.price, quantity]));
+  const stale = !!review && (mutation.conflict || review.revision !== order?.revision || review.signature !== signature);
+  const formError = existing ? undefined : orderFormError(draft);
   const input = buildOrderInput(draft, items);
-  const fees = draft.channel !== "btc" ? Number(draft.fee) || 0 : 0;
   const locked = mutation.busy || mutation.retryOnly;
-  const canSave = existing ? !!existingOrder.data && (existingOrder.data.payment_status !== "paid" || paidConfirmed) : !!input;
+  const canSave = existing ? order?.payment_status !== "paid" || paidConfirmed : !!input;
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
 
   function next() {
@@ -42,45 +64,96 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       const selected = customer.data;
       setDraft({ ...draft, customer: selected, address: selected.address });
     }
-    setStep(2);
-    window.scrollTo(0, 0);
+    setReview({ revision: order?.revision, signature });
+  }
+
+  function reviewItems() {
+    if (locked) return;
+    mutation.reset();
+    setPaidConfirmed(false);
+    setReview(undefined);
+    if (draft.paid) setDraft({ ...draft, paid: false });
   }
 
   function submit() {
-    if ((!ready || !canSave) && !mutation.retryOnly) return;
-    if (existing) mutation.send(`/api/orders/${existing}/actions`, { action: "add_items", items, paid_confirmed: paidConfirmed });
-    else if (input) mutation.send("/api/orders", input);
+    if (locked || !ready || !canSave || stale) return;
+    if (existing && review?.revision) {
+      mutation.send(`/api/orders/${existing}/actions`, {
+        action: "add_items", items, paid_confirmed: paidConfirmed,
+        expected_revision: review.revision, confirmed_total: total,
+      });
+    } else if (!existing && input) {
+      mutation.send("/api/orders", { ...input, confirmed_total: total });
+    }
   }
 
-  return <AppLayout footer={<ActionBar className="justify-between">
-    <div className="text-sm"><p className="text-muted-foreground">{quantity} pcs dipilih</p><p className="font-semibold">{formatRupiah(subtotal + fees)}</p></div>
-    {step === 1 ? <Button className={actionClass} disabled={!ready} onClick={next}>Lanjut</Button> :
-      <Button className={actionClass} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))} onClick={submit}>
-        {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
+  const reviewRequired = stale && !locked;
+  const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
+  return <AppLayout key={step} footer={<ActionBar className="justify-between">
+    <div className="min-w-0 pl-1 text-sm wrap-anywhere">
+      <p className={review ? "text-muted-foreground" : "text-base font-semibold"}><span className="app-count" key={quantity}>{quantity}</span> pcs {existing ? "tambahan" : "dipilih"}</p>
+      <p className={review ? "text-xl font-semibold tabular-nums" : "text-xs text-muted-foreground tabular-nums"}>
+        {formatRupiah(existing ? subtotal : total)}{!review && " · Belum dikunci"}
+      </p>
+    </div>
+    {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={() => transitionPage(false, next)}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
+      reviewRequired ? <Button className={buttonClass} onClick={() => transitionPage(true, reviewItems)}>Tinjau ulang</Button> :
+      <Button className={`${buttonClass} w-[184px]`} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))}
+        onClick={mutation.retryOnly ? mutation.retry : submit}>
+        {mutation.busy ? "Menyimpan pesanan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
       </Button>}
   </ActionBar>} enterFrom="right">
     <ScreenHeader title={step === 1 ? (existing ? "Tambah barang" : "Catat pesanan") : existing ? "Tinjau tambahan" : "Informasi pesanan"}
-      back={step === 1 ? back : undefined} subtitle={`Langkah ${step} dari 2`}
-      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={() => setStep(1)} disabled={locked}>Ubah barang</Button>} />
+      back={step === 1 ? back : undefined} subtitle={step === 1 ? "Langkah 1 dari 2 · Pilih barang" : "Langkah 2 dari 2"}
+      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={() => transitionPage(true, reviewItems)} disabled={locked}>Ubah barang</Button>} />
+    {customerId > 0 && customer.isPending && <p role="status" className="mb-2 text-sm text-muted-foreground">Memuat data pelanggan…</p>}
+    {customerId > 0 && customer.isError && <div className="mb-2"><Feedback error={customer.error} /></div>}
+    {existing && existingOrder.isPending && <p role="status">Memuat pesanan…</p>}
+    {existing && existingOrder.isError && <CatalogState status={{
+      kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void existingOrder.refetch(); },
+    }} />}
+    {order && !active && <p role="alert" className="text-sm text-keep">Pesanan sudah selesai atau dibatalkan.</p>}
+    {step === 1 && missingItems && !catalog.isError && <CatalogState status={{
+      kind: "empty", message: "Sebagian barang sudah tidak ada di katalog.",
+      action: { label: "Hapus yang hilang", onClick: () => setSelection(Object.fromEntries(items.map((item) => [item.variant_id, item.quantity]))) },
+    }} />}
     {step === 1 ? catalog.isPending ? <CatalogState status={{ kind: "loading" }} /> : catalog.isError ? <CatalogState status={{
       kind: "error", message: "Katalog gagal dimuat.", onRetry: () => { void catalog.refetch(); },
     }} /> : <OrderPicker products={products} selection={selection} onChange={setSelection}
       initialProduct={Number(params.get("model")) || undefined} initialMotif={Number(params.get("motif")) || undefined} /> :
       <>
+        {reviewRequired && <p role="alert" className="mb-3 text-sm text-keep">Data berubah. Tinjau ulang pilihan dan pembayaran sebelum menyimpan.</p>}
+        {catalog.isError && <CatalogState status={{ kind: "error", message: "Katalog gagal dimuat.", onRetry: () => { void catalog.refetch(); } }} />}
         {existing ? <section className="grid gap-3">
-          <Feedback error={existingOrder.error} />
-          {existingOrder.data?.payment_status === "paid" && <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" className="size-4 accent-info" checked={paidConfirmed} disabled={locked}
-              onChange={(e) => setPaidConfirmed(e.currentTarget.checked)} /> Pembayaran barang tambahan sudah diterima
+          {order && <div className="text-sm">
+            <p>{order.customer_name} · {orderNumber(order.id)} · {statuses[order.status]} · {payments[order.payment_status]}</p>
+            <p>Total saat ini {formatRupiah(order.subtotal + fees)} termasuk ongkir</p>
+            <strong>Total baru {formatRupiah(total)}</strong>
+          </div>}
+          {order?.status === "prepared" && (
+            <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
+              Menambah barang akan mengembalikan status pesanan ke <strong>Keep aktif</strong> untuk disiapkan ulang.
+            </p>
+          )}
+          {order?.payment_status === "paid" && <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-info" checked={paidConfirmed && !reviewRequired} disabled={locked || reviewRequired}
+              onChange={(e) => setPaidConfirmed(e.currentTarget.checked)} /> Pembayaran tambahan {formatRupiah(subtotal)} sudah diterima
           </label>}
-        </section> : <OrderInformation draft={draft} update={setDraft} locked={locked} />}
+        </section> : <OrderInformation draft={draft} update={setDraft} locked={locked || reviewRequired} error={formError} />}
         <ul className="mt-4 divide-y divide-border rounded-motif bg-card px-3">
           {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex justify-between gap-2 py-2 text-sm">
-            <span>{name} · {variant.size} × {quantity}</span><span>{formatRupiah(variant.price * quantity)}</span>
+            <span>{name} · {variant.size} × {quantity}</span><span className="tabular-nums">{formatRupiah(variant.price * quantity)}</span>
           </li>)}
+          {fees > 0 && (
+            <li className="flex justify-between gap-2 py-2 text-sm text-muted-foreground">
+              <span>Ongkir</span><span className="tabular-nums">{formatRupiah(fees)}</span>
+            </li>
+          )}
         </ul>
-        {!ready && <p className="mt-2 text-sm text-destructive">Stok berubah. Sesuaikan pilihan barang.</p>}
-        <div className="mt-3"><Feedback error={mutation.error} /></div>
+        <div className="mt-3"><StockMutationError error={mutation.error} uncertain={mutation.retryOnly} /></div>
       </>}
+    {lineCountInvalid && <p role="alert" className="mt-2 text-sm text-destructive">Maksimal 200 baris ukuran per pesanan.</p>}
+    {totalOverflow && <p role="alert" className="mt-2 text-sm text-destructive">Total harga pesanan melebihi batas.</p>}
+    {!lineCountInvalid && !totalOverflow && stockMismatch && <p role="alert" className="mt-2 text-sm text-destructive">Stok berubah. Sesuaikan pilihan barang.</p>}
   </AppLayout>;
 }

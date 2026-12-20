@@ -5,6 +5,7 @@ import { InventoryRequestError } from "@/api/inventory";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
+import { generateRequestKey } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const [sizes, setSizes] = useState<string[]>([]);
   const [batchPrice, setBatchPrice] = useState("");
   const [view, setView] = useState<"summary" | "detail">("detail");
-  const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [incompleteOnly, setIncompleteOnly] = useState<Set<number>>();
   const [showErrors, setShowErrors] = useState(false);
   const [sheet, setSheet] = useState<CreateSheet>();
   const [review, setReview] = useState<Review>();
@@ -56,7 +57,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       onSaved(request.motifs.length === 1 ? "Motif berhasil disimpan." : `${request.motifs.length} motif berhasil disimpan.`);
     },
   });
-  const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status >= 500);
+  const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
   const submitting = preview.isPending || save.isPending;
 
   function addPhotos(files: File[]) {
@@ -95,7 +96,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     save.reset();
     const motifs = rows.map(({ name, photo }, index) => ({ name, photo, variants: states[index].variants }));
     preview.mutate(motifs, {
-      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: crypto.randomUUID() }),
+      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: generateRequestKey() }),
       onSettled: () => { busy.current = false; },
     });
   }
@@ -170,9 +171,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           </div>
           <div className="mt-1 flex gap-1" aria-label="Status isian" role="group">
             <Button type="button" variant={incompleteOnly ? "outline" : "default"} aria-pressed={!incompleteOnly}
-              onClick={() => setIncompleteOnly(false)} className={cn(motifActionClass, "text-xs")}>Semua ({rows.length})</Button>
-            <Button type="button" variant={incompleteOnly ? "default" : "outline"} aria-pressed={incompleteOnly}
-              onClick={() => setIncompleteOnly(true)} className={cn(motifActionClass, "text-xs")}>Belum lengkap</Button>
+              onClick={() => setIncompleteOnly(undefined)} className={cn(motifActionClass, "text-xs")}>Semua ({rows.length})</Button>
+            <Button type="button" variant={incompleteOnly ? "default" : "outline"} aria-pressed={!!incompleteOnly}
+              onClick={() => setIncompleteOnly(new Set(rows.filter((_, i) => states[i].error).map((row) => row.id)))} className={cn(motifActionClass, "text-xs")}>Belum lengkap</Button>
           </div>
         </>}
       </> : <div className="space-y-3.5">
@@ -205,7 +206,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       <div className={cn(bulk ? "mt-6 space-y-5" : "mt-2")}>
         {rows.map((row, index) => {
           const state = states[index];
-          if (incompleteOnly && !state.error) return null;
+          if (incompleteOnly && !incompleteOnly.has(row.id) && !state.error) return null;
           return <MotifCreateRow key={row.id} row={row} index={index} physical={state.stock} price={price ?? product.price}
             error={bulk || showErrors ? state.error : undefined} mode={bulk ? view : "single"} onSizes={() => setSheet(row.id)}
             onChange={(next) => setRows((current) => current.map((item) => item.id === row.id ? next : item))}

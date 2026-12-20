@@ -19,10 +19,17 @@ const (
 	maxVariantsPerMotif = 24
 )
 
+type catalogSnapshot struct {
+	Name     string `json:"name"`
+	Price    int    `json:"price"`
+	ImageURL string `json:"image_url"`
+}
+
 type VariantInput struct {
-	Size  string `json:"size"`
-	Price *int   `json:"price"`
-	Stock *int   `json:"stock"`
+	Expected *Variant `json:"expected,omitempty"`
+	Size     string   `json:"size"`
+	Price    *int     `json:"price"`
+	Stock    *int     `json:"stock"`
 }
 
 type MotifInput struct {
@@ -31,9 +38,10 @@ type MotifInput struct {
 }
 
 type StockChange struct {
-	VariantID int  `json:"variant_id"`
-	Quantity  *int `json:"quantity"`
-	Expected  *int `json:"expected_physical"`
+	ExpectedSize string `json:"expected_size,omitempty"`
+	VariantID    int    `json:"variant_id"`
+	Quantity     *int   `json:"quantity"`
+	Expected     *int   `json:"expected_physical"`
 }
 
 type StockRequest struct {

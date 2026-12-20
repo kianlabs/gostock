@@ -35,8 +35,9 @@ type Motif struct {
 }
 
 type CreateProductRequest struct {
-	Name  string `json:"name"`
-	Price int    `json:"price"`
+	Expected *catalogSnapshot `json:"expected,omitempty"`
+	Name     string           `json:"name"`
+	Price    int              `json:"price"`
 }
 
 func productHandler(repo *ProductRepository) gin.HandlerFunc {

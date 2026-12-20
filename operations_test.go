@@ -220,3 +220,131 @@ func TestRenameNoReplaceIsAtomicAndPreservesExisting(t *testing.T) {
 		t.Fatalf("existing dst was overwritten: %q, %v", got, err)
 	}
 }
+
+func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
+	ctx := t.Context()
+	liveDir := t.TempDir()
+	liveDBPath := filepath.Join(liveDir, "gostock.db")
+	db, err := openDatabase(liveDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrateDatabase(db); err != nil {
+		t.Fatal(err)
+	}
+	const syntheticInitialPIN = "482913"
+	const syntheticRecoveredPIN = "739205"
+	if err := configureAdminPIN(ctx, db, liveDir, strings.NewReader(syntheticInitialPIN+"\n"+syntheticInitialPIN+"\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES (zeroblob(32),1,9999999999,100)"); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath := filepath.Join(t.TempDir(), "backup.db")
+	if err := backupDatabase(ctx, liveDBPath, backupPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackup(ctx, backupPath); err != nil {
+		t.Fatal(err)
+	}
+	backupBytes, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pepperBytes, err := os.ReadFile(filepath.Join(liveDir, adminPepperName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Restore WITH admin-pin.pepper -> existing PIN works, old sessions cleared.
+	withPepperDir := t.TempDir()
+	withPepperDBPath := filepath.Join(withPepperDir, "gostock.db")
+	if err := os.WriteFile(withPepperDBPath, backupBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(withPepperDir, adminPepperName), pepperBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restoredDB, err := openDatabase(withPepperDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restoredDB.Close()
+	if err := migrateDatabase(restoredDB); err != nil {
+		t.Fatal(err)
+	}
+	var sessions int
+	if err := restoredDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_sessions").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("restored sessions = %d, err=%v; want 0", sessions, err)
+	}
+	authWithPepper, err := newAdminAuth(restoredDB, withPepperDir, false)
+	if err != nil {
+		t.Fatalf("newAdminAuth with pepper failed: %v", err)
+	}
+	if _, err := authWithPepper.verify(ctx, syntheticInitialPIN, 0); err != nil {
+		t.Fatalf("verify initial PIN after restore with pepper failed: %v", err)
+	}
+
+	// Case 2: Restore WITHOUT admin-pin.pepper -> fails closed, pin reset recovers.
+	withoutPepperDir := t.TempDir()
+	withoutPepperDBPath := filepath.Join(withoutPepperDir, "gostock.db")
+	if err := os.WriteFile(withoutPepperDBPath, backupBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	recoveredDB, err := openDatabase(withoutPepperDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recoveredDB.Close()
+	if err := migrateDatabase(recoveredDB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAdminAuth(recoveredDB, withoutPepperDir, false); err == nil {
+		t.Fatal("expected newAdminAuth to fail closed when admin-pin.pepper is missing")
+	}
+	if err := configureAdminPIN(ctx, recoveredDB, withoutPepperDir, strings.NewReader(syntheticRecoveredPIN+"\n"+syntheticRecoveredPIN+"\n"), true); err != nil {
+		t.Fatalf("pin reset recovery failed: %v", err)
+	}
+	authRecovered, err := newAdminAuth(recoveredDB, withoutPepperDir, false)
+	if err != nil {
+		t.Fatalf("newAdminAuth after pin reset failed: %v", err)
+	}
+	if _, err := authRecovered.verify(ctx, syntheticRecoveredPIN, 0); err != nil {
+		t.Fatalf("verify recovered PIN failed: %v", err)
+	}
+	var recoveredEvents int
+	if err := recoveredDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_security_events WHERE kind='pin_recovered'").Scan(&recoveredEvents); err != nil || recoveredEvents != 1 {
+		t.Fatalf("expected 1 pin_recovered event, got %d (%v)", recoveredEvents, err)
+	}
+}
+
+func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
+	for _, tc := range []struct{ name, sql string }{
+		{"future", "PRAGMA user_version=999"},
+		{"session", "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES(zeroblob(32),1,9000000000,1)"},
+		{"missing revision", "ALTER TABLE orders DROP COLUMN revision"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "snapshot.db")
+			db, err := openDatabase(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := migrateDatabase(db); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyBackup(t.Context(), path); err == nil {
+				t.Fatal("accepted unsafe snapshot")
+			}
+		})
+	}
+}

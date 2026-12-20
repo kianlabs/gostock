@@ -118,11 +118,23 @@ func verifyBackup(ctx context.Context, path string) error {
 	}
 	var version int
 	var hasCatalog bool
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 1 {
-		return errors.New("snapshot GoStock schema version is unavailable")
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 1 || version > len(migrations) {
+		return errors.New("snapshot GoStock schema version is unsupported")
 	}
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='products')").Scan(&hasCatalog); err != nil || !hasCatalog {
 		return errors.New("snapshot GoStock catalog schema is unavailable")
+	}
+	if version >= 5 {
+		var sessions bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_sessions)").Scan(&sessions); err != nil || sessions {
+			return errors.New("snapshot session table must exist and be empty")
+		}
+	}
+	if version >= 6 {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE revision IS NULL OR revision<1)").Scan(&invalid); err != nil || invalid {
+			return errors.New("snapshot order revision check failed")
+		}
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {

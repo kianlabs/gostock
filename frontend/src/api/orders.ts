@@ -4,7 +4,7 @@ export type Delivery = "btc" | "courier" | "direct";
 export type Payment = "cash" | "transfer";
 export type OrderStatus = "keep" | "prepared" | "completed" | "cancelled";
 
-export interface OrderSelection { variant_id: number; quantity: number }
+export interface OrderSelection { variant_id: number; quantity: number; expected_size?: string }
 export interface OrderItem extends OrderSelection {
   id: number;
   model_name: string;
@@ -14,6 +14,7 @@ export interface OrderItem extends OrderSelection {
   photo_url: string;
 }
 export interface OrderInput {
+  confirmed_total?: number;
   customer_id: number;
   owner: "Kyan" | "Mama";
   channel: Delivery;
@@ -26,7 +27,7 @@ export interface OrderInput {
   fulfillment_at?: number;
   items: OrderSelection[];
 }
-export interface Order extends Omit<OrderInput, "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
+export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
   id: number;
   customer_name: string;
   customer_phone: string;
@@ -38,21 +39,33 @@ export interface Order extends Omit<OrderInput, "items" | "payment_status" | "ke
   keep_until: number;
   fulfillment_at: number;
   created_at: number;
+  revision: number;
   updated_at: number;
 }
 export interface OrderDetail extends Order {
   items: OrderItem[];
   events: { kind: string; detail?: string; created_at: number }[];
+  server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
   payment_method?: Payment;
   items?: OrderSelection[];
+  item_id?: number;
+  remove_quantity?: number;
+  channel?: Delivery;
+  delivery_address?: string;
+  shipping_fee?: number;
+  notes?: string;
+  fulfillment_at?: number;
+  expected_revision: number;
+  confirmed_total?: number;
 }
 export interface PreparationRow {
+  revision: number;
   id: number;
   customer_name: string;
   channel: Delivery;
@@ -70,15 +83,15 @@ export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium",
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return inventoryRequest<{ orders: Order[]; next: number }>(`/api/orders?${params}`, { signal });
+  return inventoryRequest<{ orders: Order[]; next: number; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
-  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal });
+  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);
 }
 export function fetchPreparation(channel: string, before: number, signal?: AbortSignal) {
   const params = new URLSearchParams({ channel });
   if (before) params.set("before", String(before));
-  return inventoryRequest<{ orders: PreparationRow[]; next: number }>(`/api/orders/preparation?${params}`, { signal });
+  return inventoryRequest<{ orders: PreparationRow[]; next: number; server_now?: number }>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
 export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
   return inventoryRequest<{ id: number }>(path, {

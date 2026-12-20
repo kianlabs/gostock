@@ -1,3 +1,4 @@
+import { useQuantityMotion } from "@/lib/motion";
 import { Minus, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
@@ -35,17 +36,18 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
   disabled?: boolean;
   withBorder?: boolean;
 }) {
+  const input = useQuantityMotion(value);
   const parsed = quantityValue(value);
   const quantity = parsed ?? min;
   const hasRestock = withBorder && quantity > 0 && quantity <= max;
   return (
-    <div className="flex shrink-0 items-center justify-end gap-1">
+    <div className="app-stepper flex shrink-0 items-center justify-end gap-1">
       <Button type="button" variant="outline" size="icon" className="size-11 rounded-full border-muted-foreground/40 bg-transparent" aria-label={`Kurangi ${label}`} disabled={disabled || quantity <= min} onClick={() => onChange(String(Math.max(min, quantity - 1)))}>
         <Minus aria-hidden="true" />
       </Button>
       <div className="relative">
         {hasRestock && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm font-semibold text-ready">+</span>}
-        <input
+        <input ref={input}
           type="text"
           inputMode="numeric"
           autoComplete="off"
@@ -54,7 +56,7 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
           disabled={disabled}
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
-          className={cn("h-11 w-10 min-w-0 rounded-lg bg-transparent text-center text-sm font-semibold tabular-nums focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
+          className={cn("h-11 w-11 min-w-11 rounded-lg bg-transparent text-center text-base font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive disabled:opacity-45", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
         />
       </div>
       <Button type="button" size="icon" className="size-11 rounded-full" aria-label={`Tambah ${label}`} disabled={disabled || quantity >= max} onClick={() => onChange(String(Math.min(max, quantity + 1)))}>

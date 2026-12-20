@@ -35,7 +35,7 @@ function App() {
   }
   const catalog = useQuery({
     queryKey: productsQueryKey,
-    queryFn: fetchProducts,
+    queryFn: ({ signal }) => fetchProducts(signal),
   });
 
   const modelRoute = { kind: "models", modelSearch: route?.modelSearch ?? "" } as const;
@@ -92,7 +92,7 @@ function App() {
   }
 
   if (route.kind === "models") {
-    if (!status && route.view === "restock") {
+    if (catalog.data && route.view === "restock") {
       return <RestockScreen products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
     }
     const query = searchTerm(route.modelSearch);
@@ -254,7 +254,7 @@ function App() {
       onStockHistory={motif ? () => navigate({ ...route, view: "history" }) : undefined}
       onAdjustStock={motif ? () => openStock(motif.id) : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
-      orderHref={motif ? `#/pesanan/catat?model=${route.productId}&motif=${route.motifId}` : undefined}
+      orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${route.motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
       onClose={closeDialog} onSaved={(message) => notify(message, detailRoute)} />}

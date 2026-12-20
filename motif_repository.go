@@ -62,14 +62,19 @@ func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, i
 	return motif, nil
 }
 
-func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID int, name string, photo *inventoryPhoto) error {
+func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID int, name string, photo *inventoryPhoto, expected *catalogSnapshot) error {
 	return r.transact(ctx, func(tx *sql.Tx) error {
 		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
 			return err
 		}
 		var previous sql.NullString
-		if err := tx.QueryRowContext(ctx, "SELECT photo_id FROM motifs WHERE id = ?", motifID).Scan(&previous); err != nil {
+		var current catalogSnapshot
+		if err := tx.QueryRowContext(ctx, "SELECT name, COALESCE('/api/photos/' || photo_id, image_url), photo_id FROM motifs WHERE id = ?", motifID).
+			Scan(&current.Name, &current.ImageURL, &previous); err != nil {
 			return err
+		}
+		if expected != nil && *expected != current {
+			return fmt.Errorf("%w: periksa kembali nama dan foto motif", errInventoryConflict)
 		}
 		photoID, err := storePhoto(ctx, tx, photo)
 		if err != nil {
@@ -163,6 +168,19 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 		if variantID == 0 {
 			variant, err = createVariant(ctx, tx, motifID, defaultPrice, input)
 			return err
+		}
+		var current Variant
+		if err := tx.QueryRowContext(ctx, `SELECT size, CASE WHEN uses_default_price THEN ? ELSE price END, uses_default_price, reserved
+			FROM variants WHERE id=? AND motif_id=?`, defaultPrice, variantID, motifID).
+			Scan(&current.Size, &current.Price, &current.UsesDefaultPrice, &current.Reserved); err != nil {
+			return err
+		}
+		if expected := input.Expected; expected != nil && (current.Size != expected.Size ||
+			current.Price != expected.Price || current.UsesDefaultPrice != expected.UsesDefaultPrice) {
+			return fmt.Errorf("%w: periksa kembali ukuran dan harga", errInventoryConflict)
+		}
+		if current.Reserved > 0 && current.Size != input.Size {
+			return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", errInventoryConflict)
 		}
 		variant.ID, variant.Size, variant.Price = variantID, input.Size, defaultPrice
 		variant.UsesDefaultPrice = input.Price == nil

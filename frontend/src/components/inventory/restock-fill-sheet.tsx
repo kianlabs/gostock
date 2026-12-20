@@ -33,7 +33,7 @@ export function RestockFillSheet({ motifs, onApply, onClose }: {
       }}>
         <label className="grid gap-1 text-sm text-muted-foreground">
           Tambahan stok per ukuran
-          <input inputMode="numeric" type="text" value={amount} onChange={(event) => setAmount(event.currentTarget.value)} className="h-11 rounded-search border border-border bg-background px-3 text-foreground outline-none focus-visible:border-ring" placeholder="0 pcs" />
+          <input inputMode="numeric" type="text" value={amount} onChange={(event) => setAmount(event.currentTarget.value)} className="h-11 rounded-search border border-border bg-background px-3 text-base text-foreground outline-none focus-visible:border-ring disabled:opacity-45" placeholder="0 pcs" />
         </label>
         <fieldset>
           <legend className="mb-1 text-sm text-muted-foreground">Motif target</legend>

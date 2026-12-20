@@ -1,4 +1,5 @@
 import { House, Package, ShoppingBag, Users } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const navigationItems = [
@@ -17,6 +18,37 @@ export interface BottomNavProps {
   hrefs?: Partial<Record<NavigationTab, string>>;
 }
 
+export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavProps & { admin?: ReactNode }) {
+  return (
+    <aside aria-label="Navigasi desktop" className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-border md:bg-card md:px-4 md:py-6 md:overflow-y-auto">
+      <div className="mb-8 flex items-center justify-between px-2">
+        <a href="#/beranda" className="app-control flex min-h-11 items-center rounded-search text-2xl leading-[30px] font-bold tracking-[-1.05px]">gostock.</a>
+        {admin}
+      </div>
+      <nav aria-label="Menu utama" className="grid gap-1">
+        {navigationItems.map(({ id, label, icon: Icon }) => {
+          const isActive = id === activeTab;
+          const href = hrefs?.[id] ?? tabHrefs[id];
+          return (
+            <a
+              key={id}
+              href={href}
+              aria-current={isActive ? "page" : undefined}
+              className={cn(
+                "app-control flex h-11 items-center gap-3 rounded-search px-3 text-sm font-medium",
+                isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <Icon aria-hidden="true" size={20} />
+              <span>{label}</span>
+            </a>
+          );
+        })}
+      </nav>
+    </aside>
+  );
+}
+
 export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
   return (
     <nav aria-label="Navigasi utama" className="app-bottom">
@@ -25,15 +57,15 @@ export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
           const isActive = id === activeTab;
           const href = hrefs?.[id] ?? tabHrefs[id];
           const className = cn(
-            "flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
-            isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground",
+            "relative isolate flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
+            isActive ? "font-semibold text-foreground" : "text-muted-foreground",
           );
-          const content = <><Icon aria-hidden="true" size={20} /><span>{label}</span></>;
+          const content = <>{isActive && <span aria-hidden="true" className="app-indicator absolute inset-0 -z-10 rounded-tab bg-accent" />}<Icon aria-hidden="true" size={20} /><span>{label}</span></>;
 
           return (
             <li key={id} className="grid min-w-0">
               {href ? (
-                <a href={href} aria-current={isActive ? "page" : undefined} className={cn("app-control hover:bg-accent hover:text-foreground", className)}>
+                <a href={href} aria-current={isActive ? "page" : undefined} className={cn("app-control hover:text-foreground", className)}>
                   {content}
                 </a>
               ) : (

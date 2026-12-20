@@ -24,6 +24,7 @@ export function CustomerPicker({ value, onChange }: { value?: Customer; onChange
       <Field label="Cari pelanggan"><input className={fieldClass} type="search" maxLength={120} placeholder="Nama atau nomor WhatsApp" value={search}
         onChange={(event) => setSearch(event.currentTarget.value)} /></Field>
       <Feedback error={result.error} />
+      {term.length === 1 && <p className="text-xs text-muted-foreground">Ketik minimal 2 karakter untuk mencari pelanggan.</p>}
       {term.length >= 2 && result.isPending && <p role="status" className="text-sm text-muted-foreground">Mencari pelanggan…</p>}
       {result.data && (result.data.customers.length ? <ul aria-label="Hasil pencarian pelanggan" className="max-h-48 overflow-y-auto rounded-search bg-card">
         {result.data.customers.map((customer) => <li key={customer.id}>
