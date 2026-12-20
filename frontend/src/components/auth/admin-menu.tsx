@@ -2,6 +2,7 @@ import { ChevronRight, KeyRound, LockKeyhole, LogOut, UserRound, X } from "lucid
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { AuthError, endAdminSession } from "@/api/auth";
 import { Button } from "@/components/ui/button";
+import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { cn, useDialogExit } from "@/lib/utils";
 import { AdminContext } from "./auth-context";
 
@@ -40,7 +41,7 @@ export function AdminMenu() {
   }
 
   async function end(action: "lock" | "logout") {
-    if (sending.current) return;
+    if (sending.current || !confirmDiscardDraft()) return;
     sending.current = true;
     setBusy(true);
     setError(undefined);
@@ -73,7 +74,9 @@ export function AdminMenu() {
         </Button>
       </header>
       <div className="grid gap-3.5">
-        <AdminAction label="Ganti PIN" icon={KeyRound} disabled={busy || closing} onClick={() => dismiss(() => context.openPINChange())} />
+        <AdminAction label="Ganti PIN" icon={KeyRound} disabled={busy || closing} onClick={() => {
+          if (confirmDiscardDraft()) dismiss(() => context.openPINChange());
+        }} />
         <AdminAction label="Kunci aplikasi" icon={LockKeyhole} disabled={busy || closing} onClick={() => { void end("lock"); }} />
         <AdminAction label="Keluar" icon={LogOut} disabled={busy || closing} destructive onClick={() => { void end("logout"); }} />
       </div>

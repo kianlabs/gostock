@@ -2,17 +2,25 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { customerKey, saveCustomer, type Customer, type CustomerInput } from "@/api/customers";
 import { isInventoryConflict } from "@/api/inventory";
+import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
 import { ActionBar, actionClass, Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 
-export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
+const emptyCustomer: CustomerInput = { name: "", phone: "", address: "", notes: "" };
+
+export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false }: {
   customer?: Customer;
   onSaved: (customer: Customer) => void;
+  onCancel?: () => void;
   fixedSubmit?: boolean;
 }) {
   const [baseline, setBaseline] = useState(customer);
-  const [draft, setDraft] = useState<CustomerInput>(customer ?? { name: "", phone: "", address: "", notes: "" });
-  const [phoneHint, setPhoneHint] = useState<string>();
+  const [draft, setDraft] = useState<CustomerInput>(customer ?? emptyCustomer);
+  const original = baseline ?? emptyCustomer;
+  const dirty = draft.name !== original.name || draft.phone !== original.phone ||
+    draft.address !== original.address || draft.notes !== original.notes;
+  const releaseDraft = useDraftGuard(dirty);
   const query = useQueryClient();
   const sending = useRef(false);
   const mutation = useMutation({
@@ -24,12 +32,10 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
     onSuccess: (saved) => {
       query.setQueryData([...customerKey, saved.id], saved);
       void query.invalidateQueries({ queryKey: customerKey });
-      onSaved(saved);
     },
     onSettled: () => { sending.current = false; },
   });
   const update = (field: keyof CustomerInput, value: string) => {
-    if (field === "phone") setPhoneHint(undefined);
     setDraft((previous) => ({ ...previous, [field]: value }));
   };
 
@@ -44,23 +50,20 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
   }}>Ganti isian dengan data terbaru</Button> : <Button type="submit" className={`w-full ${actionClass}`} disabled={mutation.isPending}>
     {mutation.isPending ? "Menyimpan…" : "Simpan pelanggan"}
   </Button>;
-  return <form className="grid gap-4" onSubmit={(event) => {
+  const form = <form className="grid gap-4" onSubmit={(event) => {
     event.preventDefault();
     if (sending.current || changed) return;
-    const digits = draft.phone.replace(/[^\d]/g, "");
-    if (digits.length < 8 || digits.length > 15 || !/^\+?[\d\s().-]+$/.test(draft.phone.trim())) {
-      setPhoneHint("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…");
-      return;
-    }
     sending.current = true;
-    mutation.mutate(draft);
+    mutation.mutate(draft, { onSuccess: (saved) => {
+      releaseDraft();
+      onSaved(saved);
+    } });
   }}>
     <fieldset className="grid min-w-0 gap-4" disabled={mutation.isPending}>
       <Field label="Nama pelanggan"><input autoComplete="name" className={fieldClass} maxLength={120} value={draft.name} required
         onChange={(event) => update("name", event.currentTarget.value)} /></Field>
-      <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} required aria-invalid={!!phoneHint || undefined}
+      <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} required
         placeholder="08… atau +62…" onChange={(event) => update("phone", event.currentTarget.value)} /></Field>
-      {phoneHint && <p role="alert" className="text-sm text-destructive">{phoneHint}</p>}
       <Field label="Alamat (opsional)"><textarea autoComplete="street-address" className={fieldClass} rows={2} maxLength={500} value={draft.address}
         onChange={(event) => update("address", event.currentTarget.value)} /></Field>
       <Field label="Catatan (opsional)"><textarea className={fieldClass} rows={2} maxLength={500} value={draft.notes}
@@ -69,4 +72,9 @@ export function CustomerForm({ customer, onSaved, fixedSubmit = false }: {
     <Feedback error={mutation.error} />
     {fixedSubmit ? <ActionBar>{submit}</ActionBar> : submit}
   </form>;
+  if (!onCancel) return form;
+  return <InventorySheet title="Tambah pelanggan" dismissible={!mutation.isPending} onClose={onCancel}
+    beforeClose={() => !dirty || window.confirm("Buang isian pelanggan yang belum disimpan?")}>
+    <div className="mt-3">{form}</div>
+  </InventorySheet>;
 }

@@ -33,7 +33,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPage(reason === "changed" ? "changed" : "app");
     setNotice(reason === "expired" ? "Sesi berakhir. Masukkan PIN kembali." :
       reason === "locked" ? "Aplikasi dikunci." : undefined);
-    if (reason === "logout") window.location.hash = "/beranda";
+    if (reason === "logout") window.history.replaceState(null, "", "#/beranda");
     if (broadcast) channel.current?.postMessage("locked");
   }, [query]);
 
@@ -90,6 +90,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   function accept(session: AuthSession) {
     setNotice(undefined);
+    void query.cancelQueries({ queryKey: authKey, exact: true });
     query.setQueryData(authKey, session);
     const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
@@ -122,7 +123,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!auth.configured) return <PinFrame title="PIN belum disiapkan" subtitle="Siapkan PIN melalui terminal administrator.">
     <div className="pin-bottom"><Button className="h-[52px] w-full rounded-full" onClick={() => { void status.refetch(); }}>Periksa kembali</Button></div>
   </PinFrame>;
-  if (!auth.authenticated) return <LoginScreen initialDelay={auth.retry_after ?? 0} notice={notice} onAuthenticated={accept} onLockoutExpired={() => { void status.refetch(); }} />;
+  if (!auth.authenticated) {
+    const retryAfter = auth.retry_after ?? 0;
+    // A refreshed session can report a lockout that started on another device.
+    const lockoutDeadline = retryAfter > 0 ? auth.server_now + retryAfter : 0;
+    return <LoginScreen key={lockoutDeadline} initialDelay={retryAfter} notice={notice} onAuthenticated={accept}
+      onLockoutExpired={() => { void status.refetch(); }} />;
+  }
   if (page === "change") return <PINChange onClose={() => setPage("app")} onChanged={() => clearPrivate("changed")} onExpired={() => clearPrivate("expired")} />;
   return <AdminContext.Provider value={{ openPINChange: () => setPage("change"), endLocalSession: clearPrivate }}>
     {children}
