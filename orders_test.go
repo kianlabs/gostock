@@ -177,6 +177,7 @@ func TestMVPOrderRollbackLeavesNoReservationHistoryOrIdempotencyRecord(t *testin
 	input.Items[1].Quantity = 1
 	order := createMVPOrder(t, f, input, "rollback")
 	sendOrderAction(t, f, order.ID, "prepared", OrderAction{Action: "prepare"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "pay-before-complete", OrderAction{Action: "pay", PaymentMethod: "cash"}, http.StatusOK)
 	if _, err := f.db.Exec(fmt.Sprintf(`CREATE TRIGGER fail_mvp_history BEFORE INSERT ON stock_movements
 		WHEN NEW.reason='serah_terima' AND NEW.variant_id=%d
 		BEGIN SELECT RAISE(ABORT, 'fixture abort'); END`, second.ID)); err != nil {
@@ -347,4 +348,140 @@ func TestOrderContextualErrorsServerNowAndHistoryFilter(t *testing.T) {
 	}
 	badHist := f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d/history?type=unknown", model, motif.ID), "", "")
 	requireInventoryStatus(t, badHist, http.StatusBadRequest)
+}
+
+func TestOrderStrictPaymentBeforeFulfillment(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Dewi", Phone: "081234560001"})
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 2}), "strict-pay-1")
+	sendOrderAction(t, f, order.ID, "strict-prep", OrderAction{Action: "prepare"}, http.StatusOK)
+
+	sendOrderAction(t, f, order.ID, "strict-complete-unpaid", OrderAction{Action: "complete"}, http.StatusConflict)
+	assertMVPStock(t, f, model, 3, 2)
+	if saved := mvpOrderDetail(t, f, order.ID); saved.Status != "prepared" || saved.PaymentStatus != "unpaid" {
+		t.Fatalf("unpaid complete mutated order: %+v", saved)
+	}
+
+	sendOrderAction(t, f, order.ID, "strict-pay", OrderAction{Action: "pay", PaymentMethod: "cash"}, http.StatusOK)
+	assertMVPStock(t, f, model, 3, 2)
+	sendOrderAction(t, f, order.ID, "strict-complete-paid", OrderAction{Action: "complete"}, http.StatusOK)
+	assertMVPStock(t, f, model, 1, 0)
+	if saved := mvpOrderDetail(t, f, order.ID); saved.Status != "completed" || saved.PaymentStatus != "paid" {
+		t.Fatalf("paid complete failed: %+v", saved)
+	}
+}
+
+func TestOrderReduceItemAndPartialRemoval(t *testing.T) {
+	f := newInventoryFixture(t)
+	left, right := f.createModel(), f.createModel()
+	v1 := f.createMotif(left, `[{"size":"M","stock":5}]`).Variants[0]
+	v2 := f.createMotif(right, `[{"size":"L","stock":4}]`).Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Rina", Phone: "081234560002"})
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID,
+		OrderSelection{VariantID: v1.ID, Quantity: 3},
+		OrderSelection{VariantID: v2.ID, Quantity: 2},
+	), "reduce-order")
+	requireInventoryStatus(t, f.json(http.MethodPatch, left, `{"name":"Model Baru","price":99000}`, ""), http.StatusNoContent)
+
+	detail := mvpOrderDetail(t, f, order.ID)
+	sendOrderAction(t, f, order.ID, "reduce-prep", OrderAction{Action: "prepare"}, http.StatusOK)
+	detail = mvpOrderDetail(t, f, order.ID)
+
+	sendOrderAction(t, f, order.ID, "reduce-stale", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 1, ExpectedUpdatedAt: detail.UpdatedAt - 1,
+	}, http.StatusConflict)
+	sendOrderAction(t, f, order.ID, "reduce-too-many", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 4, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusBadRequest)
+
+	sendOrderAction(t, f, order.ID, "reduce-one", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 1, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "reduce-one", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 1, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusOK)
+	assertMVPStock(t, f, left, 5, 2)
+	detail = mvpOrderDetail(t, f, order.ID)
+	if detail.Status != "keep" || detail.Quantity != 4 || detail.Subtotal != 4*71000 {
+		t.Fatalf("unexpected state after partial reduce: %+v", detail)
+	}
+
+	sendOrderAction(t, f, order.ID, "remove-second", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[1].ID, RemoveQuantity: 2, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusOK)
+	assertMVPStock(t, f, right, 4, 0)
+	detail = mvpOrderDetail(t, f, order.ID)
+	if len(detail.Items) != 1 || detail.Quantity != 2 || detail.Subtotal != 2*71000 {
+		t.Fatalf("unexpected state after removing item line: %+v", detail)
+	}
+
+	sendOrderAction(t, f, order.ID, "remove-all", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 2, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusConflict)
+	assertMVPStock(t, f, left, 5, 2)
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='kurangi_keep'", 2)
+	f.count("SELECT COUNT(*) FROM order_events WHERE kind='reduce_item'", 2)
+
+	sendOrderAction(t, f, order.ID, "pay-before-reduce", OrderAction{Action: "pay", PaymentMethod: "transfer"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "reduce-paid", OrderAction{
+		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 1, ExpectedUpdatedAt: mvpOrderDetail(t, f, order.ID).UpdatedAt,
+	}, http.StatusConflict)
+}
+
+func TestOrderEditInfoAndConcurrency(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Tia", Phone: "081234560003"})
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 1}), "edit-info-order")
+	sendOrderAction(t, f, order.ID, "edit-prep", OrderAction{Action: "prepare"}, http.StatusOK)
+	detail := mvpOrderDetail(t, f, order.ID)
+
+	addr := "Jl. Melati 10"
+	fee := 15000
+	note := "Kirim sore"
+	sched := time.Now().Add(4 * time.Hour).Unix()
+
+	sendOrderAction(t, f, order.ID, "edit-missing-ver", OrderAction{
+		Action: "edit_info", Channel: "courier", Address: &addr, ShippingFee: &fee,
+	}, http.StatusBadRequest)
+	sendOrderAction(t, f, order.ID, "edit-stale-ver", OrderAction{
+		Action: "edit_info", Channel: "courier", Address: &addr, ShippingFee: &fee, ExpectedUpdatedAt: detail.UpdatedAt - 1,
+	}, http.StatusConflict)
+	emptyAddr := "   "
+	sendOrderAction(t, f, order.ID, "edit-no-addr", OrderAction{
+		Action: "edit_info", Channel: "courier", Address: &emptyAddr, ShippingFee: &fee, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusBadRequest)
+
+	sendOrderAction(t, f, order.ID, "edit-courier", OrderAction{
+		Action: "edit_info", Channel: "courier", Address: &addr, ShippingFee: &fee, Notes: &note, FulfillmentAt: &sched, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusOK)
+	assertMVPStock(t, f, model, 3, 1)
+	detail = mvpOrderDetail(t, f, order.ID)
+	if detail.Status != "keep" || detail.Channel != "courier" || detail.Address != addr || detail.ShippingFee != int64(fee) || detail.Notes != note {
+		t.Fatalf("unexpected edited order: %+v", detail)
+	}
+
+	sendOrderAction(t, f, order.ID, "edit-pay", OrderAction{Action: "pay", PaymentMethod: "transfer"}, http.StatusOK)
+	detail = mvpOrderDetail(t, f, order.ID)
+	newFee := 20000
+	sendOrderAction(t, f, order.ID, "edit-paid-fee", OrderAction{
+		Action: "edit_info", ShippingFee: &newFee, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusConflict)
+	updatedNote := "Catatan baru"
+	sendOrderAction(t, f, order.ID, "edit-paid-note", OrderAction{
+		Action: "edit_info", Notes: &updatedNote, ExpectedUpdatedAt: detail.UpdatedAt,
+	}, http.StatusOK)
+	if saved := mvpOrderDetail(t, f, order.ID); saved.Notes != updatedNote || saved.ShippingFee != int64(fee) {
+		t.Fatalf("paid note edit failed: %+v", saved)
+	}
+
+	sendOrderAction(t, f, order.ID, "edit-reprep", OrderAction{Action: "prepare"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "edit-complete", OrderAction{Action: "complete"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "edit-after-complete", OrderAction{
+		Action: "edit_info", Notes: &note, ExpectedUpdatedAt: mvpOrderDetail(t, f, order.ID).UpdatedAt,
+	}, http.StatusConflict)
+	f.count("SELECT COUNT(*) FROM order_events WHERE kind='edit_info'", 2)
 }

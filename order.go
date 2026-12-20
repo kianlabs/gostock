@@ -80,12 +80,20 @@ type OrderEvent struct {
 }
 
 type OrderAction struct {
-	Reason          string           `json:"reason,omitempty"`
-	Action          string           `json:"action"`
-	RefundConfirmed bool             `json:"refund_confirmed"`
-	PaymentMethod   string           `json:"payment_method"`
-	Items           []OrderSelection `json:"items"`
-	PaidConfirmed   bool             `json:"paid_confirmed"`
+	Reason            string           `json:"reason,omitempty"`
+	Action            string           `json:"action"`
+	RefundConfirmed   bool             `json:"refund_confirmed"`
+	PaymentMethod     string           `json:"payment_method"`
+	Items             []OrderSelection `json:"items"`
+	PaidConfirmed     bool             `json:"paid_confirmed"`
+	ItemID            int              `json:"item_id,omitempty"`
+	RemoveQuantity    int              `json:"remove_quantity,omitempty"`
+	Channel           string           `json:"channel,omitempty"`
+	Address           *string          `json:"delivery_address,omitempty"`
+	ShippingFee       *int             `json:"shipping_fee,omitempty"`
+	Notes             *string          `json:"notes,omitempty"`
+	FulfillmentAt     *int64           `json:"fulfillment_at,omitempty"`
+	ExpectedUpdatedAt int64            `json:"expected_updated_at,omitempty"`
 }
 
 type OrderReceipt struct {

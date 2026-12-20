@@ -118,6 +118,7 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
 function labelForReason(reason: string) {
   if (reason === "stok_awal" || reason === "initial") return "Stok awal";
   if (reason === "keep") return "Reservasi Keep";
+  if (reason === "kurangi_keep") return "Pengurangan Keep";
   if (reason === "batalkan_keep") return "Batalkan Keep";
   if (reason === "serah_terima") return "Barang diserahkan";
   return stockReasons[reason as keyof typeof stockReasons] ?? reason;

@@ -126,7 +126,7 @@ func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID
 		case "masuk":
 			query += " AND s.reason IN ('stok_awal', 'barang_masuk')"
 		case "keep":
-			query += " AND s.reason IN ('keep', 'batalkan_keep')"
+			query += " AND s.reason IN ('keep', 'batalkan_keep', 'kurangi_keep')"
 		case "keluar":
 			query += " AND s.reason IN ('serah_terima', 'rusak')"
 		case "koreksi":

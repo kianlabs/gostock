@@ -46,12 +46,20 @@ export interface OrderDetail extends Order {
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
   payment_method?: Payment;
   items?: OrderSelection[];
+  item_id?: number;
+  remove_quantity?: number;
+  channel?: Delivery;
+  delivery_address?: string;
+  shipping_fee?: number;
+  notes?: string;
+  fulfillment_at?: number;
+  expected_updated_at?: number;
 }
 export interface PreparationRow {
   id: number;

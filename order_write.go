@@ -119,16 +119,18 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 		if err != nil || replayed {
 			return err
 		}
-		var status, payment, method string
-		var subtotal, fee int64
-		err = tx.QueryRowContext(ctx, "SELECT status,payment_status,payment_method,subtotal,shipping_fee FROM orders WHERE id=?", id).
-			Scan(&status, &payment, &method, &subtotal, &fee)
+		var status, payment, method, channel, address, notes string
+		var subtotal, fee, fulfillmentAt, updatedAt int64
+		err = tx.QueryRowContext(ctx, `SELECT status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,updated_at
+			FROM orders WHERE id=?`, id).
+			Scan(&status, &payment, &method, &channel, &address, &notes, &subtotal, &fee, &fulfillmentAt, &updatedAt)
 		if err != nil {
 			return err
 		}
 		if status != "keep" && status != "prepared" && !(status == "completed" && action.Action == "pay") {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
+		eventDetail := ""
 		switch action.Action {
 		case "pay":
 			if payment == "paid" {
@@ -147,7 +149,10 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			if status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
 			}
-			// Handover and payment are tracked independently (e.g. cash on pickup).
+			// Fulfillment strictly requires recorded payment inside the same transaction.
+			if payment != "paid" {
+				return orderConflict("Catat pembayaran hingga lunas sebelum serah terima.")
+			}
 			if err := settleOrderStock(ctx, tx, id, true); err != nil {
 				return err
 			}
@@ -166,6 +171,10 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 				}
 			}
 			status = "cancelled"
+			eventDetail = strings.TrimSpace(action.Reason)
+			if utf8.RuneCountInString(eventDetail) > 300 {
+				return inventoryInputError("Alasan pembatalan maksimal 300 karakter.")
+			}
 		case "add_items":
 			if err := validateOrderItems(action.Items); err != nil {
 				return err
@@ -186,23 +195,148 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			}
 			subtotal += added
 			status = "keep"
+		case "reduce_item":
+			if action.ExpectedUpdatedAt > 0 && action.ExpectedUpdatedAt != updatedAt {
+				return orderConflict("Pesanan sudah diubah di perangkat lain. Muat ulang pesanan.")
+			}
+			if payment == "paid" {
+				return orderConflict("Pesanan sudah lunas. Pengurangan barang pada pesanan lunas belum didukung karena pencatatan pengembalian dana sebagian belum tersedia; batalkan pesanan dengan konfirmasi refund jika perlu.")
+			}
+			if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
+				return inventoryInputError("Pilih barang dan jumlah pengurangan yang valid.")
+			}
+			var variantID, itemQty int
+			var modelName, motifName, itemSize string
+			err := tx.QueryRowContext(ctx, `SELECT variant_id,model_name,motif_name,size,quantity
+				FROM order_items WHERE id=? AND order_id=?`, action.ItemID, id).
+				Scan(&variantID, &modelName, &motifName, &itemSize, &itemQty)
+			if errors.Is(err, sql.ErrNoRows) {
+				return orderConflict("Barang pada pesanan tidak ditemukan.")
+			}
+			if err != nil {
+				return err
+			}
+			if action.RemoveQuantity > itemQty {
+				return inventoryInputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
+			}
+			var totalQty int
+			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
+				return err
+			}
+			if totalQty-action.RemoveQuantity <= 0 {
+				return orderConflict("Tidak dapat menghapus seluruh barang. Gunakan Batalkan keep untuk membatalkan pesanan.")
+			}
+			var before Variant
+			before.ID = variantID
+			if err := tx.QueryRowContext(ctx, "SELECT size,stock,reserved FROM variants WHERE id=?", variantID).
+				Scan(&before.Size, &before.Stock, &before.Reserved); err != nil {
+				return err
+			}
+			if action.RemoveQuantity == itemQty {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM order_items WHERE id=? AND order_id=?", action.ItemID, id); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-? WHERE id=? AND order_id=?", action.RemoveQuantity, action.ItemID, id); err != nil {
+					return err
+				}
+			}
+			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
+				return err
+			}
+			if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
+				return err
+			}
+			if status == "prepared" {
+				status = "keep"
+			}
+			eventDetail = fmt.Sprintf("%s · %s (%s) -%d pcs", modelName, motifName, itemSize, action.RemoveQuantity)
+		case "edit_info":
+			if action.ExpectedUpdatedAt <= 0 {
+				return inventoryInputError("Muat ulang pesanan sebelum menyimpan perubahan.")
+			}
+			if action.ExpectedUpdatedAt != updatedAt {
+				return orderConflict("Pesanan sudah diubah di perangkat lain. Muat ulang pesanan.")
+			}
+			nextChannel := channel
+			if action.Channel != "" {
+				nextChannel = action.Channel
+			}
+			if nextChannel != "btc" && nextChannel != "courier" && nextChannel != "direct" {
+				return inventoryInputError("Pilih cara penerimaan.")
+			}
+			nextAddr := address
+			if action.Address != nil {
+				nextAddr = strings.TrimSpace(*action.Address)
+			}
+			nextFee := fee
+			if action.ShippingFee != nil {
+				if *action.ShippingFee < 0 || *action.ShippingFee > maxInventoryValue {
+					return inventoryInputError("Ongkir tidak valid.")
+				}
+				nextFee = int64(*action.ShippingFee)
+			}
+			if nextChannel == "btc" {
+				nextAddr, nextFee = "", 0
+			} else if nextAddr == "" {
+				return inventoryInputError("Alamat penerimaan wajib diisi.")
+			}
+			nextNotes := notes
+			if action.Notes != nil {
+				nextNotes = strings.TrimSpace(*action.Notes)
+			}
+			if utf8.RuneCountInString(nextAddr) > 500 || utf8.RuneCountInString(nextNotes) > 500 {
+				return inventoryInputError("Alamat atau catatan maksimal 500 karakter.")
+			}
+			if subtotal > maxOrderTotal-nextFee {
+				return inventoryInputError("Total harga melebihi batas.")
+			}
+			nextFulfillment := fulfillmentAt
+			if action.FulfillmentAt != nil && *action.FulfillmentAt != fulfillmentAt {
+				candidate := *action.FulfillmentAt
+				if candidate < now.Unix()-60 || candidate > now.AddDate(1, 0, 0).Unix() {
+					return inventoryInputError("Jadwal penerimaan tidak valid.")
+				}
+				nextFulfillment = candidate
+			}
+			if payment == "paid" && nextFee != fee {
+				return orderConflict("Ongkir tidak dapat diubah pada pesanan yang sudah lunas karena mengubah total tagihan.")
+			}
+			var changes []string
+			if nextChannel != channel {
+				changes = append(changes, "penerimaan")
+				if status == "prepared" {
+					status = "keep"
+				}
+			}
+			if nextAddr != address {
+				changes = append(changes, "alamat")
+			}
+			if nextFee != fee {
+				changes = append(changes, "ongkir")
+			}
+			if nextFulfillment != fulfillmentAt {
+				changes = append(changes, "jadwal")
+			}
+			if nextNotes != notes {
+				changes = append(changes, "catatan")
+			}
+			channel, address, fee, notes, fulfillmentAt = nextChannel, nextAddr, nextFee, nextNotes, nextFulfillment
+			if len(changes) > 0 {
+				eventDetail = "Diubah: " + strings.Join(changes, ", ")
+			} else {
+				eventDetail = "Tidak ada perubahan"
+			}
 		default:
 			return inventoryInputError("Aksi pesanan tidak valid.")
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,subtotal=?,updated_at=? WHERE id=?`,
-			status, payment, method, subtotal, now.Unix(), id)
+		_, err = tx.ExecContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=? WHERE id=?`,
+			status, payment, method, channel, address, fee, notes, fulfillmentAt, subtotal, now.Unix(), id)
 		if err != nil {
 			return err
 		}
-		reason := ""
-		if action.Action == "cancel" {
-			reason = strings.TrimSpace(action.Reason)
-			if utf8.RuneCountInString(reason) > 300 {
-				return inventoryInputError("Alasan pembatalan maksimal 300 karakter.")
-			}
-		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(?,?,?,?)",
-			id, action.Action, reason, now.Unix()); err != nil {
+			id, action.Action, eventDetail, now.Unix()); err != nil {
 			return err
 		}
 		receipt.ID = id
