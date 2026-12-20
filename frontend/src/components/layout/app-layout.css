@@ -3,8 +3,8 @@
     scroll-padding-block-end: calc(108px + env(safe-area-inset-bottom, 0px));
   }
 
-  .app-main {
-    margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  .app-screen {
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   }
 
   .app-bottom {
@@ -19,8 +19,7 @@
 
   @media (min-width: 768px) {
     .app-bottom {
-      inset-inline-start: 240px;
-      inset-inline-end: 0;
+      inset-inline-start: calc(240px + env(safe-area-inset-left, 0px));
       max-width: 32rem;
     }
   }
@@ -78,20 +77,21 @@
       animation: app-sheet-exit 200ms ease-in forwards;
     }
 
+    .app-menu-enter,
+    .app-auth-success {
+      animation: app-dissolve 160ms ease-in-out;
+    }
+
     .app-menu-exit {
-      animation: app-menu-exit 160ms ease-in-out forwards;
+      animation: app-fade-out 160ms ease-in-out forwards;
     }
 
     .app-toast-enter {
-      animation: app-toast-enter 220ms ease-out;
+      animation: app-dissolve 200ms ease-out;
     }
 
     .app-toast-exit {
-      animation: app-toast-exit 180ms ease-out forwards;
-    }
-
-    .app-auth-success {
-      animation: app-dissolve 160ms ease-out;
+      animation: app-fade-out 180ms ease-out forwards;
     }
   }
 
@@ -118,17 +118,7 @@
   to { transform: translateY(32px); opacity: 0; }
 }
 
-@keyframes app-menu-exit {
+@keyframes app-fade-out {
   from { opacity: 1; }
   to { opacity: 0; }
-}
-
-@keyframes app-toast-enter {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes app-toast-exit {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 0; transform: translateY(8px); }
 }

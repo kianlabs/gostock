@@ -88,7 +88,7 @@ export function LoginScreen({ initialDelay, notice, onAuthenticated, onLockoutEx
   }
 
   if (lockout.seconds > 0) return <LockedScreen seconds={lockout.seconds} />;
-  return <PinFrame title="Masukkan PIN" subtitle="Buka akses ke GoStock">
+  return <PinFrame title="Masukkan PIN" subtitle="Buka akses ke GoStock" icon={pin.entry.busy ? "checking" : "lock"}>
     <PINKeypad length={pin.entry.length} busy={pin.entry.busy} disabled={pin.entry.busy}
       error={pin.entry.error} notice={pin.entry.length ? undefined : notice} onDelete={pin.backspace}
       onDigit={(digit) => pin.add(digit, (value) => { void submit(value); })} />

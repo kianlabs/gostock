@@ -92,7 +92,7 @@ function App() {
   }
 
   if (route.kind === "models") {
-    if (!status && route.view === "restock") {
+    if (catalog.data && route.view === "restock") {
       return <RestockScreen products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
     }
     const query = searchTerm(route.modelSearch);

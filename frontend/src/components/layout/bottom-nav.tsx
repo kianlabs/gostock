@@ -20,9 +20,9 @@ export interface BottomNavProps {
 
 export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavProps & { admin?: ReactNode }) {
   return (
-    <aside aria-label="Navigasi desktop" className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-border md:bg-card md:px-4 md:py-6">
+    <aside aria-label="Navigasi desktop" className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-border md:bg-card md:px-4 md:py-6 md:overflow-y-auto">
       <div className="mb-8 flex items-center justify-between px-2">
-        <a href="#/beranda" className="app-control rounded-search text-2xl leading-[30px] font-bold tracking-[-1.05px]">gostock.</a>
+        <a href="#/beranda" className="app-control flex min-h-11 items-center rounded-search text-2xl leading-[30px] font-bold tracking-[-1.05px]">gostock.</a>
         {admin}
       </div>
       <nav aria-label="Menu utama" className="grid gap-1">

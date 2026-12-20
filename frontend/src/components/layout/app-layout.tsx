@@ -16,13 +16,13 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!enterFrom) return;
+    if (!enterFrom && document.activeElement !== document.body) return;
     window.scrollTo(0, 0);
     mainRef.current?.focus({ preventScroll: true });
   }, [enterFrom]);
 
   return (
-    <div className="min-h-dvh w-full overflow-x-clip bg-background md:flex">
+    <div className="app-screen min-h-dvh w-full overflow-x-clip bg-background md:flex">
       <a
         href={`#${mainId}`}
         onClick={(event) => {
@@ -41,7 +41,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
           tabIndex={-1}
           data-enter-from={enterFrom}
           className={cn(
-            "app-main mx-auto w-full max-w-md px-4 pt-4 pb-[calc(100px+env(safe-area-inset-bottom,0px))] focus:outline-none md:max-w-5xl md:px-8 md:pt-8 md:pb-24 xl:max-w-6xl",
+            "app-main mx-auto w-full max-w-md px-4 pt-[max(16px,env(safe-area-inset-top,0px))] pb-[calc(100px+env(safe-area-inset-bottom,0px))] focus:outline-none md:max-w-5xl md:px-8 md:pt-8 md:pb-24 xl:max-w-6xl",
             mainClassName,
           )}
         >

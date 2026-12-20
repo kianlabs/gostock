@@ -4,7 +4,7 @@ import { authKey, fetchAdminSession, recordAdminActivity, type AuthSession } fro
 import { Button } from "@/components/ui/button";
 import { AdminContext } from "./auth-context";
 import { LoginScreen, PINChange } from "./pin-flow";
-import { PinFrame, PINResult } from "./pin-screen";
+import { PINDots, PinFrame, PINResult } from "./pin-screen";
 
 type EndReason = "locked" | "logout" | "expired" | "changed";
 type GatePage = "app" | "unlocking" | "change" | "changed";
@@ -22,6 +22,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   });
 
   const clearPrivate = useCallback((reason: EndReason, broadcast = true) => {
+    window.clearTimeout(unlockTimer.current);
     previousAuthenticated.current = false;
     void query.cancelQueries();
     query.removeQueries({ predicate: (entry) => entry.queryKey[0] !== authKey[0] });
@@ -103,7 +104,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (page === "changed") return <PINResult onContinue={() => setPage("app")} />;
   if (page === "unlocking") {
     return <div className="app-auth-success">
-      <PinFrame title="Akses dibuka" subtitle="Membuka GoStock…" icon="success" />
+      <PinFrame title="Akses dibuka" subtitle="Selamat datang di GoStock" icon="success">
+        <div className="pin-interaction">
+          <PINDots length={6} />
+          <p role="status" className="mt-[29px] text-sm text-ready">Membuka GoStock…</p>
+        </div>
+      </PinFrame>
     </div>;
   }
   if (!auth) {

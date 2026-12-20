@@ -23,33 +23,34 @@ const readHash = () => window.location.hash;
 
 function ToastHost() {
   const [toast, setToast] = useState<ToastMessage>();
-  const [closing, setClosing] = useState(false);
+  const [exitMs, setExitMs] = useState(0);
   const autoTimer = useRef<number | undefined>(undefined);
   const exitTimer = useRef<number | undefined>(undefined);
 
-  function dismiss(immediate = false) {
+  function dismiss(duration = 180) {
     window.clearTimeout(autoTimer.current);
     window.clearTimeout(exitTimer.current);
     const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (immediate || reduced) {
-      setClosing(false);
+    if (reduced) {
+      setExitMs(0);
       setToast(undefined);
       return;
     }
-    setClosing(true);
+    setExitMs(duration);
     exitTimer.current = window.setTimeout(() => {
-      setClosing(false);
+      setExitMs(0);
       setToast(undefined);
-    }, 180);
+    }, duration + 100);
   }
 
   useEffect(() => {
     const unsubscribe = subscribeToast((next) => {
       window.clearTimeout(autoTimer.current);
       window.clearTimeout(exitTimer.current);
-      setClosing(false);
+      setExitMs(0);
       setToast(next);
-      autoTimer.current = window.setTimeout(() => dismiss(false), 1400);
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      autoTimer.current = window.setTimeout(() => dismiss(220), reduced ? 1400 : 1600);
     });
     return () => {
       unsubscribe();
@@ -63,24 +64,27 @@ function ToastHost() {
     <>
       <CheckCircle2 aria-hidden="true" className="size-5 shrink-0 text-ready" />
       <span className="min-w-0 flex-1 text-left">
-        <span className="block text-sm font-semibold">{toast.title}</span>
-        {toast.detail && <span className="block text-xs text-muted-foreground">{toast.detail}</span>}
+        <span className="block text-base font-semibold text-ready">{toast.title}</span>
+        {toast.detail && <span className="block text-sm wrap-anywhere text-muted-foreground">{toast.detail}</span>}
       </span>
     </>
   );
 
+  function finishExit() {
+    if (!exitMs) return;
+    window.clearTimeout(exitTimer.current);
+    setExitMs(0);
+    setToast(undefined);
+  }
+
+  const className = `app-control flex min-h-[72px] w-full items-center gap-3 rounded-action-bar border bg-card px-5 py-3 ${exitMs ? "app-toast-exit" : "app-toast-enter"}`;
+  const style = exitMs ? { animationDuration: `${exitMs}ms` } : undefined;
   return (
-    <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-[max(92px,calc(env(safe-area-inset-bottom,0px)+84px))] z-30 mx-auto w-[calc(100%-24px)] max-w-[388px] md:bottom-6 md:inset-x-auto md:right-6">
+    <div key={toast.id} role="status" aria-live="polite" className="fixed inset-x-0 bottom-[max(92px,calc(env(safe-area-inset-bottom,0px)+84px))] z-30 mx-auto w-[calc(100%-24px)] max-w-[388px] md:bottom-6 md:inset-x-auto md:right-6">
       {toast.href ? (
-        <a href={toast.href} onClick={() => dismiss(true)}
-          className={`app-control flex min-h-[72px] w-full items-center gap-3 rounded-[36px] border border-border bg-card px-5 py-3 text-foreground ${closing ? "app-toast-exit" : "app-toast-enter"}`}>
-          {content}
-        </a>
+        <a href={toast.href} onClick={() => dismiss()} className={className} style={style} onAnimationEnd={finishExit}>{content}</a>
       ) : (
-        <button type="button" onClick={() => dismiss(false)}
-          className={`app-control flex min-h-[72px] w-full items-center gap-3 rounded-[36px] border border-border bg-card px-5 py-3 text-foreground ${closing ? "app-toast-exit" : "app-toast-enter"}`}>
-          {content}
-        </button>
+        <button type="button" onClick={() => dismiss()} className={className} style={style} onAnimationEnd={finishExit}>{content}</button>
       )}
     </div>
   );
@@ -103,7 +107,7 @@ export default function WorkspaceApp() {
       break;
     case "pesanan":
       if (section === "catat" || (validId && action === "tambah")) {
-        screen = <QuickOrder key={pathname} params={params} existing={validId ? id : undefined} />;
+        screen = <QuickOrder key={hash} params={params} existing={validId ? id : undefined} />;
       } else if (validId) {
         screen = <OrderDetailScreen key={id} id={id} />;
       } else {

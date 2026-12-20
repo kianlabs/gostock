@@ -1,3 +1,5 @@
+import { useLayoutEffect, useState, type RefObject } from "react";
+
 export { cn } from "cn"
 
 export function replaceHashParams(path: string, values: Record<string, string>) {
@@ -10,4 +12,23 @@ export function replaceHashParams(path: string, values: Record<string, string>) 
   if (window.location.hash !== next) {
     window.history.replaceState(null, "", next);
   }
+}
+
+// Wait for the dialog itself, excluding animations on controls inside it.
+export function useDialogExit(dialog: RefObject<HTMLDialogElement | null>) {
+  const [finish, setFinish] = useState<() => void>();
+
+  useLayoutEffect(() => {
+    if (!finish) return;
+    const animations = dialog.current?.getAnimations() ?? [];
+    let active = true;
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (!active) return;
+      setFinish(undefined);
+      finish();
+    });
+    return () => { active = false; };
+  }, [dialog, finish]);
+
+  return { closing: !!finish, closeAfterExit: (callback: () => void) => setFinish(() => callback) };
 }
