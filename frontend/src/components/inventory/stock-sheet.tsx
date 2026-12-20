@@ -4,9 +4,10 @@ import { Button } from "@/components/ui/button";
 import { cn, useDialogExit } from "@/lib/utils";
 import "./stock-sheet.css";
 
-export function InventorySheet({ title, onClose, dismissible = true, centered = false, children, footer }: {
+export function InventorySheet({ title, onClose, beforeClose, dismissible = true, centered = false, children, footer }: {
   title: string;
   onClose: () => void;
+  beforeClose?: () => boolean;
   dismissible?: boolean;
   centered?: boolean;
   children: ReactNode;
@@ -28,7 +29,7 @@ export function InventorySheet({ title, onClose, dismissible = true, centered = 
   }, []);
 
   function requestClose() {
-    if (dismissible && !closing) closeAfterExit(onClose);
+    if (dismissible && !closing && (beforeClose?.() ?? true)) closeAfterExit(onClose);
   }
 
   return (
