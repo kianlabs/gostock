@@ -103,9 +103,27 @@ func (r *ProductRepository) customer(ctx context.Context, id int) (Customer, err
 	return customer, err
 }
 
-func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input CustomerInput) (Customer, error) {
+func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput) (Customer, error) {
 	var result Customer
 	err := r.transact(ctx, func(tx *sql.Tx) error {
+		if id != 0 {
+			var current CustomerInput
+			if err := tx.QueryRowContext(ctx, "SELECT name, phone, address, notes FROM customers WHERE id=?", id).
+				Scan(&current.Name, &current.Phone, &current.Address, &current.Notes); err != nil {
+				return err
+			}
+			if expected != nil && current != *expected {
+				return fmt.Errorf("%w: data pelanggan berubah. Muat ulang sebelum mengedit.", errInventoryConflict)
+			}
+			// Stored numbers already include the country code (including +81, +82, etc.).
+			if input.Phone == current.Phone {
+				input.Phone = "+" + input.Phone
+			}
+		}
+		input, err := validateCustomer(input)
+		if err != nil {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE phone = ? AND id <> ?)", input.Phone, id).Scan(&exists); err != nil {
 			return err
@@ -177,16 +195,15 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 			}
 			status = http.StatusOK
 		}
-		var input CustomerInput
-		err := readJSON(c, &input)
-		if err == nil {
-			input, err = validateCustomer(input)
+		var request struct {
+			CustomerInput
+			Expected *CustomerInput `json:"expected"`
 		}
-		if err != nil {
+		if err := readJSON(c, &request); err != nil {
 			inventoryError(c, err)
 			return
 		}
-		customer, err := repo.saveCustomer(c.Request.Context(), id, input)
+		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = inventoryNotFoundError("Pelanggan tidak ditemukan.")
 		}

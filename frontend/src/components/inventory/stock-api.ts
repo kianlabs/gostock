@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { generateRequestKey, inventoryRequest, InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, inventoryRequest, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -17,6 +17,7 @@ export interface StockChange {
   variant_id: number;
   quantity: number;
   expected_physical?: number;
+  expected_size: string;
 }
 
 interface StockRequest {
@@ -61,10 +62,6 @@ function newRequestKey() {
   return generateRequestKey();
 }
 
-function isStockConflict(error: unknown) {
-  return error instanceof InventoryRequestError && error.status === 409;
-}
-
 function isAmbiguous(error: unknown) {
   return !!error && (!(error instanceof InventoryRequestError) || error.status === 0 || error.status === 408 || error.status >= 500);
 }
@@ -90,7 +87,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     },
     onError: async (error) => {
       if (!isAmbiguous(error)) lastRequest.current = undefined;
-      if (isStockConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
     onSettled: () => { active.current = false; },
   });
@@ -115,7 +112,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     save,
     retry,
     pending: mutation.isPending,
-    conflict: isStockConflict(mutation.error),
+    conflict: isInventoryConflict(mutation.error),
     uncertain: isAmbiguous(mutation.error),
     error: mutation.error,
     reset: mutation.reset,

@@ -300,6 +300,8 @@ func TestInventoryDoesNotReuseDeletedVariantIDs(t *testing.T) {
 	}
 	stale := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":1}]}`, old.ID)
 	requireInventoryStatus(t, f.json(http.MethodPost, modelPath+"/stock", stale, ""), http.StatusNotFound)
+	staleWithSize := strings.Replace(stale, `"quantity":1`, `"quantity":1,"expected_size":"XL"`, 1)
+	requireInventoryStatus(t, f.json(http.MethodPost, modelPath+"/stock", staleWithSize, ""), http.StatusConflict)
 	if variant := f.model(modelPath).Motifs[0].Variants[1]; variant.Stock != 0 {
 		t.Fatalf("stale mutation changed replacement variant: %+v", variant)
 	}
@@ -425,8 +427,8 @@ func TestInventoryHistoryCursorAndArchivedRecords(t *testing.T) {
 	modelPath := f.createModel()
 	motif := f.createMotif(modelPath, `[{"size":"M","stock":1}]`)
 	variantID := motif.Variants[0].ID
-	for range 32 {
-		f.adjustStock(modelPath, variantID, "barang_masuk", 1, 0)
+	for i := range 32 {
+		f.adjustStock(modelPath, variantID, "barang_masuk", 1, i+1)
 	}
 	f.adjustStock(modelPath, variantID, "koreksi", 0, 33)
 
@@ -563,4 +565,47 @@ func TestInventoryMigrationPreservesExistingData(t *testing.T) {
 		t.Fatalf("integrity check = %q, err = %v", integrity, err)
 	}
 	f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+}
+
+func TestInventoryQuickAdjustmentAndRestockSnapshot(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":3}]`)
+	id := motif.Variants[0].ID
+	path := model + "/stock"
+	post := func(extra, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":2%s}]}`, id, extra)
+		return f.json(http.MethodPost, path, body, key)
+	}
+	// A quick adjustment confirms a final physical count. A restock is a delta.
+	requireInventoryStatus(t, post(`,"expected_physical":3`, "quick"), http.StatusOK)
+	requireInventoryStatus(t, post(`,"expected_physical":3`, "quick"), http.StatusOK)
+	requireInventoryStatus(t, post(`,"expected_physical":3`, "stale"), http.StatusConflict)
+	requireInventoryStatus(t, post(`,"expected_size":"XL"`, "renamed"), http.StatusConflict)
+	requireInventoryStatus(t, post(`,"expected_size":"M"`, "delta"), http.StatusOK)
+	if got := f.model(model).Motifs[0].Variants[0].Stock; got != 7 {
+		t.Fatalf("stock after two arrivals = %d, want 7", got)
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='barang_masuk'", 2)
+}
+
+func TestInventoryStaleCatalogEdits(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":3}]`)
+	motifPath := fmt.Sprintf("%s/motifs/%d", model, motif.ID)
+	variantPath := fmt.Sprintf("%s/variants/%d", motifPath, motif.Variants[0].ID)
+	for _, edit := range []struct{ path, body string }{
+		{model, fmt.Sprintf(`{"name":"Model baru","price":90000,"expected":{"name":%q,"price":71000}}`, f.model(model).Name)},
+		{motifPath, fmt.Sprintf(`{"name":"Motif baru","expected":{"name":%q,"image_url":""}}`, motif.Name)},
+		{variantPath, `{"size":"M","price":91000,"expected":{"size":"M","price":90000,"uses_default_price":true}}`},
+	} {
+		requireInventoryStatus(t, f.json(http.MethodPatch, edit.path, edit.body, ""), http.StatusOK, http.StatusNoContent)
+		requireInventoryStatus(t, f.json(http.MethodPatch, edit.path, edit.body, ""), http.StatusConflict)
+	}
+	if _, err := f.db.Exec("UPDATE variants SET reserved=1 WHERE id=?", motif.Variants[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	requireInventoryStatus(t, f.json(http.MethodPatch, variantPath, `{"size":"XL","price":91000}`, ""), http.StatusConflict)
+	requireInventoryStatus(t, f.json(http.MethodPatch, variantPath, `{"size":"M","price":93000}`, ""), http.StatusOK)
 }

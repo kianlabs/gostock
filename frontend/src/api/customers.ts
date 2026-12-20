@@ -21,10 +21,11 @@ export function fetchCustomer(id: number, signal?: AbortSignal) {
   return inventoryRequest<Customer>(`/api/customers/${id}`, { signal });
 }
 
-export function saveCustomer(input: CustomerInput, id?: number) {
+export function saveCustomer(input: CustomerInput, expected?: Customer) {
+  const id = expected?.id;
   return inventoryRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
     method: id ? "PATCH" : "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, expected }),
   });
 }

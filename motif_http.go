@@ -117,7 +117,8 @@ func (h inventoryHTTP) updateMotif(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Name *string `json:"name"`
+		Name     *string          `json:"name"`
+		Expected *catalogSnapshot `json:"expected"`
 	}
 	photos, err := readInventoryForm(c, &input, 1)
 	if err != nil {
@@ -130,7 +131,7 @@ func (h inventoryHTTP) updateMotif(c *gin.Context) {
 	}
 	name, err := inventoryName(*input.Name)
 	if err == nil {
-		err = h.repo.UpdateMotif(c.Request.Context(), productID, motifID, name, photos[0])
+		err = h.repo.UpdateMotif(c.Request.Context(), productID, motifID, name, photos[0], input.Expected)
 	}
 	sendInventoryNoContent(c, err)
 }

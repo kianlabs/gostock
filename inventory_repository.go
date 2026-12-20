@@ -114,9 +114,17 @@ func (r *ProductRepository) CreateProductWithPhoto(ctx context.Context, input Cr
 func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input CreateProductRequest, photo *inventoryPhoto) error {
 	return r.transact(ctx, func(tx *sql.Tx) error {
 		var previous sql.NullString
-		err := tx.QueryRowContext(ctx, "SELECT photo_id FROM products WHERE id = ? AND archived_at IS NULL", id).Scan(&previous)
+		var current catalogSnapshot
+		err := tx.QueryRowContext(ctx, "SELECT name, price, photo_id FROM products WHERE id = ? AND archived_at IS NULL", id).
+			Scan(&current.Name, &current.Price, &previous)
 		if err != nil {
 			return err
+		}
+		if previous.Valid {
+			current.ImageURL = "/api/photos/" + previous.String + "?thumbnail=1"
+		}
+		if input.Expected != nil && *input.Expected != current {
+			return fmt.Errorf("%w: periksa kembali nama, harga dan foto model", errInventoryConflict)
 		}
 		photoID, err := storePhoto(ctx, tx, photo)
 		if err != nil {

@@ -25,6 +25,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   onSaved: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const [reloadError, setReloadError] = useState(false);
   const [baseline, setBaseline] = useState(motif.variants);
   const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
   const [reason, setReason] = useState<StockReason>(initialDelta < 0 ? "koreksi" : "barang_masuk");
@@ -33,9 +34,18 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
 
   async function reload() {
-    await queryClient.refetchQueries({ queryKey: productsQueryKey });
-    const latest = queryClient.getQueryData<Product[]>(productsQueryKey)
-      ?.find((item) => item.id === product.id)?.motifs.find((item) => item.id === motif.id) ?? motif;
+    // A conflict already triggers a catalog refresh. Only retry a failed refresh.
+    const previous = queryClient.getQueryState(productsQueryKey);
+    if (previous?.status !== "success" || previous.isInvalidated) {
+      await queryClient.refetchQueries({ queryKey: productsQueryKey });
+    }
+    const catalog = queryClient.getQueryState<Product[]>(productsQueryKey);
+    const latest = catalog?.data?.find((item) => item.id === product.id)?.motifs.find((item) => item.id === motif.id);
+    if (!latest || catalog?.status !== "success" || catalog.isInvalidated) {
+      setReloadError(true);
+      return;
+    }
+    setReloadError(false);
     setBaseline(latest.variants);
     setDraft(initialDraft(latest, 0));
     mutation.reset();
@@ -81,11 +91,12 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
           <output className="text-lg font-semibold tabular-nums text-foreground">{error ? "—" : catalogNumber.format(total)}</output>
         </div>
         {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+        {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
         <div className="mt-6 grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={onClose}>Batal</Button>
           {mutation.conflict ? (
-            <Button type="button" className="h-11 rounded-full" onClick={reload}>Muat ulang stok</Button>
+            <Button type="button" className="h-11 rounded-full" onClick={(event) => { event.preventDefault(); void reload(); }}>Muat ulang stok</Button>
           ) : (
             <Button type="submit" className="h-11 rounded-full" disabled={mutation.pending || (!mutation.uncertain && (!!error || !changes.length))}>
               {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Simpan perubahan"}
@@ -126,6 +137,7 @@ function prepareStockAdjustment(variants: readonly Variant[], draft: Record<numb
       variant_id: variant.id,
       quantity: reason === "barang_masuk" ? delta : quantity,
       expected_physical: variant.stock,
+      expected_size: variant.size,
     });
   }
   return { changes, total };

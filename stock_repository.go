@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -74,8 +75,18 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 	err := tx.QueryRowContext(ctx, `SELECT v.size, v.stock, v.reserved FROM variants v
 		JOIN motifs m ON m.id = v.motif_id WHERE v.id = ? AND m.product_id = ? AND m.archived_at IS NULL`,
 		change.VariantID, productID).Scan(&before.Size, &before.Stock, &before.Reserved)
+	if errors.Is(err, sql.ErrNoRows) && change.ExpectedSize != "" {
+		return false, fmt.Errorf("%w: ukuran tidak lagi tersedia", errInventoryConflict)
+	}
 	if err != nil {
 		return false, err
+	}
+	if change.ExpectedSize != "" && change.ExpectedSize != before.Size {
+		return false, fmt.Errorf("%w: periksa kembali ukuran", errInventoryConflict)
+	}
+	// Quick adjustment confirms a physical count, while bulk restock sends only a delta.
+	if change.Expected != nil && *change.Expected != before.Stock {
+		return false, fmt.Errorf("%w: muat ulang stok fisik", errInventoryConflict)
 	}
 	after := *change.Quantity
 	if reason == "barang_masuk" {
@@ -83,8 +94,6 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 			return false, inventoryInputError("Stok fisik melebihi batas.")
 		}
 		after += before.Stock
-	} else if *change.Expected != before.Stock {
-		return false, fmt.Errorf("%w: muat ulang stok fisik", errInventoryConflict)
 	}
 	if after < before.Reserved {
 		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", errInventoryConflict, before.Size)

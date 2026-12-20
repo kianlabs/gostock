@@ -74,3 +74,24 @@ func TestMVPCustomerLifecycleAndPhoneDuplicates(t *testing.T) {
 		t.Fatalf("unexpected 400 message for customer: %s", invalid.Body.String())
 	}
 }
+
+func TestCustomerStaleEditAndInternationalPhone(t *testing.T) {
+	f := newInventoryFixture(t)
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Contoh", Phone: "+81 90 1234 5678"})
+	path := fmt.Sprintf("/api/customers/%d", customer.ID)
+	patch := func(notes string) *httptest.ResponseRecorder {
+		return sendMVP(t, f, http.MethodPatch, path, "", map[string]any{
+			"name": customer.Name, "notes": notes, "phone": customer.Phone, "expected": customer.CustomerInput,
+		})
+	}
+	first := patch("Catatan baru")
+	requireInventoryStatus(t, first, http.StatusOK)
+	if got := decodeInventoryResponse[Customer](t, first).Phone; got != customer.Phone {
+		t.Fatalf("unchanged international number became %q", got)
+	}
+	requireInventoryStatus(t, patch("Catatan lama"), http.StatusConflict)
+	stored := decodeInventoryResponse[Customer](t, f.json(http.MethodGet, path, "", ""))
+	if stored.Notes != "Catatan baru" {
+		t.Fatalf("stale edit changed record: %+v", stored)
+	}
+}

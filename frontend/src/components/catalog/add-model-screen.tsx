@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
-import { InventoryRequestError, inventoryRequest } from "@/api/inventory";
+import { InventoryRequestError, inventoryRequest, isInventoryConflict } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
@@ -23,6 +23,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
   const nameRef = useRef<HTMLInputElement>(null);
   const priceRef = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const [baseline] = useState(() => product && ({ name: product.name, price: product.price, image_url: product.image_url }));
   const [name, setName] = useState(product?.name ?? "");
   const [price, setPrice] = useState(product ? String(product.price) : "");
   const [photo, setPhoto] = useState<File>();
@@ -31,7 +32,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
   const mutation = useMutation({
     mutationFn: async (input: ProductInput) => {
       if (!product) return createProduct(input);
-      await inventoryRequest(`/api/products/${product.id}`, { method: "PATCH", ...productForm(input) });
+      await inventoryRequest(`/api/products/${product.id}`, { method: "PATCH", ...productForm(input, baseline) });
       return { ...product, name: input.name, price: input.price };
     },
     retry: false,
@@ -40,9 +41,10 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     onSettled: () => { submitting.current = false; },
   });
   const knownFailure = mutation.error instanceof ProductValidationError ||
-    (mutation.error instanceof InventoryRequestError && mutation.error.status >= 400 && mutation.error.status < 500);
+    (mutation.error instanceof InventoryRequestError && mutation.error.status >= 400 && mutation.error.status < 500 && mutation.error.status !== 408);
   const uncertain = mutation.isError && !knownFailure;
-  const locked = mutation.isPending || uncertain;
+  const conflict = isInventoryConflict(mutation.error);
+  const locked = mutation.isPending || uncertain || conflict;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,7 +72,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
       mainClassName="px-5 pt-[max(20px,env(safe-area-inset-top,0px))]"
       footer={
         <div className="app-bottom bottom-[max(30px,env(safe-area-inset-bottom,0px))] px-5">
-          {uncertain ? (
+          {uncertain || conflict ? (
             <Button type="button" className="h-[52px] w-full rounded-(--radius-action) text-base font-semibold" onClick={onCheckCatalog}>
               Periksa katalog
             </Button>
@@ -109,7 +111,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
         <label className="block space-y-2 text-muted-foreground">
           <span>{product?.image_url ? "Ganti foto promosi model" : "Foto promosi model (opsional)"}</span>
           <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" disabled={locked}
-            className="block min-h-11 w-full text-sm file:mr-2 file:min-h-11 file:rounded-full file:bg-secondary file:px-3 file:text-foreground"
+            className="block min-h-11 w-full text-base file:mr-2 file:min-h-11 file:rounded-full file:bg-secondary file:px-3 file:text-foreground"
             onChange={(event) => setPhoto(event.currentTarget.files?.[0])} />
           <span className="block text-xs">JPEG atau PNG, maksimal 5 MiB.</span>
         </label>

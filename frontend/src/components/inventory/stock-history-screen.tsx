@@ -6,7 +6,6 @@ import { CatalogBackButton, CatalogState } from "@/components/catalog/catalog-ui
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
-import { replaceHashParams } from "@/lib/utils";
 import type { Motif, Product } from "@/types/product";
 import { fetchStockHistory, stockHistoryQueryKey, stockReasons, type StockMovement } from "./stock-api";
 import { StockMotifHeader } from "./stock-controls";
@@ -22,7 +21,7 @@ const filters = [
 type HistoryFilter = (typeof filters)[number]["id"];
 
 const movementDate = new Intl.DateTimeFormat("id-ID", {
-  day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  timeZone: "Asia/Jakarta", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
 });
 
 export function StockHistoryScreen({ product, motif, backLink }: {
@@ -36,8 +35,12 @@ export function StockHistoryScreen({ product, motif, backLink }: {
   });
   const serverType = filters.find((item) => item.id === filter)?.query ?? "";
   useEffect(() => {
-    const path = window.location.hash.slice(1).split("?")[0] || "/stok";
-    replaceHashParams(path, { type: serverType });
+    const [path, query] = window.location.hash.split("?");
+    const params = new URLSearchParams(query);
+    if (params.get("aksi") !== "history") return;
+    if (serverType) params.set("type", serverType);
+    else params.delete("type");
+    window.history.replaceState(window.history.state, "", `${path}?${params}`);
   }, [serverType]);
   const history = useInfiniteQuery({
     queryKey: stockHistoryQueryKey(product.id, motif.id, serverType),
@@ -104,7 +107,7 @@ function HistoryRow({ movement }: { movement: StockMovement }) {
           <h2 className="font-semibold">{reason}</h2>
           <p className={`text-sm font-semibold tabular-nums ${tone}`}>{physicalDelta ? signedQuantity(physicalDelta) : `${signedQuantity(reservedDelta)} keep`}</p>
         </div>
-        {!Number.isNaN(date.getTime()) && <time dateTime={movement.created_at} className="text-sm text-muted-foreground">{movementDate.format(date)}</time>}
+        {!Number.isNaN(date.getTime()) && <time dateTime={movement.created_at} className="text-sm text-muted-foreground">{movementDate.format(date)} WIB</time>}
         <p className="text-xs leading-5 tabular-nums text-muted-foreground">
           Ukuran {movement.size} · Fisik {catalogNumber.format(movement.physical_before)} → {catalogNumber.format(movement.physical_after)} pcs
           {" · "}Keep {catalogNumber.format(movement.reserved_before)} → {catalogNumber.format(movement.reserved_after)}

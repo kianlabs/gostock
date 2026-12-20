@@ -14,7 +14,7 @@ import { InventorySheet } from "./stock-sheet";
 
 type RestockFilter = "all" | "unfilled" | "out";
 type RestockMode = "Ringkas" | "Detail";
-type RestockDraft = Record<number, string>;
+type RestockDraft = Record<number, { size: string; value: string }>;
 
 interface RestockScreenProps {
   products: readonly Product[];
@@ -55,6 +55,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<RestockMode>("Detail");
   const [filter, setFilter] = useState<RestockFilter>("all");
+  const [unfilled, setUnfilled] = useState<Set<number>>();
   const [sheet, setSheet] = useState<"fill" | "confirm">();
   const [counted, setCounted] = useState(false);
   const formId = useId();
@@ -63,27 +64,36 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
     motif,
     summary: summarizeStock(motif),
     changes: motif.variants.flatMap((variant) => {
-      const quantity = quantityValue(draft[variant.id] ?? "0");
-      return quantity && quantity <= maxStock - variant.stock ? [{ variant_id: variant.id, quantity }] : [];
+      const quantity = quantityValue(draft[variant.id]?.value ?? "0");
+      return quantity && quantity <= maxStock - variant.stock ? [{ variant_id: variant.id, quantity, expected_size: variant.size }] : [];
     }),
   }));
   const changes = entries.flatMap((entry) => entry.changes);
   const filled = entries.filter((entry) => entry.changes.length > 0);
   const total = changes.reduce((sum, change) => sum + change.quantity, 0);
-  const invalid = product.motifs.some(({ variants }) => variants.some((variant) => !isRestockQuantityValid(draft, variant)));
+  const sizes = new Map(product.motifs.flatMap(({ variants }) => variants.map(({ id, size }) => [id, size] as const)));
+  const stale = Object.entries(draft).filter(([id, entry]) => sizes.get(Number(id)) !== entry.size);
+  const invalid = stale.length > 0 || product.motifs.some(({ variants }) => variants.some((variant) => !isRestockQuantityValid(draft, variant)));
   const query = search.trim().toLocaleLowerCase("id-ID");
-  const visible = entries.filter(({ motif, summary, changes }) => motif.name.toLocaleLowerCase("id-ID").includes(query) &&
-    (filter === "all" || (filter === "unfilled" ? changes.length === 0 : summary.ready === 0)));
+  const visible = entries.filter(({ motif, summary }) => motif.name.toLocaleLowerCase("id-ID").includes(query) &&
+    (filter === "all" || (filter === "unfilled" ? unfilled?.has(motif.id) : summary.ready === 0)));
   const maxReached = changes.length > maxStockChanges;
 
-  function setNumber(id: number, number: string) {
-    setDraft((previous) => ({ ...previous, [id]: number }));
+  function setNumbers(values: Record<number, string>) {
+    const next = { ...draft };
+    for (const [key, value] of Object.entries(values)) {
+      const id = Number(key);
+      const size = sizes.get(id);
+      if (size) next[id] = { size, value };
+    }
+    setDraft(next);
     mutation.reset();
   }
 
   function closeSheet() {
     setSheet(undefined);
     setCounted(false);
+    if (mutation.conflict) mutation.reset();
   }
 
   return (
@@ -105,7 +115,11 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
       </div>
       <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label="Filter restock">
         {([{ value: "all", label: `Semua (${entries.length})` }, { value: "unfilled", label: "Belum diisi" }, { value: "out", label: "Stok habis" }] as const).map(({ value, label }) => (
-          <Button type="button" key={value} variant={filter === value ? "default" : "secondary"} aria-pressed={filter === value} className="h-11 rounded-search text-xs" onClick={() => setFilter(value)}>{label}</Button>
+          <Button type="button" key={value} variant={filter === value ? "default" : "secondary"} aria-pressed={filter === value} className="h-11 rounded-search text-xs" onClick={() => {
+            // Keep rows mounted while typing a multi-digit quantity.
+            if (value === "unfilled") setUnfilled(new Set(entries.filter((item) => !item.changes.length).map((item) => item.motif.id)));
+            setFilter(value);
+          }}>{label}</Button>
         ))}
       </div>
       {visible.length ? (
@@ -119,14 +133,21 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
               </div>
               <ul className={cn("mt-3 text-sm", mode === "Detail" ? "divide-y divide-border border-t border-border" : "rounded-search bg-card px-2")}>
                 {motif.variants.map((variant) => (
-                  <RestockVariant key={variant.id} motifName={motif.name} variant={variant} mode={mode} draft={draft} locked={mutation.uncertain} onChange={(value) => setNumber(variant.id, value)} />
+                  <RestockVariant key={variant.id} motifName={motif.name} variant={variant} mode={mode} draft={draft} locked={mutation.uncertain} onChange={(value) => setNumbers({ [variant.id]: value })} />
                 ))}
               </ul>
             </li>
           ))}
         </ul>
       ) : <div className="mt-4"><CatalogState status={{ kind: "empty", message: entries.length ? "Motif tidak ditemukan pada filter ini." : "Belum ada motif untuk direstock." }} /></div>}
-      {(invalid || maxReached) && <p role="alert" className="mt-4 text-sm text-destructive">
+      {stale.length > 0 ? <div role="alert" className="mt-4 text-sm text-destructive">
+        Ukuran berubah atau dihapus. Periksa lagi tambahan untuk {stale.map(([, entry]) => entry.size).join(", ")}.
+        <Button type="button" className="mt-2 h-11 w-full rounded-full" disabled={mutation.uncertain} onClick={() => {
+          const next = { ...draft };
+          for (const [id] of stale) delete next[Number(id)];
+          setDraft(next);
+        }}>Kosongkan isian ukuran yang berubah</Button>
+      </div> : (invalid || maxReached) && <p role="alert" className="mt-4 text-sm text-destructive">
         {maxReached ? `Maksimal ${maxStockChanges} ukuran per restock.` : "Tambahan stok harus berupa bilangan bulat yang memenuhi batas fisik."}
       </p>}
       <div className="app-bottom">
@@ -139,11 +160,12 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
         </div>
       </div>
       {sheet === "fill" && <RestockFillSheet motifs={visible.map(({ motif }) => motif)} onClose={closeSheet} onApply={(next) => {
-        setDraft((previous) => ({ ...previous, ...next }));
+        setNumbers(next);
         closeSheet();
       }} />}
       {sheet === "confirm" && (
         <InventorySheet title="Konfirmasi restock" onClose={closeSheet} dismissible={!mutation.pending} footer={
+          mutation.conflict ? <Button type="button" className="h-11 w-full rounded-full" onClick={closeSheet}>Periksa stok terbaru</Button> :
           <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || (!mutation.uncertain && (!counted || invalid || maxReached))}>
             {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Terapkan restock"}
           </Button>
@@ -151,12 +173,13 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
           <form id={formId} className="mt-2 space-y-3" aria-busy={mutation.pending} onSubmit={(event) => {
             event.preventDefault();
             if (mutation.uncertain) mutation.retry();
-            else if (counted && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
+            else if (!mutation.conflict && counted && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
           }}>
+            {invalid && <p role="alert" className="text-sm text-destructive">Stok atau ukuran berubah. Tutup dan periksa kembali isian.</p>}
             <ul className="divide-y divide-border rounded-search border border-border bg-background px-3">
               {filled.map(({ motif, changes }) => (
                 <li key={motif.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-                  <span>{motif.name}</span><span className="font-semibold text-ready">+{catalogNumber.format(changes.reduce((sum, change) => sum + change.quantity, 0))} pcs</span>
+                  <span className="wrap-anywhere">{motif.name} · {changes.map((entry) => `${entry.expected_size} +${entry.quantity}`).join(", ")}</span><span className="font-semibold text-ready">+{catalogNumber.format(changes.reduce((sum, change) => sum + change.quantity, 0))} pcs</span>
                 </li>
               ))}
             </ul>
@@ -174,7 +197,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
 }
 
 function isRestockQuantityValid(draft: RestockDraft, variant: Variant) {
-  const amount = quantityValue(draft[variant.id] ?? "0");
+  const amount = quantityValue(draft[variant.id]?.value ?? "0");
   return amount !== undefined && (amount === 0 || amount <= maxStock - variant.stock);
 }
 
@@ -186,7 +209,7 @@ function RestockVariant({ motifName, variant, mode, draft, locked, onChange }: {
   locked: boolean;
   onChange: (value: string) => void;
 }) {
-  const value = draft[variant.id] ?? "0";
+  const value = draft[variant.id]?.value ?? "0";
   const amount = quantityValue(value);
   const valid = isRestockQuantityValid(draft, variant);
   return (

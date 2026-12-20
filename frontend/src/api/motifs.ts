@@ -31,14 +31,14 @@ export function createMotifs(productId: number, motifs: NewMotif[], key: string)
   });
 }
 
-export function updateMotif(productId: number, motifId: number, name: string, photo?: File) {
+export function updateMotif(productId: number, motifId: number, name: string, expected: Pick<Motif, "name" | "image_url">, photo?: File) {
   const body = new FormData();
-  body.set("data", JSON.stringify({ name }));
+  body.set("data", JSON.stringify({ name, expected }));
   if (photo) body.set("photo_0", photo);
   return inventoryRequest(motifPath(productId, motifId), { method: "PATCH", body });
 }
 
-export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number }, variantId?: number) {
+export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Variant }, variantId?: number) {
   const path = `${motifPath(productId, motifId)}/variants`;
   return inventoryRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
     method: variantId === undefined ? "POST" : "PATCH",

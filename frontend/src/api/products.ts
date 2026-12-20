@@ -15,16 +15,17 @@ export interface ProductInput {
   photo?: File;
 }
 
-export function productForm({ name, price, photo }: ProductInput): Pick<RequestInit, "body" | "headers"> {
+export function productForm({ name, price, photo }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
+  const data = JSON.stringify({ name, price, expected });
   if (photo) {
     const body = new FormData();
-    body.set("data", JSON.stringify({ name, price }));
+    body.set("data", data);
     body.set("photo_0", photo);
     return { body };
   }
   return {
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, price }),
+    body: data,
   };
 }
 

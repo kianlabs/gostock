@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { customerKey, fetchCustomer, fetchCustomers } from "@/api/customers";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Feedback, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { actionClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { CustomerOrders } from "@/components/orders/orders-screen";
 import { emitToast } from "@/lib/toast";
@@ -24,8 +24,9 @@ export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edi
     <ScreenHeader title={mode === "new" ? "Tambah pelanggan" : mode === "edit" ? "Edit pelanggan" : "Detail pelanggan"} back={back}
       action={customer && !mode && <Button variant="secondary" className={actionClass} nativeButton={false}
         render={<a href={`#/pelanggan/${id}/edit`} />}>Edit</Button>} />
+    {record.error && <CatalogState status={{ kind: "error", message: record.error.message, onRetry: () => void record.refetch() }} />}
     {mode === "new" ? <CustomerForm fixedSubmit onSaved={(saved) => { emitToast({ title: "Pelanggan ditambahkan", detail: saved.name }); window.location.hash = `/pelanggan/${saved.id}`; }} />
-      : record.error ? <Feedback error={record.error} />
+      : record.error && !customer ? null
       : !customer ? <CatalogState status={{ kind: "loading" }} />
       : mode === "edit" ? <CustomerForm fixedSubmit key={id} customer={customer} onSaved={(saved) => { emitToast({ title: "Pelanggan diperbarui", detail: saved.name }); window.location.hash = `/pelanggan/${id}`; }} />
       : <div className="grid gap-4">

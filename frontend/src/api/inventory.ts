@@ -8,6 +8,10 @@ export class InventoryRequestError extends Error {
   }
 }
 
+export function isInventoryConflict(error: unknown) {
+  return error instanceof InventoryRequestError && error.status === 409;
+}
+
 export function combineSignals(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
   if (!signal) return timeout;
