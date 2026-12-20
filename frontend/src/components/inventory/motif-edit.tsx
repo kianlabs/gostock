@@ -1,3 +1,4 @@
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
@@ -26,6 +27,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
   const file = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const queryClient = useQueryClient();
+  const releaseDraft = useDraftGuard(name !== baseline.name || !!photo);
   const save = useMutation({
     mutationFn: () => updateMotif(product.id, motif.id, name, baseline, photo),
     networkMode: "always",
@@ -34,7 +36,6 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
-      onSaved("Motif berhasil diperbarui.");
     },
   });
 
@@ -43,7 +44,10 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
     event.preventDefault();
     if (busy.current || photoError || conflict) return;
     busy.current = true;
-    save.mutate(undefined, { onSettled: () => { busy.current = false; } });
+    save.mutate(undefined, {
+      onSuccess: () => { releaseDraft(); onSaved("Motif berhasil diperbarui."); },
+      onSettled: () => { busy.current = false; },
+    });
   }
 
   return <AppLayout enterFrom="right" footer={
@@ -133,9 +137,10 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   const [deleting, setDeleting] = useState(false);
   const busy = useRef(false);
   const queryClient = useQueryClient();
+  useDraftGuard(size !== (variant?.size ?? "") || !!stock || price !== (variant && !variant.uses_default_price ? String(variant.price) : ""));
   const mutation = useMutation({
     mutationFn: async (action: "save" | "delete") => {
-      if (action === "delete" && variant) return deleteMotifVariant(product.id, motif.id, variant.id);
+      if (action === "delete" && variant) return deleteMotifVariant(product.id, motif.id, variant);
       await saveMotifVariant(product.id, motif.id, {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,

@@ -58,3 +58,8 @@ export function readMotifDraft(draft: MotifDraft, batchPrice: number | null) {
   if (stock === 0) error ??= "Isi minimal 1 pcs stok fisik untuk motif baru.";
   return { variants, stock, error };
 }
+
+export function hasRemovedInput(row: MotifDraft, sizes: string[]) {
+  return row.variants.some((variant) =>
+    (variant.stock !== "" || variant.price !== "") && !sizes.some((size) => sameSize(size, variant.size)));
+}

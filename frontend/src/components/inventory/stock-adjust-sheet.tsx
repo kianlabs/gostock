@@ -1,3 +1,4 @@
+import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { productsQueryKey } from "@/api/products";
@@ -33,6 +34,8 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;
   const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
 
+  useDraftGuard(baseline.some((variant) => draft[variant.id] !== String(variant.stock)));
+
   async function reload() {
     // A conflict already triggers a catalog refresh. Only retry a failed refresh.
     const previous = queryClient.getQueryState(productsQueryKey);
@@ -52,7 +55,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   }
 
   return (
-    <InventorySheet title="Atur stok" onClose={onClose} dismissible={!mutation.pending}>
+    <InventorySheet title="Atur stok" onClose={onClose} beforeClose={confirmDiscardDraft} dismissible={!mutation.pending}>
       <form className="mt-7" aria-busy={mutation.pending} onSubmit={(event) => {
         event.preventDefault();
         if (mutation.uncertain) mutation.retry();

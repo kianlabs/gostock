@@ -5,22 +5,27 @@ import { cn } from "@/lib/utils";
 import type { MotifDraft, VariantDraft } from "./motif-draft";
 import { motifInputClass, MotifPoster, PhysicalInput } from "./motif-fields";
 
-export function MotifCreateRow({ row, index, physical, error, price, mode, onChange, onSizes, onRemove }: {
+type RowProps = {
   row: MotifDraft;
-  index: number;
-  physical: number;
   error?: string;
   price: number;
-  mode: "single" | "summary" | "detail";
   onChange: (next: MotifDraft) => void;
+} & ({ mode: "single" } | {
+  mode: "summary" | "detail";
+  index: number;
+  physical: number;
   onSizes: () => void;
   onRemove: () => void;
-}) {
-  const label = `Motif ${index + 1}`;
+});
+
+export function MotifCreateRow(props: RowProps) {
+  const { row, error, price, mode, onChange } = props;
+  const label = `Motif ${mode === "single" ? 1 : props.index + 1}`;
   const updateVariant = (variant: VariantDraft, change: Partial<VariantDraft>) => {
     onChange({ ...row, variants: row.variants.map((current) => current === variant ? { ...current, ...change } : current) });
   };
   if (mode === "summary") {
+    const { index, physical, onSizes } = props;
     return <article className="border-b px-3 py-3.5 last:border-b-0" aria-label={label}>
       <div className="flex items-center gap-2">
         <MotifPoster file={row.photo} className="h-[60px] w-10" />
@@ -48,20 +53,25 @@ export function MotifCreateRow({ row, index, physical, error, price, mode, onCha
       <header className="flex items-center gap-2 px-3 pb-2">
         <MotifPoster file={row.photo} className="h-[72px] w-12" />
         <div className="min-w-0 flex-1">
-          <input aria-label={`Nama ${label} (opsional)`} value={row.name} maxLength={120} placeholder={`Foto ${index + 1}`}
+          <input aria-label={`Nama ${label} (opsional)`} value={row.name} maxLength={120} placeholder={`Foto ${props.index + 1}`}
             className="h-11 w-full rounded-search text-base font-semibold placeholder:text-foreground focus-visible:bg-secondary focus-visible:px-2 focus-visible:outline-2 focus-visible:outline-ring"
             onChange={(event) => onChange({ ...row, name: event.target.value })} />
-          <p className={cn("text-sm", error ? "text-keep" : "text-ready")}>{physical} pcs stok fisik</p>
+          <p className={cn("text-sm", error ? "text-keep" : "text-ready")}>{props.physical} pcs stok fisik</p>
           {row.variants.length > 0 && <p className={cn("wrap-anywhere text-xs", row.customSizes ? "text-info" : "text-muted-foreground")}>
             {row.customSizes ? "Ukuran khusus" : "Ukuran bawaan"} · {row.variants.map(({ size }) => size).join(", ")}
           </p>}
         </div>
-        <Button type="button" variant="outline" onClick={onSizes} className="h-11"
+        <Button type="button" variant="outline" onClick={props.onSizes} className="h-11"
           aria-label={`Ukuran ${label}`}><SlidersHorizontal aria-hidden="true" />Ukuran</Button>
-        <Button type="button" variant="outline" size="icon" onClick={onRemove} className="size-11 rounded-full"
+        <Button type="button" variant="outline" size="icon" onClick={props.onRemove} className="size-11 rounded-full"
           aria-label={`Hapus ${label} dari batch`}><Trash2 aria-hidden="true" /></Button>
       </header>
     </>}
+    {mode === "single" && !!row.variants.length && (
+      <div className="grid grid-cols-[minmax(45px,.45fr)_1fr_1fr] gap-2 px-3 py-2 text-xs text-muted-foreground">
+        <span>Ukuran</span><span>Stok (pcs)</span><span>Harga (Rp)</span>
+      </div>
+    )}
     {row.variants.map((variant) => <div key={variant.size}
       className={cn("grid items-center gap-2 px-3 py-3 text-sm border-t", detail
         ? "grid-cols-[minmax(35px,1fr)_minmax(134px,1.4fr)_minmax(66px,1fr)] max-[359px]:grid-cols-[minmax(34px,1fr)_minmax(134px,2fr)_minmax(56px,1fr)]"
@@ -73,6 +83,6 @@ export function MotifCreateRow({ row, index, physical, error, price, mode, onCha
         className={cn(motifInputClass, detail && "border-border bg-background px-2 text-right tabular-nums")}
         placeholder={formatRupiah(price).replace(/^Rp\s*/, "")} onChange={(event) => updateVariant(variant, { price: event.target.value })} />
     </div>)}
-    {error && <p className="px-3 py-2 text-sm text-keep">{error}</p>}
+    {error && <p role="alert" className="px-3 py-2 text-sm text-keep">{error}</p>}
   </article>;
 }

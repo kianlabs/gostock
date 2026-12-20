@@ -1,17 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, InventoryRequestError } from "@/api/inventory";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
-import { generateRequestKey } from "@/api/inventory";
+import { useDraftGuard } from "@/lib/use-draft-guard";
+import { SingleMotifFields } from "./single-motif-fields";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types/product";
-import { applySizes, inventoryInteger, maxPhotosPerBatch, readMotifDraft, type MotifDraft } from "./motif-draft";
-import { motifActionClass, motifInputClass, MotifPoster, MotifSizePicker, SizeChips } from "./motif-fields";
+import { applySizes, hasRemovedInput, inventoryInteger, maxPhotosPerBatch, readMotifDraft, type MotifDraft } from "./motif-draft";
+import { motifActionClass, motifInputClass, MotifPoster, MotifSizePicker } from "./motif-fields";
 import { MotifCreateRow } from "./motif-create-rows";
 import { MotifMassFill } from "./motif-mass-fill";
 import { InventorySheet } from "./stock-sheet";
@@ -27,6 +28,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
 }) {
   const [rows, setRows] = useState<MotifDraft[]>(() => bulk ? [] : [{ id: 0, name: "", variants: [], customSizes: false }]);
   const [sizes, setSizes] = useState<string[]>([]);
+  const [modelPhoto, setModelPhoto] = useState<string>();
   const [batchPrice, setBatchPrice] = useState("");
   const [view, setView] = useState<"summary" | "detail">("detail");
   const [incompleteOnly, setIncompleteOnly] = useState<Set<number>>();
@@ -44,6 +46,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const states = rows.map((row) => readMotifDraft(row, price ?? null));
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
+  const dirty = !!batchPrice || !!modelPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
+  const releaseDraft = useDraftGuard(dirty);
   const title = bulk ? "Tambah banyak motif" : "Tambah motif";
   const preview = useMutation({
     mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
@@ -52,10 +56,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const save = useMutation({
     mutationFn: (request: Review) => createMotifs(product.id, request.motifs, request.key),
     networkMode: "always",
-    onSuccess: (_result, request) => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKey });
-      onSaved(request.motifs.length === 1 ? "Motif berhasil disimpan." : `${request.motifs.length} motif berhasil disimpan.`);
-    },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: productsQueryKey }); },
   });
   const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
   const submitting = preview.isPending || save.isPending;
@@ -68,6 +69,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       return;
     }
     if (!bulk) {
+      setModelPhoto(undefined);
       setRows((current) => [{ ...current[0], photo: files[0] }]);
       return;
     }
@@ -83,6 +85,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   }
 
   function updateDefaults(selected: string[]) {
+    if (rows.some((row) => !row.customSizes && hasRemovedInput(row, selected)) &&
+      !window.confirm("Hapus stok dan harga yang sudah diisi untuk ukuran yang dilepas?")) return;
     setSizes(selected);
     setRows((current) => current.map((row) => row.customSizes ? row : { ...row, variants: applySizes(row.variants, selected) }));
     setSheet(undefined);
@@ -94,7 +98,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     busy.current = true;
     preview.reset();
     save.reset();
-    const motifs = rows.map(({ name, photo }, index) => ({ name, photo, variants: states[index].variants }));
+    const motifs = rows.map(({ name, photo }, index) => ({ name, photo, model_photo_url: modelPhoto, variants: states[index].variants }));
     preview.mutate(motifs, {
       onSuccess: (result) => setReview({ motifs, stock: result.stock, key: generateRequestKey() }),
       onSettled: () => { busy.current = false; },
@@ -104,7 +108,14 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   function confirm() {
     if (!review || busy.current) return;
     busy.current = true;
-    save.mutate(review, { onSettled: () => { busy.current = false; } });
+    save.mutate(review, {
+      onSuccess: () => {
+        releaseDraft();
+        const count = review.motifs.length;
+        onSaved(count === 1 ? "Motif berhasil disimpan." : `${count} motif berhasil disimpan.`);
+      },
+      onSettled: () => { busy.current = false; },
+    });
   }
 
   const activeRow = rows.find((row) => row.id === sheet);
@@ -177,10 +188,16 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           </div>
         </>}
       </> : <div className="space-y-3.5">
-        <MotifField label="Model produk"><p className={cn(motifInputClass, "flex items-center text-foreground")}>{product.name}</p></MotifField>
+        <MotifField label="Model produk"><p className={cn(motifInputClass, "flex h-auto min-h-11 items-center wrap-anywhere text-foreground")}>{product.name}</p></MotifField>
         <MotifField label="Foto produk">
           <div className="grid justify-items-center gap-3 rounded-motif bg-card p-4">
-            <MotifPoster file={rows[0].photo} className="aspect-[2/3] w-28" placeholder={<span className="text-xs">Foto promosi</span>} />
+            <MotifPoster file={rows[0].photo} url={modelPhoto} className="aspect-[2/3] w-28" placeholder={<span className="text-xs">Foto promosi</span>} />
+            {product.image_url && <Button type="button" variant="outline" className="h-11 w-full rounded-search"
+              aria-pressed={!!modelPhoto} onClick={() => {
+                setRows([{ ...rows[0], photo: undefined }]);
+                setPhotoError("");
+                setModelPhoto(modelPhoto ? undefined : product.image_url);
+              }}>{modelPhoto ? "Lepas foto model" : "Gunakan foto model"}</Button>}
             <div className="grid w-full grid-cols-2 gap-2">
               <Button type="button" variant="secondary" className="h-11 rounded-search text-xs" onClick={() => cameraInput.current?.click()}>
                 <Camera aria-hidden="true" />Ambil foto
@@ -192,41 +209,42 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           </div>
           {photoError && <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p>}
         </MotifField>
-        <MotifField label="Nama motif (opsional)">
-          <input aria-label="Nama motif (opsional)" className={cn(motifInputClass, "text-foreground")} placeholder="Contoh: Bunga hitam"
-            value={rows[0].name} maxLength={120} onChange={(event) => setRows([{ ...rows[0], name: event.target.value }])} />
-        </MotifField>
-        <PriceField price={product.price} value={batchPrice} onChange={setBatchPrice} invalid={showErrors && price === undefined} />
-        <MotifField label="Ukuran & stok fisik awal">
-          <SizeChips selected={sizes} onChange={updateDefaults} outlined />
-          <Button type="button" variant="ghost" className="mt-1 h-11" onClick={() => setSheet("defaults")}>Atur ukuran khusus</Button>
-        </MotifField>
+        <SingleMotifFields row={rows[0]} price={price ?? product.price} error={showErrors ? states[0].error : undefined}
+          onChange={(row) => setRows([row])}>
+          <PriceField price={product.price} value={batchPrice} onChange={setBatchPrice} invalid={showErrors && price === undefined} />
+        </SingleMotifFields>
       </div>}
 
-      <div className={cn(bulk ? "mt-6 space-y-5" : "mt-2")}>
+      {bulk && <div className="mt-6 space-y-5">
         {rows.map((row, index) => {
           const state = states[index];
           if (incompleteOnly && !incompleteOnly.has(row.id) && !state.error) return null;
           return <MotifCreateRow key={row.id} row={row} index={index} physical={state.stock} price={price ?? product.price}
-            error={bulk || showErrors ? state.error : undefined} mode={bulk ? view : "single"} onSizes={() => setSheet(row.id)}
+            error={state.error} mode={view} onSizes={() => setSheet(row.id)}
             onChange={(next) => setRows((current) => current.map((item) => item.id === row.id ? next : item))}
-            onRemove={() => setRows((current) => current.filter((item) => item.id !== row.id))} />;
+            onRemove={() => {
+              if (window.confirm(`Hapus foto dan isian motif ${index + 1} dari batch?`)) {
+                setRows((current) => current.filter((item) => item.id !== row.id));
+              }
+            }} />;
         })}
         {bulk && incompleteOnly && complete === rows.length && <p className="text-sm text-muted-foreground">Semua motif sudah lengkap.</p>}
-      </div>
+      </div>}
       {showErrors && price === undefined && <p role="alert" className="mt-3 text-sm text-destructive">Masukkan harga berupa Rupiah bulat.</p>}
       {preview.isError && <p role="alert" className="mt-3 text-sm text-destructive">{preview.error.message}</p>}
 
     </fieldset>
-    {sheet === "defaults" && <MotifSizePicker title={bulk ? "Ukuran bawaan" : "Atur ukuran"} sizes={sizes}
+    {sheet === "defaults" && <MotifSizePicker title="Ukuran bawaan" sizes={sizes}
       onClose={() => setSheet(undefined)} onSave={updateDefaults} />}
     {activeRow && <MotifSizePicker title="Atur ukuran" sizes={activeRow.variants.map(({ size }) => size)} onClose={() => setSheet(undefined)}
       onSave={(selected) => {
+        if (hasRemovedInput(activeRow, selected) && !window.confirm("Hapus isian untuk ukuran yang dilepas?")) return;
         setRows((current) => current.map((row) => row.id === activeRow.id
           ? { ...row, customSizes: true, variants: applySizes(row.variants, selected) } : row));
         setSheet(undefined);
       }}
       onDefaults={activeRow.customSizes && sizes.length ? () => {
+        if (hasRemovedInput(activeRow, sizes) && !window.confirm("Hapus isian untuk ukuran yang dilepas?")) return;
         setRows((current) => current.map((row) => row.id === activeRow.id
           ? { ...row, customSizes: false, variants: applySizes(row.variants, sizes) } : row));
         setSheet(undefined);

@@ -79,11 +79,10 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
         headers: { "Content-Type": "application/json", "Idempotency-Key": key },
         body,
       }),
-    onSuccess: ({ updated }) => {
+    onSuccess: () => {
       lastRequest.current = undefined;
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       void queryClient.invalidateQueries({ queryKey: stockHistoryKey });
-      onSaved(updated);
     },
     onError: async (error) => {
       if (!isAmbiguous(error)) lastRequest.current = undefined;
@@ -96,7 +95,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     if (active.current) return;
     active.current = true;
     lastRequest.current = input;
-    mutation.mutate(input);
+    mutation.mutate(input, { onSuccess: ({ updated }) => onSaved(updated) });
   }
 
   function save(request: StockRequest) {
