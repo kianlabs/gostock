@@ -10,7 +10,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { infoDraft, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
+import { fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
 import { OrderThumbnail } from "./orders-screen";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
@@ -147,9 +147,9 @@ function Pair({ label, value }: { label: string; value: string }) {
     <dd className="text-right whitespace-pre-wrap wrap-anywhere">{value}</dd></div>;
 }
 
-function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], onSaved: () => void) {
+function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], onSaved: () => void, isDirty: (order: OrderDetail) => boolean) {
   const [order, setOrder] = useState(latest);
-  const mutation = useOrderWrite(onSaved);
+  const mutation = useOrderWrite(onSaved, isDirty(order));
   const stale = !mutation.busy && !mutation.retryOnly && (mutation.conflict || !!retryLoad || order.revision !== latest.revision);
   function review() {
     setOrder(latest);
@@ -209,7 +209,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
       detail: `${original.motif_name} (${original.size}) · Pesanan ${orderNumber(latest.id)}`,
     });
     onClose();
-  });
+  }, () => rawQty !== "1");
 
   const match = (entry: OrderItem) => entry.id === original.id && entry.variant_id === original.variant_id && entry.unit_price === original.unit_price;
   const item = order.items.find(match) ?? original;
@@ -290,26 +290,34 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
 }
 
 function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & { onClose: () => void }) {
+  const [draft, setDraft] = useState(() => infoDraft(latest));
+  const now = useOrderTime(latest.server_now);
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: "Informasi pesanan diperbarui", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
+  }, (current) => {
+    const original = infoDraft(current);
+    return draft.channel !== original.channel || draft.address !== original.address || draft.fee !== original.fee ||
+      draft.notes !== original.notes || draft.fulfillment !== original.fulfillment;
   });
-  const [draft, setDraft] = useState(() => infoDraft(order));
   const { channel, address, fee, notes, fulfillment } = draft;
   const isPaid = order.payment_status === "paid";
   const parsedFee = channel === "btc" ? 0 : parseShippingFee(fee);
   const parsedSchedule = scheduleChange(order.fulfillment_at, fulfillment);
-  const addrMissing = channel !== "btc" && !address.trim();
-  const feeChangedWhilePaid = isPaid && parsedFee !== undefined && parsedFee !== order.shipping_fee;
-  const validationError = addrMissing
-    ? "Alamat penerimaan wajib diisi."
-    : parsedFee === undefined
-      ? "Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000."
-      : feeChangedWhilePaid
-        ? "Ongkir tidak dapat diubah pada pesanan yang sudah lunas."
-        : parsedSchedule === null
-          ? "Jadwal penerimaan wajib diisi dengan format yang valid."
-          : undefined;
+  const nextAddress = channel === "btc" ? "" : address.trim();
+  const changed = channel !== order.channel || nextAddress !== order.delivery_address || parsedFee !== order.shipping_fee ||
+    notes.trim() !== order.notes || parsedSchedule !== undefined;
+  function validate() {
+    if (channel !== "btc" && !nextAddress) return "Alamat penerimaan wajib diisi.";
+    if (parsedFee === undefined) return "Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000.";
+    if (isPaid && parsedFee !== order.shipping_fee) return "Ongkir tidak dapat diubah pada pesanan yang sudah lunas.";
+    if (order.subtotal + parsedFee > maxOrderTotal) return "Total harga pesanan melebihi batas.";
+    if (parsedSchedule === null) return "Jadwal penerimaan wajib diisi dengan format yang valid.";
+    if (parsedSchedule !== undefined && !fulfillmentInRange(parsedSchedule, now)) {
+      return "Pilih jadwal penerimaan antara sekarang dan satu tahun ke depan.";
+    }
+  }
+  const validationError = validate();
   function reviewChanges() {
     setDraft(reviewedInfo(order, latest, draft));
     review();
@@ -363,11 +371,11 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
           <Button type="button" className={actionClass}
-            disabled={mutation.busy || (!mutation.retryOnly && !!validationError)}
+            disabled={mutation.busy || (!mutation.retryOnly && (!!validationError || !changed))}
             onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
               action: "edit_info",
               channel,
-              delivery_address: channel === "btc" ? "" : address,
+              delivery_address: nextAddress,
               shipping_fee: parsedFee ?? 0,
               notes,
               fulfillment_at: parsedSchedule ?? undefined,
@@ -399,7 +407,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  });
+  }, (current) => refunded || !!reason || method !== current.payment_method);
   if (stale) {
     const available = action === "pay" ? latest.status !== "cancelled" && latest.payment_status === "unpaid"
       : action === "prepare" ? latest.status === "keep"
@@ -407,6 +415,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
           : isActive(latest);
     return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? () => {
       setRefunded(false);
+      if (method === order.payment_method) setMethod(latest.payment_method);
       review();
     } : undefined}>
       <ul className="text-sm">{latest.items.map((item) => <li key={item.id} className="wrap-anywhere">

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildOrderInput, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, toWibInputValue, wibTimestamp,
+  buildOrderInput, fulfillmentInRange, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange,
+  toWibInputValue, wibTimestamp,
 } from "./src/components/orders/order-form-data.ts";
 
 const now = Date.UTC(2026, 11, 31, 17) / 1000;
@@ -35,6 +36,21 @@ test("unchanged past schedule preserves seconds, edited schedule sends WIB secon
   assert.equal(scheduleChange(previous, "2027-01-01T00:01"), now + 60);
   assert.equal(scheduleChange(previous, ""), null);
   assert.ok(orderFormError({ ...form, fulfillment: "2026-12-31T23:58" }, now));
+});
+
+test("fulfillment uses the warehouse calendar year and matches leap-day normalization", () => {
+  const plainYearLimit = now + 365 * 86400;
+  assert.equal(fulfillmentInRange(now - 60, now), true);
+  assert.equal(fulfillmentInRange(now - 61, now), false);
+  assert.equal(fulfillmentInRange(plainYearLimit, now), true);
+  assert.equal(fulfillmentInRange(plainYearLimit + 1, now), false);
+  assert.equal(orderFormError({ ...form, fulfillment: "2028-01-01T00:00" }, now), undefined);
+  assert.ok(orderFormError({ ...form, fulfillment: "2028-01-01T00:01" }, now));
+
+  const leapDayWib = Date.UTC(2024, 1, 28, 17) / 1000;
+  const marchFirstWib = Date.UTC(2025, 1, 28, 17) / 1000;
+  assert.equal(fulfillmentInRange(marchFirstWib, leapDayWib), true);
+  assert.equal(fulfillmentInRange(marchFirstWib + 1, leapDayWib), false);
 });
 
 const before = {

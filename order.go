@@ -15,9 +15,10 @@ const (
 var warehouseTime = time.FixedZone("WIB", 7*60*60)
 
 type OrderSelection struct {
-	ExpectedSize string `json:"expected_size,omitempty"`
-	VariantID    int    `json:"variant_id"`
-	Quantity     int    `json:"quantity"`
+	ExpectedSize      string `json:"expected_size,omitempty"`
+	ExpectedUnitPrice *int64 `json:"expected_unit_price,omitempty"`
+	VariantID         int    `json:"variant_id"`
+	Quantity          int    `json:"quantity"`
 }
 
 type OrderInput struct {

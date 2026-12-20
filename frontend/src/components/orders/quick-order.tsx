@@ -9,7 +9,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
-import { ActionBar, actionClass, Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
+import { ActionBar, actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import { OrderPicker, type OrderDraft } from "./order-picker";
@@ -27,6 +27,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const customer = useQuery({ queryKey: [...customerKey, customerId], queryFn: ({ signal }) => fetchCustomer(customerId, signal), enabled: customerId > 0 });
   const existingOrder = useQuery({ queryKey: ["orders", existing], queryFn: ({ signal }) => fetchOrder(existing!, signal), enabled: !!existing });
   const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal) });
+  const hasDraft = Object.values(selection).some((quantity) => quantity > 0) || draft !== initialOrderForm;
   const mutation = useOrderWrite((id) => {
     emitToast({
       title: existing ? `Barang ditambahkan ke ${orderNumber(id)}` : `Pesanan ${orderNumber(id)} tersimpan`,
@@ -34,11 +35,13 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       href: `#/pesanan/${id}`,
     });
     window.location.hash = `/pesanan/${id}`;
-  });
+  }, hasDraft);
   const products = catalog.data ?? [];
   const lines = products.flatMap((product) => product.motifs.flatMap((motif) => motif.variants
     .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: `${product.name} · ${motif.name}` }))));
-  const items = lines.map(({ variant, quantity }) => ({ variant_id: variant.id, quantity, expected_size: variant.size }));
+  const items = lines.map(({ variant, quantity }) => ({
+    variant_id: variant.id, quantity, expected_size: variant.size, expected_unit_price: variant.price,
+  }));
   const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = lines.reduce((sum, item) => sum + item.quantity * item.variant.price, 0);
   const order = existingOrder.data;
@@ -48,7 +51,8 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const totalOverflow = total > maxOrderTotal;
   const lineCountInvalid = items.length + (order?.items.length ?? 0) > 200;
   const missingItems = items.length !== Object.values(selection).filter((value) => value > 0).length;
-  const stockMismatch = missingItems || lines.some((item) => item.quantity > item.variant.available);
+  const shortOnStock = lines.filter(({ variant, quantity }) => quantity > variant.available);
+  const stockMismatch = missingItems || shortOnStock.length > 0;
   const ready = items.length > 0 && !lineCountInvalid && !stockMismatch && !totalOverflow && !catalog.isError &&
     (!existing || (active && !existingOrder.isError)) && !(customerId > 0 && customer.isPending);
   const signature = JSON.stringify(lines.map(({ variant, quantity, name }) => [variant.id, variant.size, name, variant.price, quantity]));
@@ -60,7 +64,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
 
   function next() {
-    if (customer.data && !draft.customer) {
+    if (customer.data && draft === initialOrderForm) {
       const selected = customer.data;
       setDraft({ ...draft, customer: selected, address: selected.address });
     }
@@ -107,7 +111,10 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       back={step === 1 ? back : undefined} subtitle={step === 1 ? "Langkah 1 dari 2 · Pilih barang" : "Langkah 2 dari 2"}
       action={step === 2 && <Button variant="secondary" className={actionClass} onClick={() => transitionPage(true, reviewItems)} disabled={locked}>Ubah barang</Button>} />
     {customerId > 0 && customer.isPending && <p role="status" className="mb-2 text-sm text-muted-foreground">Memuat data pelanggan…</p>}
-    {customerId > 0 && customer.isError && <div className="mb-2"><Feedback error={customer.error} /></div>}
+    {step === 1 && customerId > 0 && customer.isError && !draft.customer && <CatalogState status={{
+      kind: "error", message: "Pelanggan awal gagal dimuat. Pilih pelanggan saat mengisi informasi pesanan.",
+      onRetry: () => { void customer.refetch(); },
+    }} />}
     {existing && existingOrder.isPending && <p role="status">Memuat pesanan…</p>}
     {existing && existingOrder.isError && <CatalogState status={{
       kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void existingOrder.refetch(); },
@@ -154,6 +161,10 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       </>}
     {lineCountInvalid && <p role="alert" className="mt-2 text-sm text-destructive">Maksimal 200 baris ukuran per pesanan.</p>}
     {totalOverflow && <p role="alert" className="mt-2 text-sm text-destructive">Total harga pesanan melebihi batas.</p>}
-    {!lineCountInvalid && !totalOverflow && stockMismatch && <p role="alert" className="mt-2 text-sm text-destructive">Stok berubah. Sesuaikan pilihan barang.</p>}
+    {shortOnStock.length > 0 && <ul role="alert" className="mt-2 grid gap-1 text-sm text-destructive">
+      {shortOnStock.map(({ name, variant, quantity }) => <li key={variant.id}>
+        {name} · {variant.size}: dipilih {quantity} pcs, Ready {variant.available} pcs. Kurangi jumlah atau pilih barang lain.
+      </li>)}
+    </ul>}
   </AppLayout>;
 }

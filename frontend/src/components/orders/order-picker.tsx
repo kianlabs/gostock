@@ -6,6 +6,7 @@ import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { StockQuantity } from "@/components/inventory/stock-controls";
 import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import type { Motif, Product } from "@/types/product";
 
 export type OrderDraft = Record<number, number>;
@@ -86,7 +87,10 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
   onSave: (draft: OrderDraft) => void;
 }) {
   const [draft, setDraft] = useState<Record<number, string>>(Object.fromEntries(motif.variants.map(({ id }) => [id, String(selection[id] ?? 0)])));
-  const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(draft[id] ?? "0") || Number(draft[id]) > available);
+  const dirty = Object.entries(draft).some(([id, quantity]) => quantity !== String(selection[Number(id)] ?? 0));
+  useDraftGuard(dirty);
+  const quantityFor = (id: number) => draft[id] ?? "0";
+  const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(quantityFor(id)) || Number(quantityFor(id)) > available);
   const invalid = !!invalidVariant;
   return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}>
     <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
@@ -95,7 +99,7 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
           <p className="font-semibold">Ukuran {variant.size}</p>
           <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · <span className="text-ready">Tersedia {variant.available} pcs</span></p>
         </div>
-        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available} value={draft[variant.id] ?? "0"} disabled={!variant.available && !Number(draft[variant.id])}
+        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available} value={quantityFor(variant.id)} disabled={!variant.available && !Number(quantityFor(variant.id))}
           onChange={(value) => setDraft((previous) => ({ ...previous, [variant.id]: value }))} />
       </li>)}
     </ul>
@@ -103,7 +107,7 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
       Jumlah ukuran {invalidVariant.size} maksimal {invalidVariant.available} pcs (bilangan bulat nonnegatif).
     </p>}
     <Button className={`mt-4 w-full ${actionClass}`} disabled={invalid}
-      onClick={() => onSave(Object.fromEntries(Object.entries(draft).map(([id, value]) => [id, Number(value)])))}>
+      onClick={() => onSave(Object.fromEntries(motif.variants.map(({ id }) => [id, Number(quantityFor(id))])))}>
       Simpan pilihan ukuran
     </Button>
   </InventorySheet>;

@@ -38,6 +38,13 @@ export function wibTimestamp(value: string): number | undefined | null {
   return toWibInputValue(seconds) === clean ? seconds : null;
 }
 
+export function fulfillmentInRange(seconds: number, now: number) {
+  const wibOffset = 7 * 3600;
+  const deadline = new Date((now + wibOffset) * 1000);
+  deadline.setUTCFullYear(deadline.getUTCFullYear() + 1);
+  return seconds >= now - 60 && seconds <= deadline.getTime() / 1000 - wibOffset;
+}
+
 export function orderFormError(draft: OrderFormDraft, nowUnix?: number): string | undefined {
   if (!draft.customer) return "Pilih pelanggan terlebih dahulu.";
   if (draft.channel !== "btc" && !draft.address.trim()) return "Alamat penerimaan wajib diisi.";
@@ -53,8 +60,8 @@ export function orderFormError(draft: OrderFormDraft, nowUnix?: number): string 
   }
   const fulfillment = wibTimestamp(draft.fulfillment);
   if (fulfillment === null) return "Format jadwal penerimaan tidak valid.";
-  if (fulfillment !== undefined && (fulfillment < now - 60 || fulfillment > now + 366 * 86400)) {
-    return "Jadwal penerimaan maksimal 1 tahun ke depan.";
+  if (fulfillment !== undefined && !fulfillmentInRange(fulfillment, now)) {
+    return "Pilih jadwal penerimaan antara sekarang dan satu tahun ke depan.";
   }
   return undefined;
 }
