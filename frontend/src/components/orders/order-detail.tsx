@@ -1,16 +1,16 @@
 import { MessageCircle, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, payments, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem, type Payment } from "@/api/orders";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
-import { StockQuantity } from "@/components/inventory/stock-controls";
+import { StockMutationError, StockQuantity } from "@/components/inventory/stock-controls";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Feedback, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { actionClass, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { parseShippingFee, wibTimestamp } from "./order-form-data";
+import { infoDraft, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
 import { OrderThumbnail } from "./orders-screen";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
@@ -21,33 +21,21 @@ const eventLabels: Record<string, string> = {
   add_items: "Barang ditambahkan", reduce_item: "Barang dikurangi", edit_info: "Informasi pesanan diperbarui",
 };
 
-const wibInputFormatter = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Jakarta",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-function toWibInputValue(unixSeconds: number) {
-  return wibInputFormatter.format(unixSeconds * 1000).replace(" ", "T");
-}
-
 export function OrderDetailScreen({ id }: { id: number }) {
   const order = useQuery({ queryKey: [...ordersKey, id], queryFn: ({ signal }) => fetchOrder(id, signal) });
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
       action={order.data && <span className="text-xs text-keep">{statuses[order.data.status]}</span>} />
-    {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : order.isError ? <CatalogState status={{
-      kind: "error", message: order.error.message, onRetry: () => { void order.refetch(); },
-    }} /> : <OrderRecord order={order.data} />}
+    {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
+      kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
+    }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
   </AppLayout>;
 }
 
-function OrderRecord({ order }: { order: OrderDetail }) {
+type OrderView = { order: OrderDetail; retryLoad?: () => void };
+
+function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
   const active = order.status === "keep" || order.status === "prepared";
@@ -55,13 +43,14 @@ function OrderRecord({ order }: { order: OrderDetail }) {
   const now = useOrderTime(order.server_now);
   const expired = active && order.keep_until <= now;
   return <div className="grid gap-4">
+    {retryLoad && <CatalogState status={{ kind: "error", message: "Pesanan gagal diperbarui.", onRetry: retryLoad }} />}
     <div className={`grid gap-1 text-sm ${panelClass}`}>
       <div className="flex justify-between gap-2"><span>Pembayaran</span><strong className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>
         {payments[order.payment_status]} · {order.payment_method === "cash" ? "Cash" : "Transfer"}</strong></div>
       {active && <div className="flex flex-wrap justify-between gap-2"><span>Batas Keep</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
       {expired && <p className="text-destructive">Keep jatuh tempo. Stok masih direservasi.</p>}
     </div>
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex items-center justify-between gap-2 px-3">
       <a href={`#/pelanggan/${order.customer_id}`} className="app-control flex min-h-11 min-w-0 flex-col justify-center rounded-search focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring wrap-anywhere">
         <p className="font-semibold">{order.customer_name}</p><p className="text-sm text-muted-foreground">+{order.customer_phone}</p>
       </a>
@@ -70,10 +59,10 @@ function OrderRecord({ order }: { order: OrderDetail }) {
       </Button>
     </div>
     <section>
-      <header className="mb-2 flex items-center justify-between gap-2"><h2 className="font-semibold">Barang ({order.quantity} pcs)</h2>
+      <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang ({order.quantity} pcs)</h2>
         {active && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
       </header>
-      <ul className="divide-y divide-border rounded-motif bg-card px-3">
+      <ul className="divide-y divide-border border-b px-3 pb-2">
         {order.items.map((item) => <li className="flex flex-wrap items-center gap-3 py-2" key={item.id}>
           <OrderThumbnail url={item.photo_url} />
           <div className="min-w-0 flex-1"><p className="font-semibold wrap-anywhere">{item.model_name} · {item.motif_name}</p>
@@ -120,8 +109,8 @@ function OrderRecord({ order }: { order: OrderDetail }) {
     </dl>
     <div className="grid gap-2">
       {order.status !== "cancelled" && unpaid &&
-        <Button className={actionClass} onClick={() => choose("pay")}>Tandai lunas</Button>}
-      {order.status === "keep" && <Button variant="secondary" className={actionClass} onClick={() => choose("prepare")}>Tandai siap</Button>}
+        <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>Tandai lunas</Button>}
+      {order.status === "keep" && <Button variant="secondary" className="h-12 rounded-full" onClick={() => choose("prepare")}>Tandai siap</Button>}
       {order.status === "prepared" && (
         unpaid ? (
           <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
@@ -142,13 +131,14 @@ function OrderRecord({ order }: { order: OrderDetail }) {
     {reducing && (
       <ReduceItemSheet
         order={order}
+        retryLoad={retryLoad}
         item={reducing}
         onCancelOrder={() => { setReducing(undefined); choose("cancel"); }}
         onClose={() => setReducing(undefined)}
       />
     )}
-    {action === "edit_info" && <EditOrderInfoSheet order={order} onClose={() => choose(undefined)} />}
-    {action && action !== "edit_info" && <OrderActionSheet order={order} action={action} onSwitchAction={choose} onClose={() => choose(undefined)} />}
+    {action === "edit_info" && <EditOrderInfoSheet order={order} retryLoad={retryLoad} onClose={() => choose(undefined)} />}
+    {action && action !== "edit_info" && <OrderActionSheet key={action} order={order} retryLoad={retryLoad} action={action} onSwitchAction={choose} onClose={() => choose(undefined)} />}
   </div>;
 }
 
@@ -157,25 +147,81 @@ function Pair({ label, value }: { label: string; value: string }) {
     <dd className="text-right whitespace-pre-wrap wrap-anywhere">{value}</dd></div>;
 }
 
-function ReduceItemSheet({ order, item, onCancelOrder, onClose }: {
-  order: OrderDetail;
+function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], onSaved: () => void) {
+  const [order, setOrder] = useState(latest);
+  const mutation = useOrderWrite(onSaved);
+  const stale = !mutation.busy && !mutation.retryOnly && (mutation.conflict || !!retryLoad || order.revision !== latest.revision);
+  function review() {
+    setOrder(latest);
+    mutation.reset();
+  }
+  return { order, mutation, stale, review };
+}
+
+function OrderSummary({ order }: { order: OrderDetail }) {
+  return <div className="grid gap-1 text-sm">
+    <p className="text-muted-foreground">{order.customer_name} · Pesanan {orderNumber(order.id)}</p>
+    <p>{statuses[order.status]} · {payments[order.payment_status]} · {order.quantity} pcs</p>
+    <strong className="tabular-nums">Total {formatRupiah(order.subtotal + order.shipping_fee)}</strong>
+  </div>;
+}
+
+function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderView & {
+  onReview?: () => void;
+  onClose: () => void;
+  children?: ReactNode;
+}) {
+  return <InventorySheet title="Pesanan berubah" onClose={onClose}>
+    <div className="mt-3 grid gap-3">
+      {retryLoad ? <CatalogState status={{ kind: "error", message: "Pesanan terbaru gagal dimuat.", onRetry: retryLoad }} /> : <>
+        <p role="alert" className="text-sm text-keep">
+          {onReview ? "Tinjau pesanan terbaru sebelum menyimpan kembali." : "Tindakan ini sudah tidak tersedia."}
+        </p>
+        <OrderSummary order={order} />
+        <dl className="grid gap-1 text-sm">
+          <Pair label="Penerimaan" value={deliveries[order.channel]} />
+          <Pair label="Jadwal" value={orderDate.format(order.fulfillment_at * 1000) + " WIB"} />
+          {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
+          <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
+          <Pair label="Catatan" value={order.notes || "—"} />
+        </dl>
+        {children}
+        {onReview && <Button className={actionClass} onClick={onReview}>Tinjau ulang</Button>}
+      </>}
+      <Button className={actionClass} variant="secondary" onClick={onClose}>Kembali ke pesanan</Button>
+    </div>
+  </InventorySheet>;
+}
+
+function isActive(order: OrderDetail) {
+  return order.status === "keep" || order.status === "prepared";
+}
+
+function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrder, onClose }: OrderView & {
   item: OrderItem;
   onCancelOrder: () => void;
   onClose: () => void;
 }) {
   const [rawQty, setRawQty] = useState("1");
-  const isPaid = order.payment_status === "paid";
-  const parsed = /^\d+$/.test(rawQty.trim()) ? Number(rawQty.trim()) : undefined;
-  const qtyInvalid = parsed === undefined || parsed < 1 || parsed > item.quantity;
-  const emptiesOrder = !qtyInvalid && order.quantity - parsed <= 0;
-  const mutation = useOrderWrite(() => {
+  const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({
-      title: parsed === item.quantity ? "Barang dihapus dari pesanan" : "Jumlah barang dikurangi",
-      detail: `${item.motif_name} (${item.size}) · Pesanan ${orderNumber(order.id)}`,
+      title: "Jumlah barang diperbarui",
+      detail: `${original.motif_name} (${original.size}) · Pesanan ${orderNumber(latest.id)}`,
     });
     onClose();
   });
 
+  const match = (entry: OrderItem) => entry.id === original.id && entry.variant_id === original.variant_id && entry.unit_price === original.unit_price;
+  const item = order.items.find(match) ?? original;
+  const current = latest.items.find(match);
+  if (stale) return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose}
+    onReview={isActive(latest) && current && latest.payment_status === "unpaid" ? review : undefined}>
+    <p className="text-sm">{item.motif_name} · {item.size} · {current ? `${current.quantity} pcs tersisa` : "Barang sudah dihapus"}</p>
+  </ReviewOrder>;
+  const isPaid = order.payment_status === "paid";
+  const parsed = /^\d+$/.test(rawQty.trim()) ? Number(rawQty.trim()) : undefined;
+  const qtyInvalid = parsed === undefined || parsed < 1 || parsed > item.quantity;
+  const emptiesOrder = !qtyInvalid && order.quantity - parsed <= 0;
   return (
     <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
       <div className="mt-3 grid gap-3">
@@ -222,17 +268,17 @@ function ReduceItemSheet({ order, item, onCancelOrder, onClose }: {
             )}
           </>
         )}
-        <Feedback error={mutation.error} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
           {!isPaid && (
             <Button type="button" variant="destructive" className={actionClass}
               disabled={mutation.busy || (!mutation.retryOnly && (qtyInvalid || emptiesOrder))}
-              onClick={() => mutation.send(`/api/orders/${order.id}/actions`, {
+              onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
                 action: "reduce_item",
                 item_id: item.id,
                 remove_quantity: parsed,
-                expected_updated_at: order.updated_at,
+                expected_revision: order.revision,
               })}>
               {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : parsed === item.quantity ? "Hapus item" : "Kurangi"}
             </Button>
@@ -243,15 +289,16 @@ function ReduceItemSheet({ order, item, onCancelOrder, onClose }: {
   );
 }
 
-function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
-  const [channel, setChannel] = useState<Delivery>(order.channel);
-  const [address, setAddress] = useState(order.delivery_address);
-  const [fee, setFee] = useState(String(order.shipping_fee));
-  const [notes, setNotes] = useState(order.notes);
-  const [fulfillment, setFulfillment] = useState(() => toWibInputValue(order.fulfillment_at));
+function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & { onClose: () => void }) {
+  const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
+    emitToast({ title: "Informasi pesanan diperbarui", detail: `Pesanan ${orderNumber(latest.id)}` });
+    onClose();
+  });
+  const [draft, setDraft] = useState(() => infoDraft(order));
+  const { channel, address, fee, notes, fulfillment } = draft;
   const isPaid = order.payment_status === "paid";
   const parsedFee = channel === "btc" ? 0 : parseShippingFee(fee);
-  const parsedSchedule = wibTimestamp(fulfillment);
+  const parsedSchedule = scheduleChange(order.fulfillment_at, fulfillment);
   const addrMissing = channel !== "btc" && !address.trim();
   const feeChangedWhilePaid = isPaid && parsedFee !== undefined && parsedFee !== order.shipping_fee;
   const validationError = addrMissing
@@ -260,13 +307,17 @@ function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: (
       ? "Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000."
       : feeChangedWhilePaid
         ? "Ongkir tidak dapat diubah pada pesanan yang sudah lunas."
-        : parsedSchedule === null || parsedSchedule === undefined
+        : parsedSchedule === null
           ? "Jadwal penerimaan wajib diisi dengan format yang valid."
           : undefined;
-  const mutation = useOrderWrite(() => {
-    emitToast({ title: "Informasi pesanan diperbarui", detail: `Pesanan ${orderNumber(order.id)}` });
-    onClose();
-  });
+  function reviewChanges() {
+    setDraft(reviewedInfo(order, latest, draft));
+    review();
+  }
+  if (stale) return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose}
+    onReview={isActive(latest) ? reviewChanges : undefined}>
+    {notes !== order.notes && <p className="text-sm whitespace-pre-wrap wrap-anywhere">Draf catatan Anda: {notes || "—"}</p>}
+  </ReviewOrder>;
 
   return (
     <InventorySheet title="Edit informasi pesanan" dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
@@ -277,7 +328,7 @@ function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: (
             <label key={value} className="flex min-h-11 items-center gap-3 rounded-search bg-secondary px-3 text-sm">
               <input type="radio" name="edit-channel" className="size-4 accent-info" checked={channel === value}
                 disabled={isPaid && value === "btc" && order.shipping_fee > 0}
-                onChange={() => setChannel(value as Delivery)} />
+                onChange={() => setDraft({ ...draft, channel: value as Delivery })} />
               {title}
             </label>
           ))}
@@ -286,21 +337,21 @@ function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: (
           <>
             <Field label="Alamat penerimaan">
               <textarea rows={2} maxLength={500} className={fieldClass} value={address} disabled={mutation.busy || mutation.retryOnly}
-                onChange={(e) => setAddress(e.currentTarget.value)} />
+                onChange={(e) => setDraft({ ...draft, address: e.currentTarget.value })} />
             </Field>
             <Field label={isPaid ? "Ongkir (Rp, terkunci karena lunas)" : "Ongkir (Rp)"}>
               <input type="text" inputMode="numeric" className={fieldClass} value={fee} disabled={isPaid || mutation.busy || mutation.retryOnly}
-                onChange={(e) => setFee(e.currentTarget.value)} />
+                onChange={(e) => setDraft({ ...draft, fee: e.currentTarget.value })} />
             </Field>
           </>
         )}
         <Field label="Jadwal penerimaan (WIB)">
           <input type="datetime-local" className={fieldClass} value={fulfillment} disabled={mutation.busy || mutation.retryOnly}
-            onChange={(e) => setFulfillment(e.currentTarget.value)} />
+            onChange={(e) => setDraft({ ...draft, fulfillment: e.currentTarget.value })} />
         </Field>
         <Field label="Catatan pesanan (opsional)">
           <textarea rows={2} maxLength={500} className={fieldClass} value={notes} disabled={mutation.busy || mutation.retryOnly}
-            onChange={(e) => setNotes(e.currentTarget.value)} />
+            onChange={(e) => setDraft({ ...draft, notes: e.currentTarget.value })} />
         </Field>
         {order.status === "prepared" && channel !== order.channel && (
           <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
@@ -308,19 +359,19 @@ function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: (
           </p>
         )}
         {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
-        <Feedback error={mutation.error} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
           <Button type="button" className={actionClass}
             disabled={mutation.busy || (!mutation.retryOnly && !!validationError)}
-            onClick={() => mutation.send(`/api/orders/${order.id}/actions`, {
+            onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
               action: "edit_info",
               channel,
               delivery_address: channel === "btc" ? "" : address,
               shipping_fee: parsedFee ?? 0,
               notes,
               fulfillment_at: parsedSchedule ?? undefined,
-              expected_updated_at: order.updated_at,
+              expected_revision: order.revision,
             })}>
             {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : "Simpan info"}
           </Button>
@@ -330,13 +381,12 @@ function EditOrderInfoSheet({ order, onClose }: { order: OrderDetail; onClose: (
   );
 }
 
-function OrderActionSheet({ order, action, onSwitchAction, onClose }: {
-  order: OrderDetail;
+function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, onClose }: OrderView & {
   action: OrderAction["action"];
   onSwitchAction: (next: OrderAction["action"]) => void;
   onClose: () => void;
 }) {
-  const [method, setMethod] = useState<Payment>(order.payment_method);
+  const [method, setMethod] = useState<Payment>(latest.payment_method);
   const [refunded, setRefunded] = useState(false);
   const [reason, setReason] = useState("");
   const successLabels: Partial<Record<OrderAction["action"], string>> = {
@@ -346,25 +396,40 @@ function OrderActionSheet({ order, action, onSwitchAction, onClose }: {
     cancel: "Keep dibatalkan",
     add_items: "Barang ditambahkan",
   };
-  const mutation = useOrderWrite(() => {
-    emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(order.id)}` });
+  const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
+    emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
   });
+  if (stale) {
+    const available = action === "pay" ? latest.status !== "cancelled" && latest.payment_status === "unpaid"
+      : action === "prepare" ? latest.status === "keep"
+        : action === "complete" ? latest.status === "prepared" && latest.payment_status === "paid"
+          : isActive(latest);
+    return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? () => {
+      setRefunded(false);
+      review();
+    } : undefined}>
+      <ul className="text-sm">{latest.items.map((item) => <li key={item.id} className="wrap-anywhere">
+        {item.model_name} · {item.motif_name} · {item.size} × {item.quantity}
+      </li>)}</ul>
+    </ReviewOrder>;
+  }
+  const total = order.subtotal + order.shipping_fee;
   const needsRefund = action === "cancel" && order.payment_status === "paid";
   const blockedUnpaidComplete = action === "complete" && order.payment_status !== "paid";
   const titles: Partial<Record<OrderAction["action"], string>> = {
     pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
     cancel: "Batalkan keep pesanan?", add_items: "Tambah barang",
   };
-  return <InventorySheet title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
+  return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} onClose={onClose}>
     <div className="mt-3 grid gap-3">
-      <p className="text-sm text-muted-foreground">{order.customer_name} · Pesanan {orderNumber(order.id)}</p>
-      {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.retryOnly}
+      <OrderSummary order={order} />
+      {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.busy || mutation.retryOnly}
         onChange={(e) => setMethod(e.currentTarget.value as Payment)}><option value="transfer">Transfer</option><option value="cash">Cash</option></select></Field>}
       {action === "cancel" && <>
         <p className="text-sm">Stok Keep yang belum diserahkan kembali menjadi Ready.</p>
-        <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} maxLength={300} rows={2}
-          value={reason} disabled={mutation.retryOnly} onChange={(event) => setReason(event.currentTarget.value)} /></Field>
+        <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} placeholder="Contoh: pelanggan batal ambil" maxLength={300} rows={1}
+          value={reason} disabled={mutation.busy || mutation.retryOnly} onChange={(event) => setReason(event.currentTarget.value)} /></Field>
       </>}
       {action === "complete" && (
         blockedUnpaidComplete ? (
@@ -379,16 +444,20 @@ function OrderActionSheet({ order, action, onSwitchAction, onClose }: {
         )
       )}
       {needsRefund && <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
-        Dana pelanggan sudah dikembalikan
+        <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
+        Dana {formatRupiah(total)} sudah dikembalikan seluruhnya
       </label>}
-      <Feedback error={mutation.error} />
+      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
       <div className="grid grid-cols-2 gap-2">
         <Button variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
         {!blockedUnpaidComplete && (
           <Button variant={action === "cancel" ? "destructive" : "default"} className={actionClass}
             disabled={mutation.busy || (needsRefund && !refunded && !mutation.retryOnly)}
-            onClick={() => mutation.send(`/api/orders/${order.id}/actions`, { action, payment_method: method, refund_confirmed: refunded, reason })}>
+            onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
+              action, payment_method: method, refund_confirmed: refunded, reason,
+              expected_revision: order.revision,
+              confirmed_total: action === "pay" || needsRefund ? total : undefined,
+            })}>
             {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : action === "cancel" ? "Batalkan keep" : "Konfirmasi"}
           </Button>
         )}

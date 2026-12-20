@@ -14,6 +14,7 @@ export interface OrderItem extends OrderSelection {
   photo_url: string;
 }
 export interface OrderInput {
+  confirmed_total?: number;
   customer_id: number;
   owner: "Kyan" | "Mama";
   channel: Delivery;
@@ -26,7 +27,7 @@ export interface OrderInput {
   fulfillment_at?: number;
   items: OrderSelection[];
 }
-export interface Order extends Omit<OrderInput, "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
+export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
   id: number;
   customer_name: string;
   customer_phone: string;
@@ -38,6 +39,7 @@ export interface Order extends Omit<OrderInput, "items" | "payment_status" | "ke
   keep_until: number;
   fulfillment_at: number;
   created_at: number;
+  revision: number;
   updated_at: number;
 }
 export interface OrderDetail extends Order {
@@ -59,9 +61,11 @@ export interface OrderAction {
   shipping_fee?: number;
   notes?: string;
   fulfillment_at?: number;
-  expected_updated_at?: number;
+  expected_revision: number;
+  confirmed_total?: number;
 }
 export interface PreparationRow {
+  revision: number;
   id: number;
   customer_name: string;
   channel: Delivery;

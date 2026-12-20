@@ -1,5 +1,5 @@
 import type { Customer } from "@/api/customers";
-import type { Delivery, OrderInput, OrderSelection, Payment } from "@/api/orders";
+import type { Delivery, Order, OrderInput, OrderSelection, Payment } from "@/api/orders";
 
 export interface OrderFormDraft {
   customer?: Customer;
@@ -34,7 +34,8 @@ export function wibTimestamp(value: string): number | undefined | null {
   if (!clean) return undefined;
   const parsed = Date.parse(clean + "+07:00");
   if (!Number.isFinite(parsed)) return null;
-  return Math.floor(parsed / 1000);
+  const seconds = Math.floor(parsed / 1000);
+  return toWibInputValue(seconds) === clean ? seconds : null;
 }
 
 export function orderFormError(draft: OrderFormDraft, nowUnix?: number): string | undefined {
@@ -67,7 +68,7 @@ export function buildOrderInput(draft: OrderFormDraft, items: OrderSelection[], 
   return {
     customer_id: draft.customer.id,
     channel: draft.channel,
-    delivery_address: draft.address,
+    delivery_address: draft.channel === "btc" ? "" : draft.address,
     shipping_fee: fee,
     notes: draft.note,
     owner: draft.owner,
@@ -77,4 +78,36 @@ export function buildOrderInput(draft: OrderFormDraft, items: OrderSelection[], 
     fulfillment_at: fulfillment,
     items,
   };
+}
+
+export function toWibInputValue(unixSeconds: number) {
+  // WIB is UTC+7 year-round. datetime-local requires a timezone-free ISO string.
+  return new Date((unixSeconds + 7 * 3600) * 1000).toISOString().slice(0, 16);
+}
+
+type OrderInfo = Pick<Order, "channel" | "delivery_address" | "shipping_fee" | "notes" | "fulfillment_at" | "payment_status">;
+
+export function infoDraft(order: OrderInfo) {
+  return {
+    channel: order.channel, address: order.delivery_address, fee: String(order.shipping_fee),
+    notes: order.notes, fulfillment: toWibInputValue(order.fulfillment_at),
+  };
+}
+
+export function reviewedInfo(before: OrderInfo, latest: OrderInfo, draft: ReturnType<typeof infoDraft>) {
+  const fresh = infoDraft(latest);
+  const paid = latest.payment_status === "paid";
+  // Preserve intentional edits. Untouched fields must not revert another admin's changes.
+  return {
+    channel: draft.channel === before.channel || (paid && latest.shipping_fee > 0 && draft.channel === "btc") ? fresh.channel : draft.channel,
+    address: draft.address === before.delivery_address ? fresh.address : draft.address,
+    fee: paid || parseShippingFee(draft.fee) === before.shipping_fee ? fresh.fee : draft.fee,
+    notes: draft.notes === before.notes ? fresh.notes : draft.notes,
+    fulfillment: draft.fulfillment === toWibInputValue(before.fulfillment_at) ? fresh.fulfillment : draft.fulfillment,
+  };
+}
+
+export function scheduleChange(previous: number, input: string) {
+  // Do not truncate seconds or revalidate a past schedule during an unrelated edit.
+  return input === toWibInputValue(previous) ? undefined : wibTimestamp(input) ?? null;
 }

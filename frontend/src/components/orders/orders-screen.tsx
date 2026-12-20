@@ -1,36 +1,42 @@
 import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ChevronRight, Plus, ShoppingBag } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, statuses, type Order } from "@/api/orders";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { actionClass, Field, fieldClass } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { useOrderTime } from "./use-order-time";
 
-export function OrderThumbnail({ url }: { url?: string }) {
-  return <span className="grid h-14 w-10 shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground">
-    {url ? <img src={url} alt="" loading="lazy" className="size-full object-contain" /> : <ShoppingBag aria-hidden="true" className="size-4" />}
+export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }) {
+  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-24 w-16" : "h-[72px] w-12"}`}>
+    {url ? <img src={url} alt="" loading="lazy" className="size-full object-contain" /> : <Shirt aria-hidden="true" className="size-5" />}
   </span>;
 }
 
 export function OrderCard({ order, now, showCustomer = true }: { order: Order; now: number; showCustomer?: boolean }) {
   const overdue = (order.status === "keep" || order.status === "prepared") && order.keep_until <= now;
-  return <a href={`#/pesanan/${order.id}`} className="app-control flex min-h-[82px] items-center gap-3 rounded-motif bg-card p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+  const statusClass = overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
+    : order.status === "prepared" ? "text-info" : order.status === "completed" ? "text-ready" : "text-muted-foreground";
+  return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
-      <p className="font-semibold wrap-anywhere">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
+      <div className="flex flex-wrap items-start justify-between gap-x-2">
+        <p className="font-semibold wrap-anywhere">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
+        <p className="text-sm font-semibold tabular-nums wrap-anywhere">{formatRupiah(order.subtotal + order.shipping_fee)}</p>
+      </div>
       {showCustomer && <p className="text-xs text-muted-foreground">+{order.customer_phone}</p>}
-      <p className="text-xs text-muted-foreground">{catalogNumber.format(order.quantity)} pcs · {deliveries[order.channel]}</p>
-      <p className="mt-1 text-xs"><span className={overdue ? "text-destructive" : "text-info"}>{overdue ? "Keep jatuh tempo" : statuses[order.status]}</span>
-        {" · "}<span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>{payments[order.payment_status]}</span></p>
+      <p className="text-sm text-muted-foreground">{catalogNumber.format(order.quantity)} pcs · {deliveries[order.channel]}</p>
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
+        <span className={statusClass}>{overdue ? "Keep jatuh tempo" : statuses[order.status]}</span>
+        <span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>{payments[order.payment_status]}</span>
+        <span className="ml-auto text-muted-foreground">{orderNumber(order.id)} · {orderDate.format(order.created_at * 1000)}</span>
+      </div>
     </div>
-    <div className="shrink-0 text-right"><p className="text-sm font-semibold tabular-nums">{formatRupiah(order.subtotal + order.shipping_fee)}</p>
-      <p className="max-w-[122px] text-xs text-muted-foreground">{orderNumber(order.id)} · {orderDate.format(order.created_at * 1000)}</p></div>
   </a>;
 }
 
@@ -78,29 +84,40 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     setDate("");
   }
 
-  return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="px-5 pt-[max(54px,env(safe-area-inset-top,0px))]">
-    <ScreenHeader title="Pesanan" action={<Button className={actionClass} nativeButton={false} render={<a href="#/pesanan/catat" />}><Plus aria-hidden="true" /> Catat</Button>} />
-    <dl className="mb-3 grid grid-cols-2 gap-2 rounded-search bg-card p-3 tabular-nums">
+  return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="pt-[max(28px,env(safe-area-inset-top,0px))]">
+    <header className="mb-5 flex items-center justify-between">
+      <h1 className="text-[32px] font-semibold tracking-tight">Pesanan</h1>
+      <Button className="h-11 rounded-motif px-3 font-semibold" nativeButton={false} render={<a href="#/pesanan/catat" />}>
+        <Plus aria-hidden="true" /> Catat
+      </Button>
+    </header>
+    <dl className="mb-5 grid grid-cols-2 divide-x px-3 text-sm tabular-nums [&>div+div]:pl-4">
       <div>
-        <dt className="text-xs text-muted-foreground">Keep aktif</dt>
-        <dd className="font-semibold text-keep">{summary.data ? summary.data.active : <span className="inline-block h-5 w-10 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
+        <dt className="text-muted-foreground">Keep aktif</dt>
+        <dd className="text-2xl font-semibold tracking-tight text-keep wrap-anywhere">{summary.data ? summary.data.active : summary.isError ? "—" : <span className="inline-block h-5 w-10 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
       </div>
       <div>
-        <dt className="text-xs text-muted-foreground">Belum bayar</dt>
-        <dd className="font-semibold text-keep">{summary.data ? formatRupiah(summary.data.unpaid_amount) : <span className="inline-block h-5 w-24 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
+        <dt className="text-muted-foreground">Belum bayar</dt>
+        <dd className="text-2xl font-semibold tracking-tight text-keep wrap-anywhere">{summary.data ? formatRupiah(summary.data.unpaid_amount) : summary.isError ? "—" : <span className="inline-block h-5 w-24 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
       </div>
     </dl>
-    <CatalogSearch label="Cari nama, WhatsApp atau pesanan" search={{ value: search, onChange: setSearch }} />
+    {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
+    <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
-      {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["expiring", "Jatuh tempo"], ["completed", "Selesai"], ["cancelled", "Batal"]].map(([value, label]) =>
-        <Button key={value} variant={status === value && !payment ? "default" : "secondary"} aria-pressed={status === value && !payment}
-          className={`px-3 text-xs ${actionClass}`} onClick={() => { setStatus(value); if (value) setPayment(""); }}>{label}</Button>)}
-      <Button variant={payment === "unpaid" ? "default" : "secondary"} aria-pressed={payment === "unpaid"}
-        className={`px-3 text-xs ${actionClass}`} onClick={() => { setPayment(payment === "unpaid" ? "" : "unpaid"); setStatus(""); }}>Belum bayar</Button>
-      <Button variant="secondary" className={`px-3 text-xs ${actionClass}`} onClick={() => setFilter(true)}>Filter</Button>
+      {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"]].map(([value, label]) =>
+        <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
+          className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); }}>{label}</Button>)}
+      <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>
+        Filter <ChevronDown aria-hidden="true" />
+      </Button>
     </div>
+    {(payment || channel || date || status === "cancelled" || status === "active") &&
+      <p className="mb-3 text-sm text-muted-foreground">{[
+        payment && payments[payment as Order["payment_status"]], channel && deliveries[channel as Order["channel"]], date,
+        status === "cancelled" && statuses.cancelled, status === "active" && "Keep dan siap",
+      ].filter(Boolean).join(" · ")}</p>}
     {status === "expiring" && <p className="mb-3 text-sm text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
-    <OrderResults result={result} />
+    <OrderResults result={result} filtered={hasFilters || !!customer} />
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
         <Field label="Status pesanan"><select className={fieldClass} value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
@@ -123,19 +140,20 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
   </AppLayout>;
 }
 
-function OrderResults({ result, showCustomer = true }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean }) {
+function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
   if (result.isError) return <CatalogState status={{ kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />;
   const orders = result.data.pages.flatMap((page) => page.orders);
-  const group = (entries: Order[]) => <ul className="app-list-enter grid gap-2">
+  const group = (entries: Order[]) => <ul className="app-list-enter grid divide-y">
     {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={showCustomer} /></li>)}
   </ul>;
   const active = orders.filter((order) => order.status === "keep" || order.status === "prepared");
   const previous = orders.filter((order) => order.status === "completed" || order.status === "cancelled");
   return <>
-    {showCustomer ? orders.length ? group(orders) : <CatalogState status={{ kind: "empty", message: "Belum ada pesanan yang cocok." }} /> : <>
+    {showCustomer ? orders.length ? group(orders) : <CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
+      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} /> : <>
       <h2 className="mt-2 font-semibold">Pesanan aktif</h2>
       {active.length ? group(active) : <p className="text-sm text-muted-foreground">Belum ada pesanan aktif.</p>}
       <h2 className="mt-2 font-semibold">Riwayat pesanan</h2>

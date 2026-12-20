@@ -2,8 +2,9 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery } from "@/api/orders";
 import { CatalogState } from "@/components/catalog/catalog-ui";
+import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Feedback, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { actionClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
@@ -47,23 +48,37 @@ export function PreparationScreen() {
     <ScreenHeader title="Siapkan barang" subtitle="Daftar ambil gudang" back="#/beranda" />
     <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Cara penerimaan">
       {([["", "Semua"], ["btc", "Ambil BTC"], ["courier", "Ekspedisi"], ["direct", "Diantar"]] as const).map(([value, label]) =>
-        <Button key={value} className={`px-3 text-xs ${actionClass}`} variant={channel === value ? "default" : "secondary"}
+        <Button key={value} className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
           aria-pressed={channel === value} onClick={() => setChannel(value)}>{label}</Button>)}
-      <Button className={`px-3 text-xs ${actionClass}`} variant={hidePrepared ? "default" : "secondary"}
+      <Button className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
         aria-pressed={hidePrepared} onClick={() => setHidePrepared((prev) => !prev)}>Belum siap saja</Button>
     </div>
-    {total > 0 && <div className="mb-3 grid gap-1 text-xs text-muted-foreground tabular-nums">
-      <p>{allGroups.length} pesanan{result.hasNextPage ? " dimuat" : ""} · {ready} dari {total} pcs siap</p>
-      <progress aria-label="Barang siap dari daftar yang dimuat" value={ready} max={total} className="h-1 w-full accent-ready" />
+    {total > 0 && <div className="my-5 grid gap-1 px-3 text-xs tabular-nums">
+      <p className="flex flex-wrap justify-between gap-1">
+        <span>{allGroups.length} pesanan{result.hasNextPage ? " dimuat" : ""} · {total} pcs total</span>
+        <span className="text-ready">{ready} / {total} disiapkan</span>
+      </p>
+      <progress aria-label="Barang siap dari daftar yang dimuat" value={ready} max={total} className="h-1.5 w-full accent-ready" />
     </div>}
     <div role="group" aria-label="Kelompokkan daftar ambil" className="mb-3 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
-      <Button className={actionClass} variant={groupBy === "motifs" ? "default" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => setGroupBy("motifs")}>Model &amp; motif</Button>
-      <Button className={actionClass} variant={groupBy === "orders" ? "default" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => setGroupBy("orders")}>Pesanan pelanggan</Button>
+      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => setGroupBy("motifs")}>Model &amp; motif</Button>
+      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "orders" ? "secondary" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => setGroupBy("orders")}>Pesanan pelanggan</Button>
     </div>
-    <Feedback error={mutation.error} />
+    <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+    {mutation.retryOnly && target && <Button className={actionClass} onClick={mutation.retry}>Coba lagi · {orderNumber(target)}</Button>}
+    {mutation.conflict && target && <div role="alert" className="my-2 grid gap-2 text-sm text-keep">
+      <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum menandai siap.</p>
+      <Button className={actionClass} disabled={result.isError || result.isFetching} onClick={mutation.reset}>Tinjau ulang</Button>
+    </div>}
     {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{
       kind: "error", message: "Daftar persiapan gagal dimuat.", onRetry: () => { void result.refetch(); },
-    }} /> : !groups.length ? <CatalogState status={{ kind: "empty", message: hidePrepared && allGroups.length ? "Semua pesanan sudah disiapkan." : "Belum ada barang yang perlu disiapkan." }} /> :
+    }} /> : !groups.length ? <CatalogState status={{
+      kind: "empty",
+      message: hidePrepared && allGroups.length
+        ? (result.hasNextPage ? "Semua pesanan yang dimuat sudah siap." : "Semua pesanan sudah disiapkan.")
+        : "Belum ada barang yang perlu disiapkan.",
+      action: !channel && !hidePrepared ? { label: "Lihat pesanan", onClick: () => { window.location.hash = "/pesanan"; } } : undefined,
+    }} /> :
       groupBy === "motifs" ? <PickingByMotif orders={groups} /> : <ul className="app-list-enter grid gap-3">
         {groups.map((order) => <li key={order.id} className={panelClass}>
           <div className="flex items-start justify-between gap-2">
@@ -79,9 +94,9 @@ export function PreparationScreen() {
             <strong className="text-info">{item.quantity} pcs</strong>
           </li>)}</ul>
           <div className="flex flex-wrap justify-between gap-1">
-            {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || (mutation.retryOnly && target !== order.id)}
-              onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare" }); }}>
-              {mutation.busy && target === order.id ? "Menyimpan…" : mutation.retryOnly && target === order.id ? "Coba lagi" : "Tandai siap"}
+            {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
+              onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
+              {mutation.busy && target === order.id ? "Menyimpan…" : "Tandai siap"}
             </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Sudah disiapkan</p>}
             <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
           </div>
