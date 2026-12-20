@@ -27,7 +27,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
     <header className="flex min-h-11 items-center justify-between md:hidden">
       <span className="text-2xl leading-[30px] font-bold tracking-[-1.05px]">gostock.</span>{admin}
     </header>
-    <h1 className="mt-[18px] text-[32px] leading-10 font-semibold tracking-[-0.8px]">Halo, Mama.</h1>
+    <h1 className="mt-[18px] text-[32px] leading-10 font-semibold tracking-[-0.8px]">Halo, Admin.</h1>
     <section className="mt-4 min-h-[126px]" aria-label="Ringkasan stok">
       {data ? <>
         <dl className="grid grid-cols-[1.1fr_1fr_1fr] gap-1 tabular-nums">
