@@ -319,3 +319,32 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 		t.Fatalf("expected 1 pin_recovered event, got %d (%v)", recoveredEvents, err)
 	}
 }
+
+func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
+	for _, tc := range []struct{ name, sql string }{
+		{"future", "PRAGMA user_version=999"},
+		{"session", "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES(zeroblob(32),1,9000000000,1)"},
+		{"missing revision", "ALTER TABLE orders DROP COLUMN revision"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "snapshot.db")
+			db, err := openDatabase(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := migrateDatabase(db); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyBackup(t.Context(), path); err == nil {
+				t.Fatal("accepted unsafe snapshot")
+			}
+		})
+	}
+}

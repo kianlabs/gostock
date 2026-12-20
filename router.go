@@ -24,6 +24,10 @@ func newServerRouter(repo *ProductRepository, frontend string, auth *adminAuth) 
 
 func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *gin.Engine {
 	router := gin.New()
+	// The loopback tunnel is not a source of client identity.
+	if err := router.SetTrustedProxies(nil); err != nil {
+		panic(err)
+	}
 	router.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
 		log.Printf("HTTP handler panic: route=%s", c.FullPath())
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})

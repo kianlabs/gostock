@@ -34,19 +34,12 @@ Build frontend:
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm run build
 cd ..
 ```
 
-Jalankan server:
-
-```sh
-go run .
-```
-
-Secara bawaan server berjalan di `127.0.0.1:8080`. Buka alamat
-tersebut di browser, lalu buat PIN admin pertama kali dari terminal dengan input tersembunyi melalui `stdin` (dua baris: PIN dan konfirmasi PIN, tidak direkam ke histori shell):
+Sebelum menjalankan server pertama kali, buat PIN admin dari terminal dengan input tersembunyi melalui `stdin`. Masukkan PIN dan konfirmasi pada dua baris terpisah.
 
 ```sh
 read -r -s -p "PIN baru (6 digit): " p1; echo
@@ -54,6 +47,10 @@ read -r -s -p "Konfirmasi PIN: " p2; echo
 printf '%s\n%s\n' "$p1" "$p2" | go run . pin init
 unset p1 p2
 ```
+
+Jalankan `go run .` lalu buka `http://127.0.0.1:8080`. Jika server sudah
+berjalan sebelum inisialisasi atau pemulihan pepper, jalankan ulang agar
+server membaca berkas yang baru.
 
 Untuk pemulihan apabila PIN terlupa atau `admin-pin.pepper` hilang, ganti `pin init` dengan `pin reset`. Pastikan tidak ada terminal lain yang mencatat variabel shell tersebut, dan simpan cadangan `admin-pin.pepper` secara **terenkripsi dan terpisah** dari backup database SQLite.
 
@@ -79,6 +76,27 @@ go run . backup <file-tujuan.db>
 # Memverifikasi file backup
 go run . verify-backup <file-backup.db>
 ```
+
+Snapshot berisi database dan foto unggahan. Sesi aktif dihapus dari salinan.
+Uji pemulihan dalam direktori privat terpisah dengan salinan snapshot bernama
+`gostock.db` dan pepper yang cocok. Jangan menimpa database yang sedang aktif.
+
+## Kompatibilitas pesanan
+
+Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
+Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.
+Rilis frontend dan backend bersama, lalu muat ulang tab lama. Binary skema 5
+menolak skema 6. Untuk rollback sebelum penulisan dibuka kembali, pulihkan
+snapshot pra-upgrade beserta versi aplikasi sebelumnya di direktori bersih.
+Jika sudah ada transaksi baru, rekonsiliasi dahulu agar transaksi tidak hilang.
+
+Setiap POST pesanan memerlukan `Idempotency-Key`. Ketujuh aksi pada pesanan
+yang sudah ada memerlukan `expected_revision` dari tampilan yang dikonfirmasi.
+Kirim `confirmed_total` dalam Rupiah termasuk ongkir saat membuat pesanan
+lunas, mencatat pelunasan, menambah barang lunas (total akhir), atau
+mengonfirmasi refund penuh. Setelah HTTP 409, muat ulang dan tinjau perubahan
+sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
+yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
 ## Struktur proyek
 
