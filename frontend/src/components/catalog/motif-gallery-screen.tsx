@@ -79,11 +79,11 @@ export function MotifGalleryScreen({
 
       {needsFirstStock ? (
         <section className="mt-6 rounded-motif bg-card p-4">
-          <h2 className="text-lg font-semibold">Isi stok pertama</h2>
+          <h2 className="text-lg font-semibold">Belum ada motif</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Hanya satu motif? Pilih ukuran dan isi jumlah barang yang sudah dihitung. Nama motif boleh dikosongkan.
+            Model ini belum memiliki motif atau stok. Tambahkan motif pertama dengan foto barang, ukuran, dan jumlah fisik.
           </p>
-          <Button className="mt-4 h-12 w-full rounded-full" onClick={onFirstStock}>Isi stok awal</Button>
+          <Button className="mt-4 h-12 w-full rounded-full" onClick={onFirstStock}>Tambah motif</Button>
           <Button className="mt-2 h-11 w-full rounded-full" variant="secondary" onClick={onAddMany}>Tambah banyak motif</Button>
         </section>
       ) : <>

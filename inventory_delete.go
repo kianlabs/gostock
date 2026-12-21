@@ -201,6 +201,9 @@ func removeCatalogRows(ctx context.Context, tx *sql.Tx, target deletionTarget, w
 		}
 	}
 	if target.motif == 0 {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM product_motif_sequences WHERE product_id=?", target.product); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM products WHERE id=?", target.product); err != nil {
 			return err
 		}

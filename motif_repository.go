@@ -76,24 +76,39 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 	return motifs, err
 }
 
+func nextMotifNumber(ctx context.Context, tx *sql.Tx, productID int) (int, error) {
+	var seq int
+	err := tx.QueryRowContext(ctx, `INSERT INTO product_motif_sequences (product_id, last_number)
+		VALUES (?, 1)
+		ON CONFLICT(product_id) DO UPDATE SET last_number = last_number + 1
+		RETURNING last_number`, productID).Scan(&seq)
+	if err != nil {
+		return 0, fmt.Errorf("allocate motif number: %w", err)
+	}
+	return seq, nil
+}
+
 func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, input MotifInput, photoID sql.NullString) (Motif, error) {
 	motif := Motif{Name: input.Name, Variants: make([]Variant, 0, len(input.Variants))}
 	if photoID.Valid {
 		motif.ImageURL = "/api/photos/" + photoID.String
 		motif.ThumbnailURL = thumbnailURL(photoID)
 	}
-	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (id,product_id,name,image_url,photo_id)
+	var motifNumber sql.NullInt64
+	if motif.Name == "" {
+		seq, err := nextMotifNumber(ctx, tx, productID)
+		if err != nil {
+			return Motif{}, err
+		}
+		motifNumber = sql.NullInt64{Int64: int64(seq), Valid: true}
+		motif.Name = fmt.Sprintf("Motif %03d", seq)
+	}
+	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (id,product_id,name,image_url,photo_id,motif_number)
 		VALUES (MAX((SELECT COALESCE(MAX(id),0) FROM motifs),COALESCE((
 			SELECT CAST(response AS INTEGER) FROM inventory_requests WHERE scope='catalog:deleted-id' AND key='motifs'
-		),0))+1,?,?,'',?) RETURNING id`, productID, motif.Name, photoID).Scan(&motif.ID)
+		),0))+1,?,?,'',?,?) RETURNING id`, productID, motif.Name, photoID, motifNumber).Scan(&motif.ID)
 	if err != nil {
 		return Motif{}, fmt.Errorf("insert motif: %w", err)
-	}
-	if motif.Name == "" {
-		motif.Name = fmt.Sprintf("Motif %03d", motif.ID)
-		if _, err := tx.ExecContext(ctx, "UPDATE motifs SET name = ? WHERE id = ?", motif.Name, motif.ID); err != nil {
-			return Motif{}, fmt.Errorf("name motif: %w", err)
-		}
 	}
 
 	for _, variant := range input.Variants {
@@ -112,9 +127,10 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 			return err
 		}
 		var previous sql.NullString
+		var motifNumber sql.NullInt64
 		var current catalogSnapshot
-		if err := tx.QueryRowContext(ctx, "SELECT name, COALESCE('/api/photos/' || photo_id, image_url), photo_id FROM motifs WHERE id = ?", motifID).
-			Scan(&current.Name, &current.ImageURL, &previous); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT name, COALESCE('/api/photos/' || photo_id, image_url), photo_id, motif_number FROM motifs WHERE id = ?", motifID).
+			Scan(&current.Name, &current.ImageURL, &previous, &motifNumber); err != nil {
 			return err
 		}
 		if expected != nil && *expected != current {
@@ -125,9 +141,16 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 			return err
 		}
 		if name == "" {
-			name = fmt.Sprintf("Motif %03d", motifID)
+			if !motifNumber.Valid {
+				seq, err := nextMotifNumber(ctx, tx, productID)
+				if err != nil {
+					return err
+				}
+				motifNumber = sql.NullInt64{Int64: int64(seq), Valid: true}
+			}
+			name = fmt.Sprintf("Motif %03d", motifNumber.Int64)
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE motifs SET name = ?, photo_id = COALESCE(?, photo_id) WHERE id = ?", name, photoID, motifID)
+		_, err = tx.ExecContext(ctx, "UPDATE motifs SET name = ?, motif_number = ?, photo_id = COALESCE(?, photo_id) WHERE id = ?", name, motifNumber, photoID, motifID)
 		if err != nil {
 			return fmt.Errorf("update motif: %w", err)
 		}

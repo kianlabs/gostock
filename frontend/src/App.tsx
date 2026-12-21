@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchProducts, productsQueryKey } from "@/api/products";
 import { AddModelScreen } from "@/components/catalog/add-model-screen";
-import { CatalogScreen } from "@/components/catalog/catalog-screen";
+import { CatalogScreen, type ModelFilter } from "@/components/catalog/catalog-screen";
 import type { CatalogStatus } from "@/components/catalog/catalog-ui";
 import { MotifDetailScreen } from "@/components/catalog/motif-detail-screen";
 import { MotifGalleryScreen } from "@/components/catalog/motif-gallery-screen";
@@ -24,6 +24,7 @@ function App() {
   const { route, enterFrom, linkTo, navigate, replaceRoute } = useCatalogNavigation();
   const [feedback, setFeedback] = useState<{ route: string; message: string }>();
   const [dialog, setDialog] = useState<InventoryDialog>();
+  const [modelFilter, setModelFilter] = useState<ModelFilter>("all");
   const href = route && catalogHref(route);
   const activeDialog = dialog?.route === href ? dialog : undefined;
   const notice = feedback?.route === href ? feedback?.message : undefined;
@@ -42,7 +43,7 @@ function App() {
   const navigation = { hrefs: { stok: catalogHref(modelRoute) } };
 
   if (!route) {
-    return <CatalogScreen navigation={navigation} onFirstStock={addFirstStock} status={{
+    return <CatalogScreen navigation={navigation} status={{
       kind: "empty",
       message: "Halaman katalog tidak ditemukan.",
       action: { label: "Ke Stok barang", onClick: () => replaceRoute(modelRoute) },
@@ -105,17 +106,23 @@ function App() {
       setFeedback(undefined);
       replaceRoute({ ...route, modelSearch });
     };
-    const models = products.filter((product) => matches(product.name, query)).map(toCatalogModel);
+    const allModels = products.map(toCatalogModel);
+    const summary = {
+      models: allModels.length,
+      ready: allModels.reduce((sum, item) => sum + (item.ready ?? 0), 0),
+      keep: allModels.reduce((sum, item) => sum + (item.keep ?? 0), 0),
+    };
+    const models = allModels.filter((model) => matches(model.name, query) && matchesModelFilter(model, modelFilter));
 
     if (!status && !products.length) {
-      status = { kind: "empty", message: "Mulai dengan nama model, harga dan stok yang sudah dihitung.",
-        action: { label: "Tambah produk pertama", onClick: newModel } };
+      status = { kind: "empty", message: "Mulai dengan menambahkan nama model dan harga dasar.",
+        action: { label: "Tambah model pertama", onClick: newModel } };
     }
     if (!status && products.length > 0 && models.length === 0) {
       status = {
         kind: "empty",
-        message: "Model tidak ditemukan.",
-        action: { label: "Hapus pencarian", onClick: () => setSearch("") },
+        message: modelFilter === "all" ? "Model tidak ditemukan." : "Belum ada model pada filter ini.",
+        action: { label: modelFilter === "all" ? "Hapus pencarian" : "Reset filter", onClick: () => { setSearch(""); setModelFilter("all"); } },
       };
     }
 
@@ -123,6 +130,9 @@ function App() {
       <CatalogScreen
         enterFrom={enterFrom}
         models={models}
+        summary={products.length > 0 ? summary : undefined}
+        filter={modelFilter}
+        onFilterChange={setModelFilter}
         modelLink={(productId) => linkTo({
           kind: "gallery", productId, modelSearch: route.modelSearch, motifSearch: "", filter: "all",
         })}
@@ -131,7 +141,6 @@ function App() {
         status={status}
         addModelLink={linkTo({ kind: "create", modelSearch: route.modelSearch })}
         notice={notice}
-        onFirstStock={addFirstStock}
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
       />
@@ -155,8 +164,7 @@ function App() {
   const product = catalog.data?.find(({ id }) => id === route.productId);
   if (!status && !product) status = { kind: "empty", message: "Model tidak ditemukan." };
 
-  const only = product?.motifs.length === 1 ? product.motifs[0] : undefined;
-  if (route.kind === "gallery" && (route.view || !only)) {
+  if (route.kind === "gallery") {
     const galleryRoute = { ...route, view: undefined };
     const gallery = product && toMotifGallery(product);
     if (product && route.view === "edit-model") {
@@ -244,14 +252,14 @@ function App() {
     </>;
   }
 
-  const motifId = route.kind === "detail" ? route.motifId : only!.id;
+  const motifId = route.motifId;
   const motif = product?.motifs.find(({ id }) => id === motifId);
   const detail = product && motif ? toMotifDetail(product, motif) : undefined;
-  const parent = !only && (product || status?.kind !== "empty") ? { ...route, kind: "gallery", view: undefined } as const : modelRoute;
+  const parent = { ...route, kind: "gallery", view: undefined } as const;
   const detailRoute = { ...route, kind: "detail", motifId, view: undefined } as const;
   const galleryRoute = { ...route, kind: "gallery", view: undefined } as const;
-  const currentRoute = route.kind === "gallery" ? galleryRoute : detailRoute;
-  const backFromSubView = only ? galleryRoute : detailRoute;
+  const currentRoute = detailRoute;
+  const backFromSubView = detailRoute;
   if (product && motif && route.view === "edit-motif") {
     return <MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
       onClose={() => navigate(backFromSubView, true)} onSaved={(message) => complete(message, backFromSubView)} />;
@@ -266,31 +274,30 @@ function App() {
       status={status ?? (detail ? undefined : { kind: "empty", message: "Motif tidak ditemukan." })}
       enterFrom={enterFrom}
       backLink={linkTo(parent, true)}
-      backLabel={parent.kind === "models" ? "Kembali ke Stok barang" : undefined}
       notice={notice}
       onStockHistory={motif ? () => navigate({ ...detailRoute, view: "history" }) : undefined}
       onAdjustStock={motif?.variants.length ? (mode) => openStock(motif.id, 0, mode) : undefined}
-      singleActions={only && motif ? {
-        add: () => navigate({ ...galleryRoute, view: "single" }),
-        manage: () => openDialog("manage-model"),
-      } : undefined}
+      onRestock={motif?.variants.length ? () => navigate({ ...galleryRoute, view: "restock" }) : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
       onManageSizes={motif ? () => navigate({ ...detailRoute, view: "edit-motif" }) : undefined}
       orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
       mode={activeDialog.mode} onClose={closeDialog} onSaved={(message) => notify(message, currentRoute)} />}
-    {product && activeDialog?.kind === "manage-model" && <InventoryManagementSheet kind="produk" name={product.name} variants={product.motifs.flatMap(({ variants }) => variants)} path={`/api/products/${product.id}`}
-      onClose={closeDialog} onEdit={() => { closeDialog(); navigate({ ...galleryRoute, view: "edit-model" }); }}
-      onArchived={() => complete("Produk berhasil diarsipkan.", modelRoute)}
-        onDeleted={() => complete("Produk berhasil dihapus.", modelRoute)} />}
     {product && motif && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="motif" name={motif.name} variants={motif.variants}
-      label={product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}`}
+      label={`${product.name} · ${motif.name}`}
       path={`/api/products/${product.id}/motifs/${motif.id}`} onClose={closeDialog}
       onEdit={() => { closeDialog(); navigate({ ...detailRoute, view: "edit-motif" }); }}
       onArchived={() => complete("Motif berhasil diarsipkan.", parent)}
       onDeleted={() => complete("Motif berhasil dihapus.", galleryRoute)} />}
   </>;
+}
+
+function matchesModelFilter(model: { motifCount?: number; ready?: number }, filter: ModelFilter) {
+  if (filter === "ready") return (model.ready ?? 0) > 0;
+  if (filter === "out") return (model.motifCount ?? 0) > 0 && (model.ready ?? 0) === 0;
+  if (filter === "empty") return (model.motifCount ?? 0) === 0;
+  return true;
 }
 
 function searchTerm(text: string) {
