@@ -690,3 +690,209 @@ func TestInventoryStaleDeleteCannotRemoveRenamedSize(t *testing.T) {
 	requireInventoryStatus(t, f.json(http.MethodDelete, path+"?expected_size=S", "", ""), http.StatusConflict)
 	requireInventoryStatus(t, f.json(http.MethodDelete, path+"?expected_size=XL", "", ""), http.StatusNoContent)
 }
+
+func TestInventorySupplierReturnOnlyReducesPhysicalStock(t *testing.T) {
+	f := newInventoryFixture(t)
+	path := f.createModel()
+	motif := f.createMotif(path, `[{"size":"M","stock":4}]`)
+	variant := motif.Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan uji", Phone: "081234567890"})
+	createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 2}), "reserve-before-return")
+
+	change := func(quantity, status int, key string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"reason":"retur_supplier","changes":[{"variant_id":%d,"quantity":%d,"expected_physical":4}]}`, variant.ID, quantity)
+		requireInventoryStatus(t, f.json(http.MethodPost, path+"/stock", body, key), status)
+	}
+	change(5, http.StatusBadRequest, "return-increase")
+	change(1, http.StatusConflict, "return-reserved")
+	change(3, http.StatusOK, "return-valid")
+	change(3, http.StatusOK, "return-valid")
+	assertMVPStock(t, f, path, 3, 2)
+
+	history := f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d/history?type=keluar", path, motif.ID), "", "")
+	requireInventoryStatus(t, history, http.StatusOK)
+	moves := decodeInventoryResponse[StockHistory](t, history).Movements
+	if len(moves) != 1 || moves[0].Reason != "retur_supplier" ||
+		moves[0].PhysicalBefore != 4 || moves[0].PhysicalAfter != 3 || moves[0].ReservedAfter != 2 {
+		t.Fatalf("unexpected supplier return movements: %+v", moves)
+	}
+}
+
+func deleteCatalogFixture(t *testing.T, f inventoryFixture, path, name, key string, variants ...Variant) *httptest.ResponseRecorder {
+	t.Helper()
+	expect := deletionConfirmation{Name: name, Variants: []deletionVariant{}}
+	for _, v := range variants {
+		expect.Variants = append(expect.Variants, deletionVariant{ID: v.ID, Size: v.Size, Stock: v.Stock})
+	}
+	return sendMVP(t, f, http.MethodDelete, path+"/permanent", key, expect)
+}
+
+func TestInventoryPermanentDeletionReplaysAndSharedPhotos(t *testing.T) {
+	f := newInventoryFixture(t)
+	photo := testInventoryPoster(t, 110)
+	const productInput = `{"name":"Produk salah","price":71000,"initial_motifs":[{"variants":[{"size":"M","stock":3},{"size":"L","stock":2}]}]}`
+	putProduct := func(key string) *httptest.ResponseRecorder {
+		return f.multipart(http.MethodPost, "/api/products", productInput, key, photo)
+	}
+	res := putProduct("create-wrong")
+	requireInventoryStatus(t, res, http.StatusCreated)
+	product := decodeInventoryResponse[Product](t, res)
+	res = f.multipart(http.MethodPost, "/api/products", `{"name":"Produk tersisa","price":71000}`, "create-shared", photo)
+	requireInventoryStatus(t, res, http.StatusCreated)
+	p := fmt.Sprintf("/api/products/%d", product.ID)
+	first := product.Motifs[0]
+	m := fmt.Sprintf("%s/motifs/%d", p, first.ID)
+	left, right := first.Variants[0], first.Variants[1]
+	adjust := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":2,"expected_size":"M"}]}`, left.ID)
+	requireInventoryStatus(t, f.json(http.MethodPost, p+"/stock", adjust, "old-restock"), http.StatusOK)
+	v := fmt.Sprintf("%s/variants/%d", m, left.ID)
+
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, v, left.Size, "stale-delete", left), http.StatusConflict)
+	left.Stock += 2
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, v, left.Size, "delete-size", left), http.StatusNoContent)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, v, left.Size, "delete-size", left), http.StatusNoContent)
+	requireInventoryStatus(t, f.json(http.MethodPost, p+"/stock", adjust, "old-restock"), http.StatusConflict)
+	requireInventoryStatus(t, putProduct("create-wrong"), http.StatusConflict)
+	f.count("SELECT COUNT(*) FROM stock_movements", 1)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, fmt.Sprintf("%s/variants/%d", m, right.ID), right.Size, "last-size", right), http.StatusNoContent)
+	if got := f.model(p).Motifs[0]; got.ID != first.ID || len(got.Variants) != 0 || got.ImageURL != first.ImageURL {
+		t.Fatalf("removing the last size should preserve the motif and photo: %+v", got)
+	}
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, m, first.Name, "delete-motif"), http.StatusNoContent)
+	f.count("SELECT COUNT(*) FROM stock_movements", 0)
+
+	res = f.multipart(http.MethodPost, p+"/motifs", `[{"variants":[{"size":"XL","stock":4}]}]`, "add-motif", photo)
+	requireInventoryStatus(t, res, http.StatusCreated)
+	replacement := decodeInventoryResponse[[]Motif](t, res)[0]
+	if replacement.ID <= first.ID || replacement.Variants[0].ID <= right.ID {
+		t.Fatalf("reused a deleted catalog ID: %+v", replacement)
+	}
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, p, product.Name, "delete-product", replacement.Variants...), http.StatusNoContent)
+	requireInventoryStatus(t, f.multipart(http.MethodPost, p+"/motifs", `[{"variants":[{"size":"XL","stock":4}]}]`, "add-motif", photo), http.StatusConflict)
+	requireInventoryStatus(t, f.json(http.MethodGet, product.ImageURL, "", ""), http.StatusOK)
+	f.count("SELECT COUNT(*) FROM inventory_photos", 1)
+	f.count("SELECT COUNT(*) FROM stock_movements", 0)
+	f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+
+	res = putProduct("replacement")
+	requireInventoryStatus(t, res, http.StatusCreated)
+	next := decodeInventoryResponse[Product](t, res)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, fmt.Sprintf("/api/products/%d", next.ID),
+		next.Name, "delete-highest-product", next.Motifs[0].Variants...), http.StatusNoContent)
+	res = putProduct("after-delete-highest")
+	requireInventoryStatus(t, res, http.StatusCreated)
+	newest := decodeInventoryResponse[Product](t, res)
+	if newest.ID <= next.ID {
+		t.Fatalf("reused the highest deleted product ID: %+v", newest)
+	}
+}
+
+func TestInventoryPermanentDeletionGuardsHistoricalOrdersAndRollsBack(t *testing.T) {
+	f := newInventoryFixture(t)
+	product := f.createModel()
+	motif := f.createMotif(product, `[{"size":"M","stock":3},{"size":"L","stock":2}]`)
+	first, last := motif.Variants[0], motif.Variants[1]
+	motifPath := fmt.Sprintf("%s/motifs/%d", product, motif.ID)
+	firstPath := fmt.Sprintf("%s/variants/%d", motifPath, first.ID)
+	lastPath := fmt.Sprintf("%s/variants/%d", motifPath, last.ID)
+
+	if _, err := f.db.Exec(`CREATE TRIGGER stop_variant_delete BEFORE DELETE ON variants
+		BEGIN SELECT RAISE(ABORT,'forced mid-delete failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, lastPath, last.Size, "rollback", last), http.StatusInternalServerError)
+	f.count("SELECT COUNT(*) FROM stock_movements", 2)
+	f.count("SELECT COUNT(*) FROM variants", 2)
+	f.count("SELECT COUNT(*) FROM inventory_requests WHERE key='rollback'", 0)
+	if _, err := f.db.Exec("DROP TRIGGER stop_variant_delete"); err != nil {
+		t.Fatal(err)
+	}
+
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Pembeli uji", Phone: "081234567890"})
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID,
+		OrderSelection{VariantID: first.ID, Quantity: 1}, OrderSelection{VariantID: last.ID, Quantity: 1}), "reserve")
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, firstPath, first.Size, "reserved", first), http.StatusConflict)
+	item := mvpOrderDetail(t, f, order.ID).Items[0]
+	sendOrderAction(t, f, order.ID, "remove-from-order", OrderAction{Action: "reduce_item", ItemID: item.ID, RemoveQuantity: 1, ExpectedRevision: 1}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "cancel-order", OrderAction{Action: "cancel", ExpectedRevision: 2}, http.StatusOK)
+	f.count(fmt.Sprintf("SELECT COUNT(*) FROM order_items WHERE variant_id=%d", first.ID), 0)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, firstPath, first.Size, "removed-item-history", first), http.StatusConflict)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, lastPath, last.Size, "cancelled-order-history", last), http.StatusConflict)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, motifPath, motif.Name, "motif-history", first, last), http.StatusConflict)
+	requireInventoryStatus(t, deleteCatalogFixture(t, f, product, "Model uji", "product-history", first, last), http.StatusConflict)
+	f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+}
+
+func TestInventoryPermanentDeletionRacesOrderCreation(t *testing.T) {
+	for _, target := range []string{"product", "size"} {
+		t.Run(target, func(t *testing.T) {
+			f := newInventoryFixture(t)
+			product := f.createModel()
+			motif := f.createMotif(product, `[{"size":"M","stock":1},{"size":"L","stock":1}]`)
+			first := motif.Variants[0]
+			customer := createMVPCustomer(t, f, CustomerInput{Name: "Pembeli uji", Phone: "081234567890"})
+
+			path, name, variants := product, "Model uji", motif.Variants
+			if target == "size" {
+				path = fmt.Sprintf("%s/motifs/%d/variants/%d", product, motif.ID, first.ID)
+				name, variants = first.Size, []Variant{first}
+			}
+			barrier := make(chan struct{})
+			deleted, ordered := make(chan int, 1), make(chan int, 1)
+			go func() {
+				<-barrier
+				deleted <- deleteCatalogFixture(t, f, path, name, "concurrent-delete", variants...).Code
+			}()
+			go func() {
+				<-barrier
+				ordered <- sendMVP(t, f, http.MethodPost, "/api/orders", "concurrent-order",
+					mvpOrderInput(customer.ID, OrderSelection{VariantID: first.ID, Quantity: 1})).Code
+			}()
+			close(barrier)
+			delCode, orderCode := <-deleted, <-ordered
+			switch {
+			case delCode == http.StatusNoContent && orderCode == http.StatusConflict:
+				f.count("SELECT COUNT(*) FROM orders", 0)
+			case delCode == http.StatusConflict && orderCode == http.StatusCreated:
+				f.count("SELECT COUNT(*) FROM variants WHERE reserved=1", 1)
+			default:
+				t.Fatalf("expected exactly one mutation to win, delete=%d order=%d", delCode, orderCode)
+			}
+			f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+		})
+	}
+}
+
+func TestInventoryConcurrentRestockAndCorrection(t *testing.T) {
+	f := newInventoryFixture(t)
+	path := f.createModel()
+	variant := f.createMotif(path, `[{"size":"M","stock":4}]`).Variants[0]
+	restock := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":3,"expected_size":"M"}]}`, variant.ID)
+	correction := fmt.Sprintf(`{"reason":"koreksi","changes":[{"variant_id":%d,"quantity":2,"expected_physical":4,"expected_size":"M"}]}`, variant.ID)
+	start := make(chan struct{})
+	restockResult, correctionResult := make(chan int, 1), make(chan int, 1)
+	go func() {
+		<-start
+		restockResult <- f.json(http.MethodPost, path+"/stock", restock, "parallel-restock").Code
+	}()
+	go func() {
+		<-start
+		correctionResult <- f.json(http.MethodPost, path+"/stock", correction, "parallel-correction").Code
+	}()
+	close(start)
+	restockCode, correctionCode := <-restockResult, <-correctionResult
+	if restockCode != http.StatusOK {
+		t.Fatalf("restock status = %d", restockCode)
+	}
+	switch correctionCode {
+	case http.StatusConflict:
+		assertMVPStock(t, f, path, 7, 0)
+		f.count("SELECT COUNT(*) FROM stock_movements", 2)
+	case http.StatusOK:
+		assertMVPStock(t, f, path, 5, 0)
+		f.count("SELECT COUNT(*) FROM stock_movements", 3)
+	default:
+		t.Fatalf("correction status = %d", correctionCode)
+	}
+}

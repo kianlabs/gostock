@@ -785,3 +785,35 @@ func TestOrderPriceReviewDetectsOffsettingCatalogChanges(t *testing.T) {
 		t.Fatalf("reviewed catalog prices were not snapshotted: %+v", got)
 	}
 }
+
+func TestMVPOrderMotifLabelAdaptsWithoutChangingSnapshot(t *testing.T) {
+	f := newInventoryFixture(t)
+	path := f.createModel()
+	first := f.createMotif(path, `[{"size":"M","stock":3}]`)
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan uji", Phone: "081234567890"})
+	order := createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{
+		VariantID: first.Variants[0].ID, Quantity: 1,
+	}), "adaptive-motif-order")
+
+	checkLabel := func(hide bool) {
+		t.Helper()
+		detail := mvpOrderDetail(t, f, order.ID)
+		response := f.json(http.MethodGet, "/api/orders/preparation", "", "")
+		requireInventoryStatus(t, response, http.StatusOK)
+		page := decodeInventoryResponse[PreparationPage](t, response)
+		if len(page.Orders) != 1 || len(page.Orders[0].Items) != 1 || len(detail.Items) != 1 {
+			t.Fatalf("expected one order item in detail and picking: %+v, %+v", detail.Items, page.Orders)
+		}
+		for _, item := range []OrderItem{detail.Items[0], page.Orders[0].Items[0]} {
+			if item.HideMotifName != hide || item.MotifName != first.Name || item.VariantID != first.Variants[0].ID {
+				t.Fatalf("hide motif=%t, unexpected snapshot: %+v", hide, item)
+			}
+		}
+	}
+	checkLabel(true)
+
+	f.createMotif(path, `[{"size":"L","stock":2}]`)
+	firstPath := fmt.Sprintf("%s/motifs/%d", path, first.ID)
+	requireInventoryStatus(t, f.json(http.MethodPatch, firstPath, `{"name":"Nama katalog baru"}`, ""), http.StatusNoContent)
+	checkLabel(false)
+}

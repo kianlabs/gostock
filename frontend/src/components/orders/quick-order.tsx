@@ -38,7 +38,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   }, hasDraft);
   const products = catalog.data ?? [];
   const lines = products.flatMap((product) => product.motifs.flatMap((motif) => motif.variants
-    .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: `${product.name} · ${motif.name}` }))));
+    .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}` }))));
   const items = lines.map(({ variant, quantity }) => ({
     variant_id: variant.id, quantity, expected_size: variant.size, expected_unit_price: variant.price,
   }));

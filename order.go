@@ -37,14 +37,15 @@ type OrderInput struct {
 }
 
 type OrderItem struct {
-	ID        int    `json:"id"`
-	VariantID int    `json:"variant_id"`
-	ModelName string `json:"model_name"`
-	MotifName string `json:"motif_name"`
-	Size      string `json:"size"`
-	Quantity  int    `json:"quantity"`
-	UnitPrice int64  `json:"unit_price"`
-	PhotoURL  string `json:"photo_url"`
+	ID            int    `json:"id"`
+	VariantID     int    `json:"variant_id"`
+	ModelName     string `json:"model_name"`
+	MotifName     string `json:"motif_name"`
+	HideMotifName bool   `json:"hide_motif_name,omitempty"`
+	Size          string `json:"size"`
+	Quantity      int    `json:"quantity"`
+	UnitPrice     int64  `json:"unit_price"`
+	PhotoURL      string `json:"photo_url"`
 }
 
 type Order struct {

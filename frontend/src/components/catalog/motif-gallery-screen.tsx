@@ -70,7 +70,7 @@ export function MotifGalleryScreen({
         </div>
         <div className="flex items-center gap-1.5">
           {onManageModel && <Button variant="secondary" size="icon" className="size-11 rounded-full"
-            aria-label="Kelola model" onClick={onManageModel}><Ellipsis aria-hidden="true" /></Button>}
+            aria-label="Kelola produk" onClick={onManageModel}><Ellipsis aria-hidden="true" /></Button>}
           <CatalogAddButton label="Motif" onClick={onAddMotif} />
         </div>
       </header>

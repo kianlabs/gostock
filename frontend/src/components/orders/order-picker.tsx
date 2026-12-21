@@ -24,6 +24,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const [editing, setEditing] = useState<number | undefined>(initialMotif);
   const product = products.find(({ id }) => id === productId) ?? products[0];
   const only = product?.motifs.length === 1 ? product.motifs[0] : undefined;
+  const singlePhoto = only?.thumbnail_url || only?.image_url || product?.image_url;
   const motifs = product?.motifs.filter((motif) =>
     motif.name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")) &&
     (!readyOnly || motif.variants.some((variant) => variant.available > 0 || selection[variant.id] > 0))) ?? [];
@@ -76,11 +77,11 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     {only && product ? <div className="mt-4 rounded-motif bg-card p-3">
       <div className="flex items-center gap-3">
         <div className="w-20 shrink-0">
-          <CatalogPhoto photo={only.image_url ? { src: only.thumbnail_url || only.image_url, alt: product.name } : undefined} placeholder="Foto produk" className="rounded-photo" />
+          <CatalogPhoto photo={singlePhoto ? { src: singlePhoto, alt: product.name } : undefined} placeholder="Foto produk" className="rounded-photo" />
         </div>
-        <p className="font-semibold wrap-anywhere">{only.name}</p>
+        <p className="font-semibold wrap-anywhere">{product.name}</p>
       </div>
-      <ul className="mt-3 divide-y">
+      {only.variants.length ? <ul className="mt-3 divide-y">
         {only.variants.map((variant) => {
           const chosen = selection[variant.id] ?? 0;
           return <li key={variant.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
@@ -91,7 +92,10 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
               disabled={!variant.available && !chosen} value={String(chosen)} onChange={(raw) => changeQuantity(variant, raw)} />
           </li>;
         })}
-      </ul>
+      </ul> : <CatalogState status={{
+        kind: "empty", message: "Produk ini belum memiliki ukuran. Pilih produk lain atau tambahkan ukuran.",
+        action: { label: "Kelola ukuran", onClick: () => { window.location.hash = `/stok/${product.id}/motif/${only.id}?aksi=edit-motif`; } },
+      }} />}
     </div> : motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {motifs.map((item) => {
         const single = item.variants.length === 1 ? item.variants[0] : undefined;
@@ -104,7 +108,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           <div className="mx-1 mt-2 border-b pb-2 text-sm text-muted-foreground min-[380px]:mx-3">
             <p className="font-semibold text-base text-foreground wrap-anywhere">{item.name}</p>
             <p>{Number.isFinite(price) ? formatRupiah(price) : "—"}</p>
-            <p className="wrap-anywhere">{!single && "Ukuran "}{item.variants.map((variant) => variant.size).join(", ")}</p>
+            <p className="wrap-anywhere">{item.variants.length ? `${single ? "" : "Ukuran "}${item.variants.map((variant) => variant.size).join(", ")}` : "Belum ada ukuran"}</p>
             <p className={ready ? "text-ready" : "text-destructive"}>{ready} pcs ready</p>
           </div>
           {single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">

@@ -1,4 +1,5 @@
 import { AppLayout } from "@/components/layout/app-layout";
+import type { StockAdjustMode } from "@/components/inventory/stock-adjust-sheet";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { cn } from "@/lib/utils";
@@ -32,22 +33,23 @@ export interface MotifDetailScreenProps {
   backLink?: CatalogLink;
   backLabel?: string;
   onStockHistory?: () => void;
-  onAdjustStock?: () => void;
-  singleActions?: { add: () => void; restock: () => void; manage: () => void };
+  onAdjustStock?: (mode: StockAdjustMode) => void;
+  singleActions?: { add: () => void; manage: () => void };
   onManageMotif?: () => void;
+  onManageSizes?: () => void;
   notice?: string;
   orderHref?: string;
 }
 
 export function MotifDetailScreen({
-  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, singleActions, notice, orderHref,
+  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, singleActions, notice, orderHref, onManageSizes,
 }: MotifDetailScreenProps) {
   const canAct = !status && !!detail;
   const actions = (
     <div className="app-bottom" role="group" aria-label="Aksi motif">
       <div className="grid min-h-[72px] grid-cols-[140fr_218fr] items-center gap-2.5 rounded-action-bar border border-border bg-card p-[9px]">
-        <Button variant="secondary" className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" onClick={onAdjustStock} disabled={!canAct || !onAdjustStock}>
-          Atur stok
+        <Button variant="secondary" className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" onClick={() => onAdjustStock?.("correct")} disabled={!canAct || !onAdjustStock}>
+          Koreksi stok
         </Button>
         <Button className="h-[52px] rounded-(--radius-action) px-2 text-[clamp(12px,3.9vw,16px)] font-semibold" nativeButton={!orderHref} render={orderHref ? <a href={orderHref} /> : undefined} disabled={!canAct || !orderHref}>
           Catat pesanan
@@ -71,13 +73,13 @@ export function MotifDetailScreen({
         {status ? <CatalogState status={status} /> : detail ? (
           <>
             {detail.photo?.src.trim() ? (
-              <MotifPhotoViewer key={detail.photo.src} photo={detail.photo} title={`${detail.modelName} · ${detail.motifName}`} />
+              <MotifPhotoViewer key={detail.photo.src} photo={detail.photo} title={singleActions ? detail.modelName : `${detail.modelName} · ${detail.motifName}`} />
             ) : (
               <CatalogPhoto photo={detail.photo} placeholder="Foto motif" className="mx-auto max-w-[268px] rounded-photo bg-card" eager />
             )}
             <div className="mt-3.5 tabular-nums">
               <div className="flex items-center justify-between gap-2">
-                <p className="leading-5 text-muted-foreground wrap-anywhere">{singleActions ? detail.motifName : detail.modelName}</p>
+                {!singleActions && <p className="leading-5 text-muted-foreground wrap-anywhere">{detail.modelName}</p>}
                 <Button className="h-11 rounded-full text-info" variant="ghost" onClick={onManageMotif}>Kelola motif</Button>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -87,12 +89,15 @@ export function MotifDetailScreen({
               <p className={cn("mt-2 leading-5 font-semibold", detail.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(detail.ready)} ready</p>
             </div>
             <div className="mt-[13px]">
-              {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran." }} />}
+              {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran.", action: onManageSizes ? { label: "Kelola ukuran", onClick: onManageSizes } : undefined }} />}
             </div>
-            {singleActions && <div className="mt-4 flex flex-wrap gap-2">
-              <Button variant="secondary" className="h-11 rounded-full" onClick={singleActions.restock}>Restock</Button>
+            {onAdjustStock && <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="secondary" className="h-11 rounded-full" onClick={() => onAdjustStock("add")}>Tambah stok</Button>
+              <Button variant="outline" className="h-11 rounded-full" onClick={() => onAdjustStock("reduce")}>Kurangi stok</Button>
+            </div>}
+            {singleActions && <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" className="h-11 rounded-full" onClick={singleActions.add}>Tambah motif</Button>
-              <Button variant="ghost" className="h-11 rounded-full text-info" onClick={singleActions.manage}>Kelola model</Button>
+              <Button variant="ghost" className="h-11 rounded-full text-info" onClick={singleActions.manage}>Kelola produk</Button>
             </div>}
           </>
         ) : <CatalogState status={{ kind: "empty", message: "Detail motif tidak tersedia." }} />}

@@ -32,8 +32,14 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 	var motifs []Motif
 	err := r.transact(ctx, func(tx *sql.Tx) error {
 		replayed, err := op.replay(ctx, tx, &motifs)
-		if err != nil || replayed {
+		if err != nil {
 			return err
+		}
+		if replayed {
+			if err := requireReplayTargets(ctx, tx, "products", []int{productID}); err != nil {
+				return err
+			}
+			return requireMotifReplayTargets(ctx, tx, motifs)
 		}
 		defaultPrice, modelPhotoID, err := readMotifDefaults(tx.QueryRowContext(ctx, motifDefaultsQuery, productID), inputs)
 		if err != nil {
@@ -76,8 +82,10 @@ func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, i
 		motif.ImageURL = "/api/photos/" + photoID.String
 		motif.ThumbnailURL = thumbnailURL(photoID)
 	}
-	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (product_id, name, image_url, photo_id)
-		VALUES (?, ?, '', ?) RETURNING id`, productID, motif.Name, photoID).Scan(&motif.ID)
+	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (id,product_id,name,image_url,photo_id)
+		VALUES (MAX((SELECT COALESCE(MAX(id),0) FROM motifs),COALESCE((
+			SELECT CAST(response AS INTEGER) FROM inventory_requests WHERE scope='catalog:deleted-id' AND key='motifs'
+		),0))+1,?,?,'',?) RETURNING id`, productID, motif.Name, photoID).Scan(&motif.ID)
 	if err != nil {
 		return Motif{}, fmt.Errorf("insert motif: %w", err)
 	}

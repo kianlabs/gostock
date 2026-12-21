@@ -7,20 +7,23 @@ import { cn } from "@/lib/utils";
 import type { Motif } from "@/types/product";
 import { inventoryInteger } from "./motif-draft";
 
-export function StockMotifHeader({ motif, modelName, description }: {
+export function StockMotifHeader({ motif, modelName, showModelOnly, modelPhoto, description }: {
   motif: Motif;
   modelName?: string;
+  showModelOnly?: boolean;
+  modelPhoto?: string;
   description: ReactNode;
 }) {
-  const poster = motif.thumbnail_url || motif.image_url;
+  const poster = motif.thumbnail_url || motif.image_url || modelPhoto;
+  const name = showModelOnly ? modelName : motif.name;
   return (
     <div className="flex min-w-0 items-center gap-3">
       <div className="w-12 shrink-0">
-        <CatalogPhoto photo={poster ? { src: poster, alt: `Foto ${motif.name}` } : undefined} placeholder="" className="rounded-photo" />
+        <CatalogPhoto photo={poster ? { src: poster, alt: `Foto ${name}` } : undefined} placeholder="" className="rounded-photo" />
       </div>
       <div className="min-w-0 wrap-anywhere">
-        {modelName && <p className="text-sm text-muted-foreground">{modelName}</p>}
-        <p className="font-semibold">{motif.name}</p>
+        {!showModelOnly && modelName && <p className="text-sm text-muted-foreground">{modelName}</p>}
+        <p className="font-semibold">{name}</p>
         <div className="text-xs leading-5 tabular-nums text-muted-foreground">{description}</div>
       </div>
     </div>

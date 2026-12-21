@@ -140,13 +140,15 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
           {visible.map(({ motif, summary }) => (
             <li key={motif.id} className="px-0 py-3">
               <div className="px-3">
-                <StockMotifHeader motif={motif} description={<>
+                <StockMotifHeader motif={motif} modelName={product.motifs.length === 1 ? product.name : undefined} showModelOnly={product.motifs.length === 1} modelPhoto={product.motifs.length === 1 ? product.image_url : undefined} description={<>
                   Fisik {catalogNumber.format(summary.physical)} · <span className="text-keep">Keep {catalogNumber.format(summary.keep)}</span> · <span className="text-ready">Ready {catalogNumber.format(summary.ready)}</span>
                 </>} />
               </div>
               <ul className={cn("mt-3 text-sm", mode === "Detail" ? "divide-y divide-border border-t border-border" : "rounded-search bg-card px-2")}>
+                {motif.variants.length === 0 && <a className="my-2 inline-flex min-h-11 items-center text-info"
+                  href={`#/stok/${product.id}/motif/${motif.id}?aksi=edit-motif`}>Kelola ukuran</a>}
                 {motif.variants.map((variant) => (
-                  <RestockVariant key={variant.id} motifName={motif.name} variant={variant} mode={mode} draft={draft} locked={mutation.uncertain} onChange={(value) => setNumbers({ [variant.id]: value })} />
+                  <RestockVariant key={variant.id} motifName={product.motifs.length === 1 ? product.name : motif.name} variant={variant} mode={mode} draft={draft} locked={mutation.uncertain} onChange={(value) => setNumbers({ [variant.id]: value })} />
                 ))}
               </ul>
             </li>
@@ -192,7 +194,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
             <ul className="divide-y divide-border rounded-search border border-border bg-background px-3">
               {filled.map(({ motif, changes }) => (
                 <li key={motif.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-                  <span className="wrap-anywhere">{motif.name} · {changes.map((entry) => `${entry.expected_size} +${entry.quantity}`).join(", ")}</span><span className="font-semibold text-ready">+{catalogNumber.format(changes.reduce((sum, change) => sum + change.quantity, 0))} pcs</span>
+                  <span className="wrap-anywhere">{product.motifs.length === 1 ? product.name : motif.name} · {changes.map((entry) => `${entry.expected_size} +${entry.quantity}`).join(", ")}</span><span className="font-semibold text-ready">+{catalogNumber.format(changes.reduce((sum, change) => sum + change.quantity, 0))} pcs</span>
                 </li>
               ))}
             </ul>

@@ -60,7 +60,7 @@ export function StockHistoryScreen({ product, motif, backLink }: {
         <h1 className="text-2xl font-semibold tracking-tight">Riwayat stok</h1>
       </header>
       <div className="mt-6 px-3">
-        <StockMotifHeader motif={motif} modelName={product.name} description={
+        <StockMotifHeader motif={motif} modelName={product.name} showModelOnly={product.motifs.length === 1} modelPhoto={product.motifs.length === 1 ? product.image_url : undefined} description={
           <>Fisik {catalogNumber.format(summary.physical)} pcs · {catalogNumber.format(summary.ready)} ready · {catalogNumber.format(summary.keep)} keep</>
         } />
       </div>

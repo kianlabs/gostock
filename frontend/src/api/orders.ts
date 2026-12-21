@@ -14,6 +14,7 @@ export interface OrderItem extends OrderSelection {
   id: number;
   model_name: string;
   motif_name: string;
+  hide_motif_name?: boolean;
   size: string;
   unit_price: number;
   photo_url: string;
@@ -104,4 +105,12 @@ export function orderWrite(path: string, body: OrderInput | OrderAction, key: st
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(body),
   });
+}
+
+export function orderItemName(item: OrderItem) {
+  return item.hide_motif_name ? item.model_name : `${item.model_name} · ${item.motif_name}`;
+}
+
+export function orderOwnerName(owner: Order["owner"]) {
+  return owner === "Mama" ? "Mamah" : owner;
 }

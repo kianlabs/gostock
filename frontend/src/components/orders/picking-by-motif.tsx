@@ -1,3 +1,4 @@
+import { orderItemName } from "@/api/orders";
 import { CheckCircle2 } from "lucide-react";
 import { deliveries, orderDate, orderNumber, type OrderItem, type PreparationRow } from "@/api/orders";
 import { OrderThumbnail } from "./orders-screen";
@@ -31,7 +32,7 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
         <div className="flex items-center gap-3">
           <OrderThumbnail large url={item.photo_url} />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold wrap-anywhere">{item.model_name} · {item.motif_name}</p>
+            <p className="font-semibold wrap-anywhere">{orderItemName(item)}</p>
             <p className="text-sm text-muted-foreground">Ukuran {item.size}</p>
             <p className="mt-0.5 text-xs tabular-nums">
               <span className={pendingQty ? "text-keep" : "text-muted-foreground"}>{pendingQty} belum siap</span>

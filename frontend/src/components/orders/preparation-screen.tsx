@@ -1,3 +1,4 @@
+import { orderItemName } from "@/api/orders";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery } from "@/api/orders";
@@ -90,7 +91,7 @@ export function PreparationScreen() {
           <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {orderDate.format(order.fulfillment_at * 1000)} WIB</p>
           {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
           <ul className="my-2 divide-y divide-border">{order.items.map((item) => <li key={item.id} className="flex items-center gap-2 py-2">
-            <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{item.model_name} · {item.motif_name}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
+            <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{orderItemName(item)}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
             <strong className="text-info">{item.quantity} pcs</strong>
           </li>)}</ul>
           <div className="flex flex-wrap justify-between gap-1">

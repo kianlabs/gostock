@@ -129,9 +129,19 @@ func (r *ProductRepository) orderDetail(ctx context.Context, id int) (OrderDetai
 	return detail, err
 }
 
+// Derive the label from the current catalog while preserving the order snapshot.
+const hideOrderMotifName = `EXISTS (
+        SELECT 1 FROM variants v JOIN motifs m ON m.id = v.motif_id
+        WHERE v.id = i.variant_id AND m.archived_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM motifs sibling
+            WHERE sibling.product_id = m.product_id AND sibling.id <> m.id AND sibling.archived_at IS NULL
+        )
+    )`
+
 func readOrderItems(ctx context.Context, tx *sql.Tx, id int) ([]OrderItem, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,variant_id,model_name,motif_name,size,quantity,unit_price,
-		COALESCE('/api/photos/' || photo_id || '?thumbnail=1',legacy_photo) FROM order_items WHERE order_id=? ORDER BY id`, id)
+		COALESCE('/api/photos/' || photo_id || '?thumbnail=1',legacy_photo), `+hideOrderMotifName+`
+		FROM order_items i WHERE order_id=? ORDER BY id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +149,7 @@ func readOrderItems(ctx context.Context, tx *sql.Tx, id int) ([]OrderItem, error
 	items := []OrderItem{}
 	for rows.Next() {
 		var item OrderItem
-		if err := rows.Scan(&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL); err != nil {
+		if err := rows.Scan(&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -172,7 +182,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, bef
 		ORDER BY id DESC LIMIT 21
 	) SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.revision,
 		i.id,i.variant_id,i.model_name,i.motif_name,i.size,i.quantity,i.unit_price,
-		COALESCE('/api/photos/'||i.photo_id||'?thumbnail=1',i.legacy_photo)
+		COALESCE('/api/photos/'||i.photo_id||'?thumbnail=1',i.legacy_photo), `+hideOrderMotifName+`
 		FROM selected o JOIN order_items i ON i.order_id=o.id ORDER BY o.id DESC,i.id`, channel, channel, before, before)
 	if err != nil {
 		return PreparationPage{}, err
@@ -183,7 +193,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, bef
 		var order PreparationOrder
 		var item OrderItem
 		if err := rows.Scan(&order.ID, &order.Customer, &order.Channel, &order.Address, &order.Status, &order.FulfillmentAt, &order.Revision,
-			&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL); err != nil {
+			&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
 			return page, err
 		}
 		if len(page.Orders) == 0 || page.Orders[len(page.Orders)-1].ID != order.ID {

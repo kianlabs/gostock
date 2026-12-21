@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import type { ReactNode } from "react";
+import { cloneElement, useId, type ReactElement, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +22,13 @@ export function ScreenHeader({ title, back, action, subtitle }: { title: string;
   </header>;
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid min-w-0 gap-1.5 text-sm text-muted-foreground">{label}{children}</label>;
+export function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
+  const generatedId = useId();
+  const id = children.props.id ?? generatedId;
+  return <div className="grid min-w-0 gap-1.5 text-sm text-muted-foreground">
+    <label htmlFor={id}>{label}</label>
+    {cloneElement(children, { id })}
+  </div>;
 }
 
 export function Feedback({ error }: { error: unknown }) {

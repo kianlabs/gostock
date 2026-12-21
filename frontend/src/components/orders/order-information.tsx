@@ -53,7 +53,7 @@ export function OrderInformation({ draft, update, locked, error }: {
       </fieldset>
     </section>
     <Field label="Dicatat untuk"><select className={fieldClass} value={draft.owner} onChange={(e) => set("owner", e.currentTarget.value as OrderFormDraft["owner"])}>
-      <option>Mama</option><option>Kyan</option>
+      <option value="Mama">Mamah</option><option value="Kyan">Kyan</option>
     </select></Field>
     <label className="flex min-h-11 items-center gap-2 text-sm">
       <input className="size-4 accent-foreground" type="checkbox" checked={schedule} onChange={(e) => {
