@@ -111,6 +111,8 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     conflict: isInventoryConflict(mutation.error),
     uncertain: isAmbiguous(mutation.error),
     error: mutation.error,
-    reset: mutation.reset,
+    // Never clear an unconfirmed result: reset would let a fresh key
+    // duplicate a request that may already have committed.
+    reset: () => { if (!isAmbiguous(mutation.error)) mutation.reset(); },
   };
 }

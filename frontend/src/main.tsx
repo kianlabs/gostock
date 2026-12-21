@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AuthGate } from "@/components/auth/auth-gate";
 import { guardDraftNavigation } from "@/lib/use-draft-guard";
+import { ConfirmDialogProvider } from "@/lib/confirm-dialog";
 import WorkspaceApp from "./workspace-app";
 import "./index.css";
 
@@ -12,7 +13,7 @@ const queryClient = new QueryClient();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AuthGate><WorkspaceApp /></AuthGate>
+      <ConfirmDialogProvider><AuthGate><WorkspaceApp /></AuthGate></ConfirmDialogProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

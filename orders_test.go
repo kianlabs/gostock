@@ -276,13 +276,11 @@ func TestMVPOrderClientSuppliedPricesNeverBecomeSnapshots(t *testing.T) {
 	  "customer_id":%d,"owner":"Kyan","channel":"btc","payment_status":"unpaid","payment_method":"cash",
 	  "shipping_fee":500000,"subtotal":1,"items":[{"variant_id":%d,"quantity":1,"unit_price":1}]
 	}`, customer.ID, variant.ID)
+	// Strict JSON: client-supplied price fields are rejected outright, so
+	// they can never become snapshots.
 	response := f.json(http.MethodPost, "/api/orders", body, "price-from-catalog")
-	requireInventoryStatus(t, response, http.StatusCreated)
-	result := decodeInventoryResponse[OrderReceipt](t, response)
-	saved := mvpOrderDetail(t, f, result.ID)
-	if saved.Subtotal != 71000 || saved.ShippingFee != 0 || len(saved.Items) != 1 || saved.Items[0].UnitPrice != 71000 {
-		t.Fatalf("catalog price and BTC shipping fee were overridden by input: %+v", saved)
-	}
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+	f.count("SELECT COUNT(*) FROM orders", 0)
 }
 
 func TestMVPOrderDefaultKeepDeadlineUsesNextWarehouseReview(t *testing.T) {

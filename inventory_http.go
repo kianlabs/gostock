@@ -21,6 +21,7 @@ const maxInventoryJSON = 128 << 10
 
 func decodeInventoryJSON(body io.Reader, output any) error {
 	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(output); err != nil {
 		return requestReadError(err)
 	}
@@ -36,10 +37,44 @@ func requestReadError(err error) error {
 	if errors.As(err, &sizeError) {
 		return sizeError
 	}
-	return inventoryInputError("invalid request body")
+	return inventoryInputError("Isi permintaan tidak valid.")
+}
+
+type unsupportedMediaTypeError struct{}
+
+func (unsupportedMediaTypeError) Error() string {
+	return "Format permintaan harus JSON."
+}
+
+func requireJSONContentType(c *gin.Context) error {
+	media, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil || media != "application/json" {
+		return unsupportedMediaTypeError{}
+	}
+	return nil
+}
+
+// requireNoBody rejects a payload on mutations that take none, so a stray
+// or smuggled body is never silently ignored.
+func requireNoBody(c *gin.Context) error {
+	if c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return nil
+	}
+	var one [1]byte
+	n, err := c.Request.Body.Read(one[:])
+	if n > 0 {
+		return inventoryInputError("Permintaan ini tidak menerima isi.")
+	}
+	if err != nil && err != io.EOF {
+		return requestReadError(err)
+	}
+	return nil
 }
 
 func readJSON(c *gin.Context, output any) error {
+	if err := requireJSONContentType(c); err != nil {
+		return err
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxInventoryJSON)
 	return decodeInventoryJSON(c.Request.Body, output)
 }
@@ -67,6 +102,10 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 		}
 		name := part.FormName()
 		if name == "data" && !hasData && part.FileName() == "" {
+			media, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+			if err != nil || media != "application/json" {
+				return nil, unsupportedMediaTypeError{}
+			}
 			if err := decodeInventoryJSON(http.MaxBytesReader(c.Writer, part, maxInventoryJSON), output); err != nil {
 				return nil, err
 			}
@@ -114,7 +153,10 @@ func inventoryError(c *gin.Context, err error) {
 	var input inventoryInputError
 	var notFound inventoryNotFoundError
 	var sizeError *http.MaxBytesError
+	var mediaError unsupportedMediaTypeError
 	switch {
+	case errors.As(err, &mediaError):
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": err.Error()})
 	case errors.As(err, &sizeError):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Ukuran permintaan melebihi batas."})
 	case errors.Is(err, errPhotoBusy):
@@ -215,10 +257,10 @@ func readProductForm(c *gin.Context) (CreateProductRequest, map[int]*inventoryPh
 		return input, nil, err
 	}
 	if input.Name == "" {
-		return input, nil, inventoryInputError("product name is required")
+		return input, nil, inventoryInputError("Nama model wajib diisi.")
 	}
 	if input.Price <= 0 {
-		return input, nil, inventoryInputError("product price must be greater than zero")
+		return input, nil, inventoryInputError("Harga dasar harus lebih dari Rp0.")
 	}
 	if input.Price > maxInventoryValue {
 		return input, nil, inventoryInputError("Harga dasar melebihi batas.")
@@ -290,6 +332,10 @@ func (h inventoryHTTP) updateProduct(c *gin.Context) {
 }
 
 func (h inventoryHTTP) archiveProduct(c *gin.Context) {
+	if err := requireNoBody(c); err != nil {
+		inventoryError(c, err)
+		return
+	}
 	if id, ok := routeInventoryID(c, "product"); ok {
 		sendInventoryNoContent(c, h.repo.ArchiveProduct(c.Request.Context(), id))
 	}

@@ -9,9 +9,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -43,7 +46,12 @@ type adminAuth struct {
 	sessionIdle time.Duration
 	now         func() time.Time
 	kdfSlot     chan struct{}
-	crossOrigin *http.CrossOriginProtection
+	// trustCloudflareIP is opt-in: only enable behind the Cloudflare Tunnel,
+	// where the edge overwrites CF-Connecting-IP and the origin is loopback.
+	trustCloudflareIP bool
+	limiterMu         sync.Mutex
+	limiter           map[string]*loginBucket
+	crossOrigin       *http.CrossOriginProtection
 }
 
 func newAdminAuth(db *sql.DB, dataDir string, secureCookies bool) (*adminAuth, error) {
@@ -77,6 +85,13 @@ func newAdminAuth(db *sql.DB, dataDir string, secureCookies bool) (*adminAuth, e
 			}
 			*entry.dest = value
 		}
+	}
+	switch os.Getenv("GOSTOCK_TRUST_CLOUDFLARE_IP") {
+	case "", "0":
+	case "1":
+		auth.trustCloudflareIP = true
+	default:
+		return nil, errors.New("GOSTOCK_TRUST_CLOUDFLARE_IP harus 0 atau 1")
 	}
 	if auth.sessionIdle > auth.sessionAge {
 		auth.sessionIdle = auth.sessionAge
@@ -148,7 +163,7 @@ func newPINHash(pin string, pepper []byte) ([]byte, []byte) {
 	return salt, adminPINHash(pin, salt, pepper)
 }
 
-func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int64) (adminCredential, error) {
+func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int64, client string) (adminCredential, error) {
 	cred, err := a.credential(ctx)
 	if err != nil {
 		return cred, err
@@ -157,6 +172,9 @@ func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int
 		return cred, errAuthSession
 	}
 	now := a.now()
+	if blocked := a.clientBlockedUntil(client, now); blocked > now.Unix() {
+		return cred, pinThrottle{until: blocked}
+	}
 	if cred.blocked > now.Unix() {
 		return cred, pinThrottle{until: cred.blocked}
 	}
@@ -164,7 +182,19 @@ func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int
 		return cred, errPINSetup
 	}
 	if subtle.ConstantTimeCompare(adminPINHash(pin, cred.salt, a.pepper), cred.hash) == 1 {
+		a.clearClientFailures(client)
 		return cred, nil
+	}
+	if blocked := a.recordClientFailure(client, now); blocked > now.Unix() {
+		// The per-client bucket already throttles this source; still count
+		// toward the persistent global backstop below.
+		if err := a.failedAttempt(ctx, cred, now); err != nil {
+			var throttle pinThrottle
+			if errors.As(err, &throttle) {
+				return cred, err
+			}
+		}
+		return cred, pinThrottle{until: blocked}
 	}
 	return cred, a.failedAttempt(ctx, cred, now)
 }
@@ -175,6 +205,13 @@ func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredenti
 	defer cancel()
 
 	cutoff := now.Add(-adminFailureWindow).Unix()
+	threshold := a.maxFailures
+	if a.trustCloudflareIP {
+		// Per-client buckets stop a single source at maxFailures; the
+		// persistent global lock is only a backstop against rotating
+		// sources, so one stranger cannot lock the owner out as easily.
+		threshold = a.maxFailures * 4
+	}
 	var blocked int64
 	err := a.repo.db.QueryRowContext(ctx, `WITH attempt AS MATERIALIZED (
 		SELECT CASE WHEN first_failure_at<=? THEN 1 ELSE failures+1 END AS count,
@@ -186,7 +223,7 @@ func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredenti
 		blocked_until=CASE WHEN attempt.count>=? THEN ? ELSE 0 END
 	FROM attempt WHERE a.id=1 RETURNING blocked_until`,
 		cutoff, cutoff, now.Unix(), cred.revision, now.Unix(),
-		a.maxFailures, a.maxFailures, a.maxFailures, now.Add(a.lockout).Unix()).Scan(&blocked)
+		threshold, threshold, threshold, now.Add(a.lockout).Unix()).Scan(&blocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		current, lookupErr := a.credential(ctx)
 		if lookupErr != nil {
@@ -215,3 +252,95 @@ func (a *adminAuth) acquire() bool {
 }
 
 func (a *adminAuth) release() { <-a.kdfSlot }
+
+type loginBucket struct {
+	failures     int
+	firstFailure int64
+	blockedUntil int64
+}
+
+const maxLoginBuckets = 1024
+
+// clientKey identifies the login source for per-client throttling. The
+// Cloudflare header is honored only when explicitly trusted; otherwise the
+// direct peer (the loopback tunnel) is one shared bucket, preserving the
+// previous global behavior.
+func (a *adminAuth) clientKey(r *http.Request) string {
+	if a.trustCloudflareIP {
+		if ip, err := netip.ParseAddr(r.Header.Get("CF-Connecting-IP")); err == nil {
+			return ip.String()
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (a *adminAuth) clientBlockedUntil(client string, now time.Time) int64 {
+	if client == "" {
+		return 0
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	if bucket := a.limiter[client]; bucket != nil {
+		return bucket.blockedUntil
+	}
+	return 0
+}
+
+func (a *adminAuth) recordClientFailure(client string, now time.Time) int64 {
+	if client == "" {
+		return 0
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	if a.limiter == nil {
+		a.limiter = make(map[string]*loginBucket)
+	}
+	bucket := a.limiter[client]
+	if bucket == nil {
+		if len(a.limiter) >= maxLoginBuckets {
+			a.pruneLimiter(now)
+		}
+		if len(a.limiter) >= maxLoginBuckets {
+			client = "overflow"
+			bucket = a.limiter[client]
+		}
+		if bucket == nil {
+			bucket = &loginBucket{}
+			a.limiter[client] = bucket
+		}
+	}
+	if bucket.firstFailure <= now.Add(-adminFailureWindow).Unix() {
+		bucket.failures = 0
+		bucket.firstFailure = now.Unix()
+		bucket.blockedUntil = 0
+	}
+	bucket.failures++
+	if bucket.failures >= a.maxFailures {
+		bucket.failures = 0
+		bucket.firstFailure = 0
+		bucket.blockedUntil = now.Add(a.lockout).Unix()
+	}
+	return bucket.blockedUntil
+}
+
+func (a *adminAuth) pruneLimiter(now time.Time) {
+	cutoff := now.Add(-adminFailureWindow).Unix()
+	for key, bucket := range a.limiter {
+		if bucket.blockedUntil <= now.Unix() && bucket.firstFailure <= cutoff {
+			delete(a.limiter, key)
+		}
+	}
+}
+
+func (a *adminAuth) clearClientFailures(client string) {
+	if client == "" {
+		return
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	delete(a.limiter, client)
+}

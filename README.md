@@ -66,6 +66,7 @@ Konfigurasi dibaca dari environment variable:
 | `GOSTOCK_SECURE_COOKIES` | Isi `1` bila diakses lewat HTTPS |
 | `GOSTOCK_TLS_CERT_FILE` | Berkas sertifikat TLS (opsional) |
 | `GOSTOCK_TLS_KEY_FILE` | Berkas kunci TLS (opsional) |
+| `GOSTOCK_TRUST_CLOUDFLARE_IP` | Isi `1` hanya di belakang Cloudflare Tunnel (origin loopback) agar batas percobaan PIN berlaku per alamat IP pengunjung |
 
 ## Backup
 
@@ -75,6 +76,18 @@ go run . backup <file-tujuan.db>
 
 # Memverifikasi file backup
 go run . verify-backup <file-backup.db>
+```
+
+Cadangan pepper terenkripsi dibuat dan dipulihkan terpisah dari snapshot
+database. Frasa sandi dibaca dari stdin (dua baris saat membuat cadangan:
+frasa sandi dan konfirmasi; satu baris saat memulihkan), minimal 12
+karakter, dan tidak pernah ditulis ke berkas cadangan. Simpan frasa sandi
+terpisah dari berkas cadangan maupun backup database. Pemulihan menolak
+menimpa pepper yang masih ada.
+
+```sh
+go run . pepper backup <file-cadangan>
+go run . pepper restore <file-cadangan>
 ```
 
 Snapshot berisi database dan foto unggahan. Sesi aktif dihapus dari salinan.

@@ -25,7 +25,7 @@ function motifData(motifs: NewMotif[]) {
 
 export function createMotifs(productId: number, motifs: NewMotif[], key: string) {
   const body = new FormData();
-  body.set("data", motifData(motifs));
+  body.set("data", new Blob([motifData(motifs)], { type: "application/json" }));
   motifs.forEach(({ photo }, index) => {
     if (photo) body.set(`photo_${index}`, photo);
   });
@@ -38,12 +38,12 @@ export function createMotifs(productId: number, motifs: NewMotif[], key: string)
 
 export function updateMotif(productId: number, motifId: number, name: string, expected: Pick<Motif, "name" | "image_url">, photo?: File) {
   const body = new FormData();
-  body.set("data", JSON.stringify({ name, expected }));
+  body.set("data", new Blob([JSON.stringify({ name, expected })], { type: "application/json" }));
   if (photo) body.set("photo_0", photo);
   return inventoryRequest(motifPath(productId, motifId), { method: "PATCH", body });
 }
 
-export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Variant }, variantId?: number) {
+export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Pick<Variant, "size" | "price" | "uses_default_price" | "stock"> }, variantId?: number) {
   const path = `${motifPath(productId, motifId)}/variants`;
   return inventoryRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
     method: variantId === undefined ? "POST" : "PATCH",

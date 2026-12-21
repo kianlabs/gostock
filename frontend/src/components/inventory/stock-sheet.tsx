@@ -2,12 +2,13 @@ import { TriangleAlert, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn, useDialogExit } from "@/lib/utils";
+import { useOverlayBack } from "@/lib/use-overlay-back";
 import "./stock-sheet.css";
 
 export function InventorySheet({ title, onClose, beforeClose, dismissible = true, centered = false, children, footer }: {
   title: string;
   onClose: () => void;
-  beforeClose?: () => boolean;
+  beforeClose?: () => boolean | Promise<boolean>;
   dismissible?: boolean;
   centered?: boolean;
   children: ReactNode;
@@ -28,8 +29,19 @@ export function InventorySheet({ title, onClose, beforeClose, dismissible = true
     };
   }, []);
 
-  function requestClose() {
-    if (dismissible && !closing && (beforeClose?.() ?? true)) closeAfterExit(onClose);
+  const askingRef = useRef(false);
+  const consumeOverlayEntry = useOverlayBack(requestClose);
+  async function requestClose(): Promise<boolean> {
+    if (!dismissible || closing || askingRef.current) return false;
+    askingRef.current = true;
+    try {
+      if (!await (beforeClose?.() ?? true)) return false;
+    } finally {
+      askingRef.current = false;
+    }
+    consumeOverlayEntry();
+    closeAfterExit(onClose);
+    return true;
   }
 
   return (
@@ -39,7 +51,11 @@ export function InventorySheet({ title, onClose, beforeClose, dismissible = true
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        requestClose();
+        void requestClose();
+      }}
+      onClick={(event) => {
+        // Backdrop tap closes through the same draft guard as X/Escape.
+        if (event.target === ref.current) void requestClose();
       }}
       className={cn(
         "inventory-sheet fixed inset-x-0 mx-auto max-h-[90dvh] overflow-y-auto overscroll-contain bg-card text-foreground backdrop:bg-[#07080a]/80",
@@ -49,13 +65,12 @@ export function InventorySheet({ title, onClose, beforeClose, dismissible = true
           closing ? "app-sheet-exit" : "app-sheet-enter",
       )}
     >
-      {!centered && <div aria-hidden="true" className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/40" />}
       <header className="flex min-h-11 items-center gap-3">
         {centered && <span className="grid size-11 shrink-0 place-items-center rounded-full border border-destructive bg-secondary text-destructive">
           <TriangleAlert aria-hidden="true" size={20} />
         </span>}
         <h2 id={titleId} className="min-w-0 flex-1 text-xl font-semibold tracking-tight wrap-anywhere">{title}</h2>
-        <Button type="button" variant="outline" size="icon" className="size-11 rounded-full bg-transparent" aria-label="Tutup" disabled={!dismissible || closing} onClick={requestClose}>
+        <Button type="button" variant="outline" size="icon" className="size-11 rounded-full bg-transparent" aria-label="Tutup" disabled={!dismissible || closing} onClick={() => void requestClose()}>
           <X aria-hidden="true" size={18} />
         </Button>
       </header>

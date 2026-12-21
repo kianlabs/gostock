@@ -22,7 +22,7 @@ export function productForm({ name, price, photo, motifs }: ProductInput, expect
   const data = JSON.stringify({ name, price, expected, initial_motifs });
   if (photo || motifs) {
     const body = new FormData();
-    body.set("data", data);
+    body.set("data", new Blob([data], { type: "application/json" }));
     if (motifs) motifs.forEach((item, index) => body.set(`photo_${index}`, item.photo));
     else if (photo) body.set("photo_0", photo);
     return { body };
@@ -44,8 +44,6 @@ export async function createProduct(input: ProductInput, key: string): Promise<P
     );
   } catch (error) {
     if (error instanceof InventoryRequestError && (error.status === 400 || error.status === 413)) {
-      if (error.message === "product name is required") throw new ProductValidationError("Nama model wajib diisi.");
-      if (error.message === "product price must be greater than zero") throw new ProductValidationError("Harga dasar harus lebih dari nol.");
       throw new ProductValidationError(error.message || "Periksa kembali isian model.");
     }
     throw error;
@@ -53,7 +51,7 @@ export async function createProduct(input: ProductInput, key: string): Promise<P
   if (!Number.isSafeInteger(product?.id) || product.id <= 0 ||
     product.name !== input.name || product.price !== input.price || !Array.isArray(product.motifs) ||
     (input.motifs && product.motifs.length !== input.motifs.length)) {
-    throw new Error("Invalid create product response");
+    throw new Error("Respons pembuatan model tidak valid.");
   }
   return product;
 }

@@ -5,7 +5,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -42,11 +45,20 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 	if len(frontend) > 0 {
 		index := filepath.Join(frontend[0], "index.html")
 		if info, err := os.Stat(index); err == nil && info.Mode().IsRegular() {
-			home = func(c *gin.Context) { http.ServeFile(c.Writer, c.Request, index) }
-			router.Static("/assets", filepath.Join(frontend[0], "assets"))
-			router.Static("/catalog", filepath.Join(frontend[0], "catalog"))
-			router.StaticFile("/favicon.svg", filepath.Join(frontend[0], "favicon.svg"))
-			router.StaticFile("/manifest.webmanifest", filepath.Join(frontend[0], "manifest.webmanifest"))
+			home = func(c *gin.Context) {
+				c.Header("Cache-Control", "no-cache")
+				http.ServeFile(c.Writer, c.Request, index)
+			}
+			assets := staticDirHandler(filepath.Join(frontend[0], "assets"), true)
+			router.GET("/assets/*filepath", assets)
+			router.HEAD("/assets/*filepath", assets)
+			catalog := staticDirHandler(filepath.Join(frontend[0], "catalog"), false)
+			router.GET("/catalog/*filepath", catalog)
+			router.HEAD("/catalog/*filepath", catalog)
+			router.GET("/favicon.svg", staticFileHandler(filepath.Join(frontend[0], "favicon.svg"), "image/svg+xml"))
+			router.HEAD("/favicon.svg", staticFileHandler(filepath.Join(frontend[0], "favicon.svg"), "image/svg+xml"))
+			router.GET("/manifest.webmanifest", staticFileHandler(filepath.Join(frontend[0], "manifest.webmanifest"), "application/manifest+json; charset=utf-8"))
+			router.HEAD("/manifest.webmanifest", staticFileHandler(filepath.Join(frontend[0], "manifest.webmanifest"), "application/manifest+json; charset=utf-8"))
 		}
 	}
 	router.GET("/", home)
@@ -60,6 +72,12 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 	router.GET("/api/dashboard", dashboardHandler(repo))
 
 	router.HandleMethodNotAllowed = true
+	router.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Alamat tidak ditemukan."})
+	})
+	router.NoMethod(func(c *gin.Context) {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "Metode permintaan tidak diizinkan."})
+	})
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 
@@ -68,4 +86,71 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 	router.HEAD("/api/products", productHandler(repo))
 
 	return router
+}
+
+// Vite fingerprints build assets as name-<hash>.ext. Only those files may
+// be cached immutably; everything else revalidates so a deploy is picked up.
+// Explicit types so manifest/font/script MIME never depends on the
+// host mime.types table (unreliable under Termux/Android).
+var staticContentTypes = map[string]string{
+	".js":          "text/javascript; charset=utf-8",
+	".css":         "text/css; charset=utf-8",
+	".woff2":       "font/woff2",
+	".svg":         "image/svg+xml",
+	".jpg":         "image/jpeg",
+	".png":         "image/png",
+	".webmanifest": "application/manifest+json; charset=utf-8",
+}
+
+var hashedAssetName = regexp.MustCompile(`-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+
+func staticFileHandler(file, contentType string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		handle, err := os.Open(file)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		defer handle.Close()
+		info, err := handle.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Content-Type", contentType)
+		// Empty name keeps ServeContent from overriding the explicit type.
+		http.ServeContent(c.Writer, c.Request, "", info.ModTime(), handle)
+	}
+}
+
+func staticDirHandler(root string, immutableHashed bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name := path.Clean("/" + c.Param("filepath"))
+		file := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(name, "/")))
+		if file != root && !strings.HasPrefix(file, root+string(filepath.Separator)) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		info, err := os.Stat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		if contentType, ok := staticContentTypes[path.Ext(name)]; ok {
+			c.Header("Content-Type", contentType)
+		}
+		if immutableHashed && hashedAssetName.MatchString(path.Base(name)) {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			c.Header("Cache-Control", "no-cache")
+		}
+		handle, err := os.Open(file)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		defer handle.Close()
+		http.ServeContent(c.Writer, c.Request, "", info.ModTime(), handle)
+	}
 }

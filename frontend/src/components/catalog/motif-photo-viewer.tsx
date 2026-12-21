@@ -3,12 +3,15 @@ import { reducedMotion } from "@/lib/motion";
 import { useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
+import { useOverlayBack } from "@/lib/use-overlay-back";
 
 export function MotifPhotoViewer({ photo, title }: {
   photo: CatalogPhotoSource;
   title: string;
 }) {
   const [zoomed, setZoomed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const consumeOverlayEntry = useOverlayBack(async () => { setOpen(false); return true; }, open);
   const [unavailable, setUnavailable] = useState(false);
 
   const trigger = useRef<HTMLButtonElement>(null);
@@ -30,7 +33,7 @@ export function MotifPhotoViewer({ photo, title }: {
   }
 
   return (
-    <Dialog.Root onOpenChange={(open) => { if (open) setZoomed(false); }}>
+    <Dialog.Root open={open} onOpenChange={(next) => { if (next) setZoomed(false); else consumeOverlayEntry(); setOpen(next); }}>
       <Dialog.Trigger ref={trigger} className="app-control mx-auto block w-full max-w-[268px] rounded-photo" aria-label={`Buka foto ${title}`}>
         <CatalogPhoto photo={photo} placeholder="Foto motif" className="rounded-photo bg-card" eager onUnavailable={() => setUnavailable(true)} />
       </Dialog.Trigger>
@@ -49,7 +52,7 @@ export function MotifPhotoViewer({ photo, title }: {
             </div>
             <div className="grid grid-cols-2 gap-1 px-5 pt-8 pb-[max(30px,env(safe-area-inset-bottom,0px))]">
               <Dialog.Close render={<Button variant="secondary" className="h-[52px] rounded-(--radius-action) font-normal" />}>
-                {zoomed ? "Kembali" : "Tutup"}
+                Tutup
               </Dialog.Close>
               <Button variant="secondary" className="h-[52px] rounded-(--radius-search) font-normal" onClick={() => setZoomed((current) => !current)}>
                 {zoomed ? "Pas layar" : "Perbesar 2×"}

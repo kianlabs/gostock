@@ -22,7 +22,13 @@ export function useDialogExit(dialog: RefObject<HTMLDialogElement | null>) {
     if (!finish) return;
     const animations = dialog.current?.getAnimations() ?? [];
     let active = true;
-    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+    // Bounded: a paused or never-finishing animation must not trap the
+    // overlay; exit animations here are at most 250ms.
+    const bounded = Promise.race([
+      Promise.allSettled(animations.map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 350)),
+    ]);
+    void bounded.then(() => {
       if (!active) return;
       setFinish(undefined);
       finish();

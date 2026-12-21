@@ -55,13 +55,13 @@ func productHandler(repo *ProductRepository) gin.HandlerFunc {
 		products, err := repo.FindAll(c.Request.Context())
 		if err != nil {
 			log.Printf("failed to fetch products: %v", err)
-			http.Error(c.Writer, "Internal server error", http.StatusInternalServerError)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
 			return
 		}
 		prepared, err := prepareProducts(products)
 		if err != nil {
 			log.Printf("failed to prepare products: %v", err)
-			http.Error(c.Writer, "Internal server error", http.StatusInternalServerError)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
 			return
 		}
 		c.JSON(http.StatusOK, prepared)

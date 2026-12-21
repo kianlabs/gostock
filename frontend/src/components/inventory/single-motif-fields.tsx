@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/confirm";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { MotifCreateRow } from "./motif-create-rows";
@@ -17,8 +18,8 @@ export function SingleMotifFields({ row, index, price, error, onChange, children
   const [picker, setPicker] = useState(false);
   const sizes = row.variants.map(({ size }) => size);
 
-  function changeSizes(selected: string[]) {
-    if (hasRemovedInput(row, selected) && !window.confirm("Hapus stok dan harga yang sudah diisi untuk ukuran yang dilepas?")) return;
+  async function changeSizes(selected: string[]) {
+    if (hasRemovedInput(row, selected) && !await confirmAction("Hapus stok dan harga yang sudah diisi untuk ukuran yang dilepas?", "Hapus isian")) return;
     onChange({ ...row, variants: applySizes(row.variants, selected) });
     setPicker(false);
   }

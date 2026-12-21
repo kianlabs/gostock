@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/confirm";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { applySizes, hasRemovedInput, maxPhotosPerBatch, inventoryInteger, readMotifDraft, type MotifDraft } from "@/components/inventory/motif-draft";
 import { MotifMassFill } from "@/components/inventory/motif-mass-fill";
@@ -216,8 +217,8 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
             <div className="flex items-center gap-3">
               <MotifPoster file={row.photo} className="aspect-[2/3] w-20" />
               <p className="flex-1 text-sm font-medium">{i ? `Foto ${i + 1}` : "Foto 1 · Sampul"}</p>
-              <Button type="button" variant="ghost" className="h-11 text-destructive" onClick={() => {
-                if ((row.name || row.variants.length) && !window.confirm("Hapus foto beserta isian stoknya?")) return;
+              <Button type="button" variant="ghost" className="h-11 text-destructive" onClick={async () => {
+                if ((row.name || row.variants.length) && !await confirmAction("Hapus foto beserta isian stoknya?", "Hapus foto")) return;
                 setRows(rows.filter((item) => item.id !== row.id));
                 setPhotoError("");
               }}>Hapus</Button>
@@ -228,8 +229,8 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
         </fieldset>}
       </form>
       {sheet === "sizes" && <MotifSizePicker title="Ukuran semua foto" sizes={firstSizes} onClose={() => setSheet(undefined)}
-        onSave={(sizes) => {
-          if (rows.some((row) => hasRemovedInput(row, sizes)) && !window.confirm("Hapus isian ukuran yang dilepas?")) return;
+        onSave={async (sizes) => {
+          if (rows.some((row) => hasRemovedInput(row, sizes)) && !await confirmAction("Hapus isian ukuran yang dilepas?", "Hapus isian")) return;
           setRows(rows.map((row) => ({ ...row, variants: applySizes(row.variants, sizes) })));
           setSheet(undefined);
         }} />}

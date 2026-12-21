@@ -35,7 +35,13 @@ const adminContextKey = "gostock.admin-session"
 func (a *adminAuth) register(router *gin.Engine) {
 	router.GET("/api/auth/session", a.status)
 	router.POST("/api/auth/login", a.login)
-	router.POST("/api/auth/activity", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.POST("/api/auth/activity", func(c *gin.Context) {
+		if err := requireNoBody(c); err != nil {
+			inventoryError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
 	router.POST("/api/auth/lock", a.endSession)
 	router.POST("/api/auth/logout", a.endSession)
 	router.POST("/api/auth/pin", a.changePIN)
@@ -188,7 +194,7 @@ func (a *adminAuth) login(c *gin.Context) {
 	}
 	defer a.release()
 	ctx := c.Request.Context()
-	cred, err := a.verify(ctx, input.PIN, 0)
+	cred, err := a.verify(ctx, input.PIN, 0, "login:"+"pin:"+a.clientKey(c.Request))
 	if err != nil {
 		a.respondError(c, err)
 		return
@@ -231,6 +237,10 @@ func (a *adminAuth) createSession(ctx context.Context, revision int64, digest, p
 }
 
 func (a *adminAuth) endSession(c *gin.Context) {
+	if err := requireNoBody(c); err != nil {
+		inventoryError(c, err)
+		return
+	}
 	entry := c.MustGet(adminContextKey).(adminSession)
 	if _, err := a.repo.db.ExecContext(c.Request.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", entry.tokenHash[:]); err != nil {
 		a.respondError(c, err)
@@ -260,7 +270,7 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 	defer a.release()
 	ctx := c.Request.Context()
 	entry := c.MustGet(adminContextKey).(adminSession)
-	cred, err := a.verify(ctx, input.Current, entry.revision)
+	cred, err := a.verify(ctx, input.Current, entry.revision, a.clientKey(c.Request))
 	if err != nil {
 		a.respondError(c, err)
 		return
@@ -289,6 +299,9 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 }
 
 func readAuthJSON(c *gin.Context, input any) error {
+	if err := requireJSONContentType(c); err != nil {
+		return err
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	return decodeInventoryJSON(c.Request.Body, input)
 }

@@ -118,7 +118,7 @@ export function useCatalogNavigation() {
     sync();
   }
 
-  function navigate(route: CatalogRoute, back = false) {
+  async function navigate(route: CatalogRoute, back = false) {
     const href = catalogHref(route);
     const current = readRoute(window.location.hash);
     if (current && catalogHref(current) === href) return;
@@ -126,7 +126,7 @@ export function useCatalogNavigation() {
       window.history.back();
       return;
     }
-    if (!confirmDiscardDraft()) return;
+    if (!await confirmDiscardDraft()) return;
     if (back) {
       window.history.replaceState(null, "", href);
     } else {
@@ -141,7 +141,7 @@ export function useCatalogNavigation() {
       onClick(event) {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        navigate(route, back);
+        void navigate(route, back);
       },
     };
   }

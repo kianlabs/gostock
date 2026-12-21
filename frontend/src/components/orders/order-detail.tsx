@@ -169,7 +169,7 @@ function OrderSummary({ order }: { order: OrderDetail }) {
 }
 
 function discardAndRun(action: () => void) {
-  if (confirmDiscardDraft()) action();
+  void confirmDiscardDraft().then((approved) => { if (approved) action(); });
 }
 
 function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderView & {

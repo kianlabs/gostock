@@ -34,6 +34,6 @@ export function saveCustomer(input: CustomerInput, expected?: Customer) {
   return inventoryRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
     method: id ? "PATCH" : "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...input, expected }),
+    body: JSON.stringify({ ...input, expected: expected && { name: expected.name, phone: expected.phone, address: expected.address, notes: expected.notes } }),
   });
 }

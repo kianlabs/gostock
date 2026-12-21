@@ -144,7 +144,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
       await saveMotifVariant(product.id, motif.id, {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,
-        ...(variant ? { expected: variant } : { stock: inventoryInteger(stock) }),
+        ...(variant ? { expected: { size: variant.size, price: variant.price, uses_default_price: variant.uses_default_price, stock: variant.stock } } : { stock: inventoryInteger(stock) }),
       }, variant?.id);
     },
     networkMode: "always",
@@ -167,7 +167,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     else if (others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
     else if (others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
       setValidation("All Size harus menjadi satu-satunya ukuran pada motif.");
-    } else if (price.trim() && inventoryInteger(price) === undefined) setValidation("Masukkan harga berupa Rupiah bulat.");
+    } else if (price.trim() && !inventoryInteger(price)) setValidation("Harga jual harus lebih dari Rp0.");
     else if (!variant && inventoryInteger(stock) === undefined) setValidation("Isi stok fisik. Gunakan 0 bila ukuran belum tersedia.");
     else {
       setValidation("");

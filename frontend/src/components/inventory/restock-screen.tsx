@@ -1,5 +1,5 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -42,7 +42,7 @@ export function RestockScreen({ products, initialProductId, onCreate, onFirstSto
       </header>
       <label className="mt-1 grid gap-0.5 text-sm text-muted-foreground">
         Model produk
-        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => { if (confirmDiscardDraft()) setProductId(Number(event.currentTarget.value)); }} disabled={products.length === 0}>
+        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => { const value = Number(event.currentTarget.value); void confirmDiscardDraft().then((approved) => { if (approved) setProductId(value); }); }} disabled={products.length === 0}>
           {products.length === 0 && <option value="">Belum ada model</option>}
           {products.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
         </select>
@@ -66,11 +66,18 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const [sheet, setSheet] = useState<"fill" | "confirm">();
   const [counted, setCounted] = useState(false);
   const formId = useId();
-  const releaseDraft = useDraftGuard(Object.values(draft).some((entry) => entry.value !== "0"));
+  const releaseRef = useRef(() => {});
   const mutation = useStockMutation(product.id, (count) => {
-    releaseDraft();
+    releaseRef.current();
     onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
   });
+  const releaseDraft = useDraftGuard(
+    Object.values(draft).some((entry) => entry.value !== "0") || mutation.uncertain,
+    mutation.uncertain
+      ? "Hasil restock belum terkonfirmasi. Jika keluar sekarang, periksa riwayat stok sebelum mengulang. Tetap keluar?"
+      : undefined,
+  );
+  useEffect(() => { releaseRef.current = releaseDraft; }, [releaseDraft]);
   const entries = product.motifs.map((motif) => ({
     motif,
     summary: summarizeStock(motif),

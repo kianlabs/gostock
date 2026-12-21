@@ -56,7 +56,7 @@ func TestDBAwareHealthAndSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := withSecurityHeaders(healthHandler(db))
+	handler := withSecurityHeaders(healthHandler(db), false)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if w.Code != http.StatusServiceUnavailable {
@@ -84,7 +84,7 @@ func TestDBAwareHealthAndSecurityHeaders(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
-	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "Database unavailable\n" {
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "Basis data belum tersedia.\n" {
 		t.Fatalf("closed database health = %d %q", w.Code, w.Body.String())
 	}
 }
@@ -283,7 +283,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAdminAuth with pepper failed: %v", err)
 	}
-	if _, err := authWithPepper.verify(ctx, syntheticInitialPIN, 0); err != nil {
+	if _, err := authWithPepper.verify(ctx, syntheticInitialPIN, 0, ""); err != nil {
 		t.Fatalf("verify initial PIN after restore with pepper failed: %v", err)
 	}
 
@@ -311,7 +311,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAdminAuth after pin reset failed: %v", err)
 	}
-	if _, err := authRecovered.verify(ctx, syntheticRecoveredPIN, 0); err != nil {
+	if _, err := authRecovered.verify(ctx, syntheticRecoveredPIN, 0, ""); err != nil {
 		t.Fatalf("verify recovered PIN failed: %v", err)
 	}
 	var recoveredEvents int

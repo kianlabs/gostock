@@ -140,6 +140,10 @@ func (h inventoryHTTP) updateMotif(c *gin.Context) {
 }
 
 func (h inventoryHTTP) archiveMotif(c *gin.Context) {
+	if err := requireNoBody(c); err != nil {
+		inventoryError(c, err)
+		return
+	}
 	productID, motifID, ok := motifRouteIDs(c)
 	if ok {
 		sendInventoryNoContent(c, h.repo.ArchiveMotif(c.Request.Context(), productID, motifID))
@@ -182,6 +186,10 @@ func (h inventoryHTTP) saveVariant(c *gin.Context) {
 }
 
 func (h inventoryHTTP) deleteVariant(c *gin.Context) {
+	if err := requireNoBody(c); err != nil {
+		inventoryError(c, err)
+		return
+	}
 	productID, motifID, ok := motifRouteIDs(c)
 	if !ok {
 		return
