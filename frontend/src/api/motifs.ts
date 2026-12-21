@@ -52,10 +52,6 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
   });
 }
 
-export function deleteMotifVariant(productId: number, motifId: number, variant: Variant) {
-  return inventoryRequest(`${motifPath(productId, motifId)}/variants/${variant.id}?expected_size=${encodeURIComponent(variant.size)}`, { method: "DELETE" });
-}
-
 export function previewMotifs(productId: number, motifs: NewMotif[]) {
   return inventoryRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
     method: "POST",

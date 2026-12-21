@@ -57,6 +57,20 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
   };
 }
 
+export function pushDraftStepState(state: Record<string, unknown>) {
+  const nextIndex = window.navigation?.currentEntry ? undefined : ++legacyIndex;
+  const nextState = {
+    ...history.state,
+    ...state,
+    ...(nextIndex !== undefined ? { draftHistoryIndex: nextIndex } : {}),
+  };
+  history.pushState(nextState, "", location.href);
+  if (drafts.size) {
+    previousURL = location.href;
+    draftIndex = entryIndex();
+  }
+}
+
 // Install before React subscribes. With reduced motion a router may synchronously
 // unmount the form as soon as it receives the navigation event.
 export function guardDraftNavigation() {
@@ -86,7 +100,11 @@ export function guardDraftNavigation() {
       return;
     }
     rejectedIndex = undefined;
-    if (!drafts.size || location.href === previousURL || allowNavigation()) return;
+    if (location.href === previousURL) {
+      draftIndex = index;
+      return;
+    }
+    if (!drafts.size || allowNavigation()) return;
     event.stopImmediatePropagation();
     const distance = draftIndex - index;
     if (distance) {

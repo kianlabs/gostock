@@ -20,7 +20,7 @@ type StockHistory struct {
 
 func validateStockRequest(request StockRequest) error {
 	switch request.Reason {
-	case "barang_masuk", "koreksi", "rusak":
+	case "barang_masuk", "koreksi", "rusak", "retur_supplier":
 	default:
 		return inventoryInputError("Pilih alasan perubahan stok.")
 	}
@@ -50,8 +50,18 @@ func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, requ
 	var result StockResult
 	err := r.transact(ctx, func(tx *sql.Tx) error {
 		replayed, err := op.replay(ctx, tx, &result)
-		if err != nil || replayed {
+		if err != nil {
 			return err
+		}
+		if replayed {
+			if err := requireReplayTargets(ctx, tx, "products", []int{productID}); err != nil {
+				return err
+			}
+			ids := make([]int, 0, len(request.Changes))
+			for _, change := range request.Changes {
+				ids = append(ids, change.VariantID)
+			}
+			return requireReplayTargets(ctx, tx, "variants", ids)
 		}
 		if _, err := activeProductPrice(ctx, tx, productID); err != nil {
 			return err
@@ -98,8 +108,8 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 	if after < before.Reserved {
 		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", errInventoryConflict, before.Size)
 	}
-	if reason == "rusak" && after > before.Stock {
-		return false, inventoryInputError("Alasan Barang rusak hanya untuk pengurangan stok.")
+	if (reason == "rusak" || reason == "retur_supplier") && after > before.Stock {
+		return false, inventoryInputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")
 	}
 	if after == before.Stock {
 		return false, nil
@@ -137,7 +147,7 @@ func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID
 		case "keep":
 			query += " AND s.reason IN ('keep', 'batalkan_keep', 'kurangi_keep')"
 		case "keluar":
-			query += " AND s.reason IN ('serah_terima', 'rusak')"
+			query += " AND s.reason IN ('serah_terima', 'rusak', 'retur_supplier')"
 		case "koreksi":
 			query += " AND s.reason = 'koreksi'"
 		case "rusak":

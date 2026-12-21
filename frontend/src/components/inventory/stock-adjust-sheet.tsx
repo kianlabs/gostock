@@ -1,5 +1,5 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
@@ -19,10 +19,14 @@ function initialDraft(motif: Motif, initialDelta: number) {
   ]));
 }
 
-export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, onSaved }: {
+export type StockAdjustMode = "add" | "reduce" | "correct";
+const modeLabels = { add: "Tambah stok", reduce: "Kurangi stok", correct: "Koreksi stok" } as const;
+
+export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClose, onSaved }: {
   product: Product;
   motif: Motif;
   initialDelta?: number;
+  mode?: StockAdjustMode;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
@@ -30,12 +34,26 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   const [reloadError, setReloadError] = useState(false);
   const [baseline, setBaseline] = useState(motif.variants);
   const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
-  const [reason, setReason] = useState<StockReason>(initialDelta < 0 ? "koreksi" : "barang_masuk");
-  const mutation = useStockMutation(product.id, (count) => onSaved(`Stok ${count} ukuran berhasil diperbarui.`));
+  const [reason, setReason] = useState<StockReason>(mode === "reduce" || mode === "correct" || initialDelta < 0 ? "koreksi" : "barang_masuk");
+  const releaseRef = useRef<() => void>(() => {});
+  const mutation = useStockMutation(product.id, (count) => {
+    releaseRef.current();
+    onSaved(`Stok ${count} ukuran berhasil diperbarui.`);
+  });
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;
-  const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
+  const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason, mode);
 
-  useDraftGuard(baseline.some((variant) => draft[variant.id] !== String(variant.stock)));
+  const allowedReasons = Object.entries(stockReasons).filter(([value]) => !mode || (
+    mode === "add" ? value === "barang_masuk" : mode === "correct" ? value === "koreksi" : value !== "barang_masuk"
+  ));
+
+  const releaseDraft = useDraftGuard(
+    baseline.some((variant) => draft[variant.id] !== String(variant.stock)) || mutation.uncertain,
+    mutation.uncertain
+      ? "Hasil perubahan stok belum terkonfirmasi. Jika keluar sekarang, periksa riwayat stok sebelum mengulang. Tetap keluar?"
+      : undefined,
+  );
+  useEffect(() => { releaseRef.current = releaseDraft; }, [releaseDraft]);
 
   async function reload() {
     // A conflict already triggers a catalog refresh. Only retry a failed refresh.
@@ -56,13 +74,13 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   }
 
   return (
-    <InventorySheet title="Atur stok" onClose={onClose} beforeClose={confirmDiscardDraft} dismissible={!mutation.pending}>
+    <InventorySheet title={mode ? modeLabels[mode] : "Atur stok"} onClose={onClose} beforeClose={confirmDiscardDraft} dismissible={!mutation.pending}>
       <form className="mt-7" aria-busy={mutation.pending} onSubmit={(event) => {
         event.preventDefault();
         if (mutation.uncertain) mutation.retry();
         else if (!error && !mutation.conflict) mutation.save({ reason, changes });
       }}>
-        <div className="px-3"><StockMotifHeader motif={motif} modelName={product.name} description={formatPriceRange(motif, product.price)} /></div>
+        <div className="px-3"><StockMotifHeader motif={motif} modelName={product.name} showModelOnly={product.motifs.length === 1} modelPhoto={product.motifs.length === 1 ? product.image_url : undefined} description={formatPriceRange(motif, product.price)} /></div>
         <p className="mb-2 text-right text-sm text-muted-foreground">Ubah jumlah fisik</p>
         <ul className="divide-y divide-border overflow-hidden rounded-search bg-secondary">
           {baseline.map((variant) => (
@@ -74,22 +92,22 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
                   {" · "}<span className={variant.reserved ? "text-keep" : undefined}>{catalogNumber.format(variant.reserved)} keep</span>
                 </p>
               </div>
-              <StockQuantity label={`stok fisik ${variant.size}`} min={variant.reserved} max={maxStock} value={draft[variant.id]} disabled={locked} onChange={(value) => {
+              <StockQuantity label={`stok fisik ${variant.size}`} min={mode === "add" ? variant.stock : variant.reserved} max={mode === "reduce" ? variant.stock : Math.max(maxStock, variant.stock)} value={draft[variant.id]} disabled={locked} onChange={(value) => {
                 setDraft((previous) => ({ ...previous, [variant.id]: value }));
                 mutation.reset();
               }} />
             </li>
           ))}
         </ul>
-        <label className="mt-3 grid gap-1 text-sm text-muted-foreground">
+        {allowedReasons.length > 1 && <label className="mt-3 grid gap-1 text-sm text-muted-foreground">
           Alasan perubahan
           <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={reason} disabled={locked} onChange={(event) => {
             setReason(event.currentTarget.value as StockReason);
             mutation.reset();
           }}>
-            {Object.entries(stockReasons).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+            {allowedReasons.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
-        </label>
+        </label>}
         <div className="mt-4 flex justify-between border-t border-border px-0 pt-2 pr-8 text-sm text-muted-foreground">
           <span>Total stok fisik (pcs)</span>
           <output className="text-lg font-semibold tabular-nums text-foreground"><span className="app-count" key={total}>{error ? "—" : catalogNumber.format(total)}</span></output>
@@ -98,7 +116,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
         {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
         <div className="mt-6 grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={onClose}>Batal</Button>
+          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending || mutation.uncertain} onClick={() => { if (confirmDiscardDraft()) onClose(); }}>Batal</Button>
           {mutation.conflict ? (
             <Button type="button" className="h-11 rounded-full" onClick={(event) => { event.preventDefault(); void reload(); }}>Muat ulang stok</Button>
           ) : (
@@ -113,7 +131,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
 }
 
 
-function prepareStockAdjustment(variants: readonly Variant[], draft: Record<number, string>, reason: StockReason) {
+function prepareStockAdjustment(variants: readonly Variant[], draft: Record<number, string>, reason: StockReason, mode?: StockAdjustMode) {
   let total = 0;
   const changes: StockChange[] = [];
   for (const variant of variants) {
@@ -136,7 +154,9 @@ function prepareStockAdjustment(variants: readonly Variant[], draft: Record<numb
     const delta = quantity - variant.stock;
     if (!delta) continue;
     if (reason === "barang_masuk" && delta < 0) return { changes, total, error: "Barang masuk hanya bisa menambah stok fisik." };
-    if (reason === "rusak" && delta > 0) return { changes, total, error: "Barang rusak hanya bisa mengurangi stok fisik." };
+    if ((mode === "reduce" || reason === "rusak" || reason === "retur_supplier") && delta > 0) {
+      return { changes, total, error: "Jumlah fisik baru harus lebih rendah untuk pengurangan stok." };
+    }
     changes.push({
       variant_id: variant.id,
       quantity: reason === "barang_masuk" ? delta : quantity,

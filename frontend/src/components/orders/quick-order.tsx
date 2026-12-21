@@ -1,7 +1,7 @@
 import { transitionPage } from "@/lib/motion";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { customerKey, fetchCustomer } from "@/api/customers";
 import { fetchOrder, orderNumber, payments, statuses } from "@/api/orders";
 import { fetchProducts, productsQueryKey } from "@/api/products";
@@ -12,14 +12,23 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { ActionBar, actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { OrderPicker, type OrderDraft } from "./order-picker";
+import { pushDraftStepState } from "@/lib/use-draft-guard";
+import { OrderPicker, type OrderDraft, type OrderPickerView } from "./order-picker";
 import { OrderInformation } from "./order-information";
 import { buildOrderInput, initialOrderForm, maxOrderTotal, orderFormError, parseShippingFee, type OrderFormDraft } from "./order-form-data";
 import { useOrderWrite } from "./use-order-write";
 
 export function QuickOrder({ params, existing }: { params: URLSearchParams; existing?: number }) {
+  const rawId = useId();
+  const instanceId = useRef(`qo-${rawId}`);
   const [selection, setSelection] = useState<OrderDraft>({});
+  const [pickerView, setPickerView] = useState<OrderPickerView>(() => ({
+    productId: Number(params.get("model")) || undefined,
+    search: "",
+    readyOnly: true,
+  }));
   const [review, setReview] = useState<{ revision?: number; signature: string }>();
+  const [enterFrom, setEnterFrom] = useState<"right" | "left">("right");
   const step = review ? 2 : 1;
   const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [draft, setDraft] = useState<OrderFormDraft>(initialOrderForm);
@@ -38,7 +47,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   }, hasDraft);
   const products = catalog.data ?? [];
   const lines = products.flatMap((product) => product.motifs.flatMap((motif) => motif.variants
-    .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: `${product.name} · ${motif.name}` }))));
+    .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}` }))));
   const items = lines.map(({ variant, quantity }) => ({
     variant_id: variant.id, quantity, expected_size: variant.size, expected_unit_price: variant.price,
   }));
@@ -62,22 +71,79 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const locked = mutation.busy || mutation.retryOnly;
   const canSave = existing ? order?.payment_status !== "paid" || paidConfirmed : !!input;
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
+  const reviewRequired = stale && !locked;
+
+  const isOurStep2State = (state: unknown) => {
+    const entry = state as { quickOrderId?: string; quickOrderStep?: number } | null;
+    return entry?.quickOrderId === instanceId.current && entry?.quickOrderStep === 2;
+  };
+
+  function applyStep1(resetPayment: boolean) {
+    mutation.reset();
+    setEnterFrom("left");
+    setReview(undefined);
+    if (resetPayment) {
+      setPaidConfirmed(false);
+      if (draft.paid) setDraft((prev) => ({ ...prev, paid: false }));
+    }
+  }
 
   function next() {
     if (customer.data && draft === initialOrderForm) {
       const selected = customer.data;
       setDraft({ ...draft, customer: selected, address: selected.address });
     }
+    pushDraftStepState({ quickOrderId: instanceId.current, quickOrderStep: 2 });
+    setEnterFrom("right");
     setReview({ revision: order?.revision, signature });
   }
 
   function reviewItems() {
     if (locked) return;
-    mutation.reset();
-    setPaidConfirmed(false);
-    setReview(undefined);
-    if (draft.paid) setDraft({ ...draft, paid: false });
+    if (isOurStep2State(history.state)) {
+      window.history.back();
+      return;
+    }
+    transitionPage(true, () => applyStep1(reviewRequired));
   }
+
+  const stateRef = useRef({ step, locked, ready, reviewRequired, revision: order?.revision, signature });
+  useEffect(() => {
+    stateRef.current = { step, locked, ready, reviewRequired, revision: order?.revision, signature };
+  }, [step, locked, ready, reviewRequired, order?.revision, signature]);
+
+  useEffect(() => {
+    function onPopState() {
+      const current = stateRef.current;
+      const onStep2State = isOurStep2State(history.state);
+      if (current.step === 2 && !onStep2State) {
+        if (current.locked) {
+          window.history.forward();
+          return;
+        }
+        transitionPage(true, () => {
+          mutation.reset();
+          setEnterFrom("left");
+          setReview(undefined);
+          if (current.reviewRequired) {
+            setPaidConfirmed(false);
+            setDraft((prev) => (prev.paid ? { ...prev, paid: false } : prev));
+          }
+        });
+      } else if (current.step === 1 && onStep2State) {
+        if (!current.ready) {
+          window.history.back();
+          return;
+        }
+        transitionPage(false, () => {
+          setEnterFrom("right");
+          setReview({ revision: current.revision, signature: current.signature });
+        });
+      }
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [mutation]);
 
   function submit() {
     if (locked || !ready || !canSave || stale) return;
@@ -91,7 +157,6 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     }
   }
 
-  const reviewRequired = stale && !locked;
   const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
   return <AppLayout key={step} footer={<ActionBar className="justify-between">
     <div className="min-w-0 pl-1 text-sm wrap-anywhere">
@@ -101,15 +166,16 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       </p>
     </div>
     {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={() => transitionPage(false, next)}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
-      reviewRequired ? <Button className={buttonClass} onClick={() => transitionPage(true, reviewItems)}>Tinjau ulang</Button> :
+      reviewRequired ? <Button className={buttonClass} onClick={reviewItems}>Tinjau ulang</Button> :
       <Button className={`${buttonClass} w-[184px]`} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))}
         onClick={mutation.retryOnly ? mutation.retry : submit}>
         {mutation.busy ? "Menyimpan pesanan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
       </Button>}
-  </ActionBar>} enterFrom="right">
+  </ActionBar>} enterFrom={enterFrom}>
     <ScreenHeader title={step === 1 ? (existing ? "Tambah barang" : "Catat pesanan") : existing ? "Tinjau tambahan" : "Informasi pesanan"}
-      back={step === 1 ? back : undefined} subtitle={step === 1 ? "Langkah 1 dari 2 · Pilih barang" : "Langkah 2 dari 2"}
-      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={() => transitionPage(true, reviewItems)} disabled={locked}>Ubah barang</Button>} />
+      back={step === 1 ? back : { onClick: reviewItems, label: "Kembali ke pilih barang", disabled: locked }}
+      subtitle={step === 1 ? "Langkah 1 dari 2 · Pilih barang" : "Langkah 2 dari 2"}
+      action={step === 2 && <Button variant="secondary" className={actionClass} onClick={reviewItems} disabled={locked}>Ubah barang</Button>} />
     {customerId > 0 && customer.isPending && <p role="status" className="mb-2 text-sm text-muted-foreground">Memuat data pelanggan…</p>}
     {step === 1 && customerId > 0 && customer.isError && !draft.customer && <CatalogState status={{
       kind: "error", message: "Pelanggan awal gagal dimuat. Pilih pelanggan saat mengisi informasi pesanan.",
@@ -127,6 +193,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     {step === 1 ? catalog.isPending ? <CatalogState status={{ kind: "loading" }} /> : catalog.isError ? <CatalogState status={{
       kind: "error", message: "Katalog gagal dimuat.", onRetry: () => { void catalog.refetch(); },
     }} /> : <OrderPicker products={products} selection={selection} onChange={setSelection}
+      view={pickerView} onViewChange={setPickerView}
       initialProduct={Number(params.get("model")) || undefined} initialMotif={Number(params.get("motif")) || undefined} /> :
       <>
         {reviewRequired && <p role="alert" className="mb-3 text-sm text-keep">Data berubah. Tinjau ulang pilihan dan pembayaran sebelum menyimpan.</p>}

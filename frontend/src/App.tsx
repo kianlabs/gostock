@@ -9,7 +9,7 @@ import { MotifGalleryScreen } from "@/components/catalog/motif-gallery-screen";
 import { InventoryManagementSheet } from "@/components/inventory/archive-sheet";
 import { MotifEditor } from "@/components/inventory/motif-editor";
 import { RestockScreen } from "@/components/inventory/restock-screen";
-import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
+import { StockAdjustSheet, type StockAdjustMode } from "@/components/inventory/stock-adjust-sheet";
 import { StockHistoryScreen } from "@/components/inventory/stock-history-screen";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import { toCatalogModel, toMotifDetail, toMotifGallery } from "@/lib/catalog-vie
 
 type InventoryDialog =
   | { kind: "select-model" | "add-motif" | "manage-model" | "manage"; route: string }
-  | { kind: "adjust"; route: string; motifId: number; delta: number };
+  | { kind: "adjust"; route: string; motifId: number; delta: number; mode?: StockAdjustMode };
 
 function App() {
   const { route, enterFrom, linkTo, navigate, replaceRoute } = useCatalogNavigation();
@@ -82,8 +82,8 @@ function App() {
     if (href) setDialog({ kind, route: href });
   }
 
-  function openStock(motifId: number, delta = 0) {
-    if (href) setDialog({ kind: "adjust", route: href, motifId, delta });
+  function openStock(motifId: number, delta = 0, mode?: StockAdjustMode) {
+    if (href) setDialog({ kind: "adjust", route: href, motifId, delta, mode });
   }
 
   function complete(message: string, destination: CatalogRoute) {
@@ -187,8 +187,8 @@ function App() {
         const control = motif.stockControl;
         if (control?.kind === "stepper") {
           return { ...motif, stockControl: {
-            ...control, onDecrease: control.physical > motif.keep ? () => openStock(motif.id, -1) : undefined,
-            onIncrease: () => openStock(motif.id, 1),
+            ...control, onDecrease: control.physical > motif.keep ? () => openStock(motif.id, -1, "reduce") : undefined,
+            onIncrease: () => openStock(motif.id, 1, "add"),
           } };
         }
         return control ? { ...motif, stockControl: { ...control, onAdjust: () => openStock(motif.id) } } : motif;
@@ -235,11 +235,12 @@ function App() {
           <Button variant="secondary" className="h-11 rounded-full" onClick={() => { closeDialog(); navigate({ ...route, view: "bulk" }); }}>Tambah banyak motif</Button>
         </div>
       </InventorySheet>}
-      {product && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="model" name={product.name} path={`/api/products/${product.id}`}
+      {product && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="produk" name={product.name} variants={product.motifs.flatMap(({ variants }) => variants)} path={`/api/products/${product.id}`}
         onClose={closeDialog} onEdit={() => { closeDialog(); navigate({ ...route, view: "edit-model" }); }}
-        onArchived={() => complete("Model berhasil diarsipkan.", modelRoute)} />}
+        onArchived={() => complete("Produk berhasil diarsipkan.", modelRoute)}
+        onDeleted={() => complete("Produk berhasil dihapus.", modelRoute)} />}
       {product && adjusting && activeDialog?.kind === "adjust" && <StockAdjustSheet key={adjusting.id} product={product} motif={adjusting}
-        initialDelta={activeDialog.delta} onClose={closeDialog} onSaved={(message) => notify(message, galleryRoute)} />}
+        initialDelta={activeDialog.delta} mode={activeDialog.mode} onClose={closeDialog} onSaved={(message) => notify(message, galleryRoute)} />}
     </>;
   }
 
@@ -250,12 +251,13 @@ function App() {
   const detailRoute = { ...route, kind: "detail", motifId, view: undefined } as const;
   const galleryRoute = { ...route, kind: "gallery", view: undefined } as const;
   const currentRoute = route.kind === "gallery" ? galleryRoute : detailRoute;
+  const backFromSubView = only ? galleryRoute : detailRoute;
   if (product && motif && route.view === "edit-motif") {
     return <MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
-      onClose={() => navigate(detailRoute, true)} onSaved={(message) => complete(message, detailRoute)} />;
+      onClose={() => navigate(backFromSubView, true)} onSaved={(message) => complete(message, backFromSubView)} />;
   }
   if (product && motif && route.view === "history") {
-    return <StockHistoryScreen product={product} motif={motif} backLink={linkTo(detailRoute, true)} />;
+    return <StockHistoryScreen product={product} motif={motif} backLink={linkTo(backFromSubView, true)} />;
   }
   return <>
     <MotifDetailScreen
@@ -267,24 +269,27 @@ function App() {
       backLabel={parent.kind === "models" ? "Kembali ke Stok barang" : undefined}
       notice={notice}
       onStockHistory={motif ? () => navigate({ ...detailRoute, view: "history" }) : undefined}
-      onAdjustStock={motif ? () => openStock(motif.id) : undefined}
+      onAdjustStock={motif?.variants.length ? (mode) => openStock(motif.id, 0, mode) : undefined}
       singleActions={only && motif ? {
         add: () => navigate({ ...galleryRoute, view: "single" }),
-        restock: () => navigate({ ...galleryRoute, view: "restock" }),
         manage: () => openDialog("manage-model"),
       } : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
+      onManageSizes={motif ? () => navigate({ ...detailRoute, view: "edit-motif" }) : undefined}
       orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
-      onClose={closeDialog} onSaved={(message) => notify(message, currentRoute)} />}
-    {product && activeDialog?.kind === "manage-model" && <InventoryManagementSheet kind="model" name={product.name} path={`/api/products/${product.id}`}
+      mode={activeDialog.mode} onClose={closeDialog} onSaved={(message) => notify(message, currentRoute)} />}
+    {product && activeDialog?.kind === "manage-model" && <InventoryManagementSheet kind="produk" name={product.name} variants={product.motifs.flatMap(({ variants }) => variants)} path={`/api/products/${product.id}`}
       onClose={closeDialog} onEdit={() => { closeDialog(); navigate({ ...galleryRoute, view: "edit-model" }); }}
-      onArchived={() => complete("Model berhasil diarsipkan.", modelRoute)} />}
-    {product && motif && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="motif" name={motif.name}
+      onArchived={() => complete("Produk berhasil diarsipkan.", modelRoute)}
+        onDeleted={() => complete("Produk berhasil dihapus.", modelRoute)} />}
+    {product && motif && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="motif" name={motif.name} variants={motif.variants}
+      label={product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}`}
       path={`/api/products/${product.id}/motifs/${motif.id}`} onClose={closeDialog}
       onEdit={() => { closeDialog(); navigate({ ...detailRoute, view: "edit-motif" }); }}
-      onArchived={() => complete("Motif berhasil diarsipkan.", parent)} />}
+      onArchived={() => complete("Motif berhasil diarsipkan.", parent)}
+      onDeleted={() => complete("Motif berhasil dihapus.", galleryRoute)} />}
   </>;
 }
 

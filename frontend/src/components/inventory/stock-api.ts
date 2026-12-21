@@ -7,6 +7,7 @@ export const stockReasons = {
   barang_masuk: "Barang masuk",
   koreksi: "Koreksi stok",
   rusak: "Barang rusak",
+  retur_supplier: "Retur supplier",
 } as const;
 
 export type StockReason = keyof typeof stockReasons;

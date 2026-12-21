@@ -10,7 +10,7 @@ export function replaceHashParams(path: string, values: Record<string, string>) 
   const query = params.toString();
   const next = `#${path}${query ? `?${query}` : ""}`;
   if (window.location.hash !== next) {
-    window.history.replaceState(null, "", next);
+    window.history.replaceState(window.history.state, "", next);
   }
 }
 

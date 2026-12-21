@@ -1,8 +1,8 @@
-import { useDraftGuard } from "@/lib/use-draft-guard";
+import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
-import { deleteMotifVariant, saveMotifVariant, updateMotif } from "@/api/motifs";
+import { saveMotifVariant, updateMotif } from "@/api/motifs";
 import { isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import type { Motif, Product, Variant } from "@/types/product";
 import { inventoryInteger, normalizeSize, sameSize, standardSizes } from "./motif-draft";
 import { motifActionClass, motifInputClass, MotifPoster } from "./motif-fields";
+import { DeleteCatalogSheet } from "./delete-catalog-sheet";
 import { InventorySheet } from "./stock-sheet";
 
 export function MotifEdit({ product, motif, onClose, onSaved }: {
@@ -137,10 +138,9 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   const [deleting, setDeleting] = useState(false);
   const busy = useRef(false);
   const queryClient = useQueryClient();
-  useDraftGuard(size !== (variant?.size ?? "") || !!stock || price !== (variant && !variant.uses_default_price ? String(variant.price) : ""));
+  const releaseDraft = useDraftGuard(size !== (variant?.size ?? "") || !!stock || price !== (variant && !variant.uses_default_price ? String(variant.price) : ""));
   const mutation = useMutation({
-    mutationFn: async (action: "save" | "delete") => {
-      if (action === "delete" && variant) return deleteMotifVariant(product.id, motif.id, variant);
+    mutationFn: async () => {
       await saveMotifVariant(product.id, motif.id, {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,
@@ -151,9 +151,10 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     onError: async (error) => {
       if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
-    onSuccess: async (_data, action) => {
+    onSuccess: async () => {
+      releaseDraft();
       await queryClient.invalidateQueries({ queryKey: productsQueryKey });
-      onSaved(action === "delete" ? "Ukuran berhasil dihapus." : "Ukuran berhasil disimpan.");
+      onSaved("Ukuran berhasil disimpan.");
     },
   });
 
@@ -171,25 +172,21 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     else {
       setValidation("");
       busy.current = true;
-      mutation.mutate("save", { onSettled: () => { busy.current = false; } });
+      mutation.mutate(undefined, { onSettled: () => { busy.current = false; } });
     }
   }
 
-  return <InventorySheet title={deleting ? "Hapus ukuran" : variant ? "Edit ukuran" : "Tambah ukuran"}
+  if (deleting && variant) {
+    const label = [product.name, product.motifs.length > 1 ? motif.name : "", `Ukuran ${variant.size}`].filter(Boolean).join(" · ");
+    return <DeleteCatalogSheet kind="ukuran" name={variant.size} label={label} variants={[variant]}
+      path={`/api/products/${product.id}/motifs/${motif.id}/variants/${variant.id}`}
+      onClose={() => setDeleting(false)} onDeleted={() => onSaved("Ukuran berhasil dihapus.")} />;
+  }
+
+  return <InventorySheet title={variant ? "Edit ukuran" : "Tambah ukuran"}
+    beforeClose={confirmDiscardDraft}
     dismissible={!mutation.isPending} onClose={onClose}>
-    {deleting ? <>
-      <p className="text-sm text-muted-foreground">Hapus ukuran {variant?.size}? Sistem hanya menghapus ukuran kosong yang belum memiliki riwayat.</p>
-      <div className="mt-3 flex gap-2">
-        <Button type="button" variant="secondary" disabled={mutation.isPending}
-          onClick={() => { setDeleting(false); mutation.reset(); }} className={motifActionClass}>Batal</Button>
-        <Button type="button" variant="destructive" className={motifActionClass} disabled={mutation.isPending}
-          onClick={() => {
-            if (busy.current) return;
-            busy.current = true;
-            mutation.mutate("delete", { onSettled: () => { busy.current = false; } });
-          }}>{mutation.isPending ? "Menghapus…" : "Hapus ukuran"}</Button>
-      </div>
-    </> : <form className="space-y-3" onSubmit={submit}>
+    <form className="space-y-3" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="space-y-3">
         <div role="group" aria-label="Ukuran standar" className="flex flex-wrap gap-1.5">
           {standardSizes.map((option) => <Button type="button" disabled={!!variant?.reserved} key={option} onClick={() => setSize(option)}
@@ -215,12 +212,12 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
       <Button type="submit" className={cn(motifActionClass, "w-full")} disabled={mutation.isPending}>
         {mutation.isPending ? "Menyimpan…" : "Simpan ukuran"}
       </Button>}
-      {variant && variant.stock === 0 && motif.variants.length > 1 && <Button type="button" variant="ghost"
+      {variant && <Button type="button" variant="ghost"
         className={cn(motifActionClass, "w-full text-destructive")} disabled={mutation.isPending}
         onClick={() => { setDeleting(true); setValidation(""); mutation.reset(); }}>
         <Trash2 aria-hidden="true" />Hapus ukuran
       </Button>}
-    </form>}
+    </form>
     {(validation || mutation.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{validation || mutation.error?.message}</p>}
   </InventorySheet>;
 }

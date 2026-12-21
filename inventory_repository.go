@@ -94,15 +94,24 @@ func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProdu
 	product := Product{Name: input.Name, Price: input.Price, Motifs: []Motif{}}
 	err := r.transact(ctx, func(tx *sql.Tx) error {
 		replayed, err := op.replay(ctx, tx, &product)
-		if err != nil || replayed {
+		if err != nil {
 			return err
+		}
+		if replayed {
+			if err := requireReplayTargets(ctx, tx, "products", []int{product.ID}); err != nil {
+				return err
+			}
+			return requireMotifReplayTargets(ctx, tx, product.Motifs)
 		}
 		photoID, err := storePhoto(ctx, tx, photos[0])
 		if err != nil {
 			return err
 		}
 		product.ImageURL = thumbnailURL(photoID)
-		err = tx.QueryRowContext(ctx, "INSERT INTO products (name, price, photo_id) VALUES (?, ?, ?) RETURNING id",
+		err = tx.QueryRowContext(ctx, `INSERT INTO products (id,name,price,photo_id)
+			VALUES (MAX((SELECT COALESCE(MAX(id),0) FROM products),COALESCE((
+				SELECT CAST(response AS INTEGER) FROM inventory_requests WHERE scope='catalog:deleted-id' AND key='products'
+			),0))+1,?,?,?) RETURNING id`,
 			input.Name, input.Price, photoID).Scan(&product.ID)
 		if err != nil {
 			return fmt.Errorf("insert product: %w", err)

@@ -1,3 +1,4 @@
+import { orderItemName, orderOwnerName } from "@/api/orders";
 import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -66,13 +67,13 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       <ul className="divide-y divide-border border-b px-3 pb-2">
         {order.items.map((item) => <li className="flex flex-wrap items-center gap-3 py-2" key={item.id}>
           <OrderThumbnail url={item.photo_url} />
-          <div className="min-w-0 flex-1"><p className="font-semibold wrap-anywhere">{item.model_name} · {item.motif_name}</p>
+          <div className="min-w-0 flex-1"><p className="font-semibold wrap-anywhere">{orderItemName(item)}</p>
             <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}</p></div>
           <div className="flex shrink-0 items-center gap-2">
             <span className="text-sm tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
             {active && (
               <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
-                aria-label={`Kurangi ${item.motif_name} ukuran ${item.size}`}
+                aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
                 onClick={() => setReducing(item)}>
                 Kurangi
               </Button>
@@ -100,7 +101,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         <Pair label="Jadwal" value={orderDate.format(order.fulfillment_at * 1000) + " WIB"} />
         {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
         {order.notes && <Pair label="Catatan" value={order.notes} />}
-        <Pair label="Dicatat untuk" value={order.owner} />
+        <Pair label="Dicatat untuk" value={orderOwnerName(order.owner)} />
       </dl>
     </section>
     <dl className={`grid gap-2 text-sm ${panelClass}`}>
@@ -211,7 +212,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({
       title: "Jumlah barang diperbarui",
-      detail: `${original.motif_name} (${original.size}) · Pesanan ${orderNumber(latest.id)}`,
+      detail: `${orderItemName(original)} (${original.size}) · Pesanan ${orderNumber(latest.id)}`,
     });
     onClose();
   }, () => rawQty !== "1");
@@ -221,7 +222,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
   const current = latest.items.find(match);
   if (stale) return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose}
     onReview={isActive(latest) && current && latest.payment_status === "unpaid" ? review : undefined}>
-    <p className="text-sm">{item.motif_name} · {item.size} · {current ? `${current.quantity} pcs tersisa` : "Barang sudah dihapus"}</p>
+    <p className="text-sm">{orderItemName(item)} · {item.size} · {current ? `${current.quantity} pcs tersisa` : "Barang sudah dihapus"}</p>
   </ReviewOrder>;
   const isPaid = order.payment_status === "paid";
   const parsed = /^\d+$/.test(rawQty.trim()) ? Number(rawQty.trim()) : undefined;
@@ -231,7 +232,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
     <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <p className="text-sm text-muted-foreground">
-          {item.model_name} · {item.motif_name} (Ukuran {item.size}) — saat ini {item.quantity} pcs
+          {orderItemName(item)} (Ukuran {item.size}) — saat ini {item.quantity} pcs
         </p>
         {isPaid ? (
           <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
@@ -424,7 +425,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
       review();
     } : undefined}>
       <ul className="text-sm">{latest.items.map((item) => <li key={item.id} className="wrap-anywhere">
-        {item.model_name} · {item.motif_name} · {item.size} × {item.quantity}
+        {orderItemName(item)} · {item.size} × {item.quantity}
       </li>)}</ul>
     </ReviewOrder>;
   }

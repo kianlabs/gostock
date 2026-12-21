@@ -44,7 +44,16 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
 
   function selectPhotos(files: File[]) {
     if (!files.length) return;
-    if (product) return setPhoto(files[0]);
+    if (product) {
+      const file = files[0];
+      if (!file.size || file.size > 5 * 1024 ** 2 || !["image/jpeg", "image/png"].includes(file.type)) {
+        setPhotoError("Pilih JPEG atau PNG hingga 5 MiB per foto.");
+        return;
+      }
+      setPhotoError("");
+      setPhoto(file);
+      return;
+    }
     const bytes = [...rows.map((row) => row.photo?.size ?? 0), ...files.map((file) => file.size)];
     if (bytes.length > maxPhotosPerBatch || bytes.reduce((sum, value) => sum + value, 0) > 31 * 1024 ** 2) {
       return setPhotoError("Maksimal 24 foto dengan total 31 MiB.");
@@ -122,7 +131,10 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     else if (nextErrors.price) priceRef.current?.focus();
     if (!cleanName || amount === undefined) return;
 
-    if (product) return save({ name: cleanName, price: amount, photo });
+    if (product) {
+      if (photoError) return;
+      return save({ name: cleanName, price: amount, photo });
+    }
     if (!rows.length || states.some((state) => state.error)) {
       const form = event.currentTarget;
       requestAnimationFrame(() => form.querySelector('[role="alert"]')?.scrollIntoView({ block: "center" }));
@@ -190,7 +202,10 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
             }} />
           <span className="block text-xs">{product ? "JPEG atau PNG, maksimal 5 MiB." : "Pilih satu foto per motif. Foto pertama menjadi sampul."}</span>
         </label>
-        {product && <MotifPoster file={photo} url={product.image_url} className="aspect-[2/3] w-20" />}
+        {product && <>
+          {photoError && <p role="alert" className="text-sm text-destructive">{photoError}</p>}
+          <MotifPoster file={photo} url={product.image_url} className="aspect-[2/3] w-20" />
+        </>}
         {!product && <fieldset disabled={locked} className="min-w-0 space-y-4">
           {(photoError || (showErrors && !rows.length)) && <p role="alert" className="text-sm text-destructive">{photoError || "Pilih foto produk terlebih dahulu."}</p>}
           {rows.length > 1 && <div className="flex flex-wrap gap-2">

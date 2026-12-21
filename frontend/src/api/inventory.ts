@@ -50,3 +50,14 @@ export async function inventoryRequest<T = void>(path: string, init?: RequestIni
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
+
+export function deleteCatalogEntry(path: string, confirmation: {
+  name: string;
+  variants: { id: number; size: string; stock: number }[];
+}, key: string) {
+  return inventoryRequest(`${path}/permanent`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify(confirmation),
+  }, 15_000);
+}
