@@ -41,13 +41,14 @@ export interface MotifGalleryScreenProps {
   notice?: string;
   onManageModel?: () => void;
   onAddMotif?: () => void;
+  onFirstStock: () => void;
   onAddMany?: () => void;
   onRestockMany?: () => void;
 }
 
 export function MotifGalleryScreen({
   modelName, modelPrice, motifCount, summary, motifs = [], status, search, filter = "all", navigation, enterFrom, backLink,
-  motifLink, onFilterChange, onAddMotif, onAddMany, onRestockMany, notice, onManageModel,
+  motifLink, onFilterChange, onAddMotif, onFirstStock, onAddMany, onRestockMany, notice, onManageModel,
 }: MotifGalleryScreenProps) {
   const [showStockFilter, setShowStockFilter] = useState(true);
   const filterId = useId();
@@ -55,6 +56,7 @@ export function MotifGalleryScreen({
     motifCount === undefined ? undefined : `${catalogNumber.format(motifCount)} motif`,
     modelPrice === undefined ? undefined : formatRupiah(modelPrice),
   ].filter(Boolean).join(" · ");
+  const needsFirstStock = motifCount === 0 && !status;
   const contentStatus = status ?? (motifs.length === 0 ? { kind: "empty", message: "Belum ada motif." } as const : undefined);
 
   const list = useMovingList();
@@ -75,44 +77,54 @@ export function MotifGalleryScreen({
 
       {summary && <GalleryStockSummary summary={summary} />}
 
-      <div className={cn("grid grid-cols-[minmax(0,1fr)_44px] gap-2", summary ? "mt-[19px]" : "mt-4")}>
-        <CatalogSearch label="Cari motif" search={search} />
-        <Button
-          aria-label="Filter motif"
-          aria-controls={filterId}
-          aria-expanded={showStockFilter}
-          variant="secondary"
-          size="icon"
-          className="size-11 rounded-(--radius-filter) border-border bg-card"
-          onClick={() => setShowStockFilter((shown) => !shown)}
-          disabled={!onFilterChange}
-        >
-          <SlidersHorizontal aria-hidden="true" />
-        </Button>
-      </div>
-      <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter}>
-        <div role="group" aria-label="Status stok" className="grid grid-cols-3 gap-1 rounded-search bg-card px-[3px]">
-          {filterOptions.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              tabIndex={showStockFilter ? 0 : -1}
-              aria-pressed={filter === id}
-              onClick={onFilterChange ? () => onFilterChange(id) : undefined}
-              disabled={!onFilterChange}
-              className="app-control relative h-11 rounded-search text-xs font-medium before:absolute before:inset-x-0 before:inset-y-[3px] before:rounded-[9px] aria-pressed:before:bg-border enabled:hover:before:bg-border disabled:opacity-50"
-            >
-              <span className="relative">{label}</span>
-            </button>
-          ))}
+      {needsFirstStock ? (
+        <section className="mt-6 rounded-motif bg-card p-4">
+          <h2 className="text-lg font-semibold">Isi stok pertama</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Hanya satu motif? Pilih ukuran dan isi jumlah barang yang sudah dihitung. Nama motif boleh dikosongkan.
+          </p>
+          <Button className="mt-4 h-12 w-full rounded-full" onClick={onFirstStock}>Isi stok awal</Button>
+          <Button className="mt-2 h-11 w-full rounded-full" variant="secondary" onClick={onAddMany}>Tambah banyak motif</Button>
+        </section>
+      ) : <>
+        <div className={cn("grid grid-cols-[minmax(0,1fr)_44px] gap-2", summary ? "mt-[19px]" : "mt-4")}>
+          <CatalogSearch label="Cari motif" search={search} />
+          <Button
+            aria-label="Filter motif"
+            aria-controls={filterId}
+            aria-expanded={showStockFilter}
+            variant="secondary"
+            size="icon"
+            className="size-11 rounded-(--radius-filter) border-border bg-card"
+            onClick={() => setShowStockFilter((shown) => !shown)}
+            disabled={!onFilterChange}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+          </Button>
         </div>
-      </div>
-      <div className="mt-[9px]">
-        <CatalogBatchActions compact onAddMany={onAddMany} onRestockMany={onRestockMany} />
-      </div>
-
+        <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter}>
+          <div role="group" aria-label="Status stok" className="grid grid-cols-3 gap-1 rounded-search bg-card px-[3px]">
+            {filterOptions.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                tabIndex={showStockFilter ? 0 : -1}
+                aria-pressed={filter === id}
+                onClick={onFilterChange ? () => onFilterChange(id) : undefined}
+                disabled={!onFilterChange}
+                className="app-control relative h-11 rounded-search text-xs font-medium before:absolute before:inset-x-0 before:inset-y-[3px] before:rounded-[9px] aria-pressed:before:bg-border enabled:hover:before:bg-border disabled:opacity-50"
+              >
+                <span className="relative">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-[9px]">
+          <CatalogBatchActions compact onAddMany={onAddMany} onRestockMany={onRestockMany} />
+        </div>
+      </>}
       {notice && <p role="status" className="mt-2 rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
-      <div className="mt-[13px]">
+      {!needsFirstStock && <div className="mt-[13px]">
         {contentStatus ? <CatalogState status={contentStatus} /> : (
           <ul ref={list} className="app-list-enter grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar motif">
             {motifs.map((motif, index) => (
@@ -120,7 +132,7 @@ export function MotifGalleryScreen({
             ))}
           </ul>
         )}
-      </div>
+      </div>}
     </AppLayout>
   );
 }

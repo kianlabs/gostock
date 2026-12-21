@@ -1,3 +1,4 @@
+import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { productsQueryKey } from "@/api/products";
@@ -5,8 +6,9 @@ import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
 import type { Motif, Product, Variant } from "@/types/product";
 import { StockMotifHeader, StockMutationError, StockQuantity } from "./stock-controls";
-import { formatPriceRange, quantityValue } from "./stock-data";
+import { formatPriceRange } from "./stock-data";
 import { maxStock, stockReasons, useStockMutation, type StockChange, type StockReason } from "./stock-api";
+import { inventoryInteger } from "./motif-draft";
 import { InventorySheet } from "./stock-sheet";
 
 function initialDraft(motif: Motif, initialDelta: number) {
@@ -33,6 +35,8 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;
   const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason);
 
+  useDraftGuard(baseline.some((variant) => draft[variant.id] !== String(variant.stock)));
+
   async function reload() {
     // A conflict already triggers a catalog refresh. Only retry a failed refresh.
     const previous = queryClient.getQueryState(productsQueryKey);
@@ -52,7 +56,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, onClose, on
   }
 
   return (
-    <InventorySheet title="Atur stok" onClose={onClose} dismissible={!mutation.pending}>
+    <InventorySheet title="Atur stok" onClose={onClose} beforeClose={confirmDiscardDraft} dismissible={!mutation.pending}>
       <form className="mt-7" aria-busy={mutation.pending} onSubmit={(event) => {
         event.preventDefault();
         if (mutation.uncertain) mutation.retry();
@@ -114,7 +118,7 @@ function prepareStockAdjustment(variants: readonly Variant[], draft: Record<numb
   const changes: StockChange[] = [];
   for (const variant of variants) {
     const raw = draft[variant.id]?.trim() ?? "";
-    const quantity = quantityValue(raw);
+    const quantity = inventoryInteger(raw);
     if (quantity === undefined) {
       const numeric = Number(raw.replaceAll(".", ""));
       if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw) && Number.isFinite(numeric) && numeric > maxStock) {

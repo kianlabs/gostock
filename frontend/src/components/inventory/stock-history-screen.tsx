@@ -16,6 +16,8 @@ const filters = [
   { id: "in", label: "Masuk", query: "masuk" },
   { id: "keep", label: "Keep", query: "keep" },
   { id: "out", label: "Keluar", query: "keluar" },
+  { id: "correction", label: "Koreksi", query: "koreksi" },
+  { id: "damage", label: "Rusak", query: "rusak" },
 ] as const;
 
 type HistoryFilter = (typeof filters)[number]["id"];
@@ -31,7 +33,7 @@ export function StockHistoryScreen({ product, motif, backLink }: {
 }) {
   const [filter, setFilter] = useState<HistoryFilter>(() => {
     const raw = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("type");
-    return raw === "masuk" ? "in" : raw === "keep" ? "keep" : raw === "keluar" ? "out" : "all";
+    return filters.find((item) => item.query === raw)?.id ?? "all";
   });
   const serverType = filters.find((item) => item.id === filter)?.query ?? "";
   useEffect(() => {
@@ -62,7 +64,7 @@ export function StockHistoryScreen({ product, motif, backLink }: {
           <>Fisik {catalogNumber.format(summary.physical)} pcs · {catalogNumber.format(summary.ready)} ready · {catalogNumber.format(summary.keep)} keep</>
         } />
       </div>
-      <div className="mt-6 flex flex-wrap gap-1" role="group" aria-label="Filter riwayat stok">
+      <div className="mt-6 grid grid-cols-3 gap-1 sm:grid-cols-6" role="group" aria-label="Filter riwayat stok">
         {filters.map(({ id, label }) => (
           <Button type="button" key={id} variant="secondary" className={`h-11 rounded-search border text-xs ${filter === id ? "border-border bg-secondary text-foreground" : "border-transparent bg-card"}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
             {label}

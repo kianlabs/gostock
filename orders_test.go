@@ -736,3 +736,52 @@ func TestOrderChecksSelectedSizeBeforeReservation(t *testing.T) {
 	requireInventoryStatus(t, resp, 409)
 	assertMVPStock(t, f, model, 3, 0)
 }
+
+func TestOrderPriceReviewDetectsOffsettingCatalogChanges(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	defer func() { f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0) }()
+	motif := f.createMotif(model, `[
+		{"size":"M","stock":5},
+		{"size":"L","stock":3,"price":75000},
+		{"size":"XL","stock":3,"price":80000}
+	]`)
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	existing := mvpOrderInput(customer.ID, OrderSelection{VariantID: motif.Variants[0].ID, Quantity: 1})
+	id := createMVPOrder(t, f, existing, "existing").ID
+	selections := []OrderSelection{
+		{VariantID: motif.Variants[0].ID, Quantity: 1, ExpectedUnitPrice: new(int64(71000))},
+		{VariantID: motif.Variants[1].ID, Quantity: 1, ExpectedUnitPrice: new(int64(75000))},
+		{VariantID: motif.Variants[2].ID, Quantity: 1, ExpectedUnitPrice: new(int64(80000))},
+	}
+	if _, err := f.db.Exec(`UPDATE variants SET price = CASE size WHEN 'L' THEN 85000 ELSE 70000 END
+		WHERE id IN (?,?)`, selections[1].VariantID, selections[2].VariantID); err != nil {
+		t.Fatal(err)
+	}
+	input := mvpOrderInput(customer.ID, selections...)
+	input.ConfirmedTotal = new(int64(226000))
+	requireInventoryStatus(t, sendMVP(t, f, http.MethodPost, "/api/orders", "review-create", input), http.StatusConflict)
+	action := OrderAction{
+		Action: "add_items", ExpectedRevision: 1, Items: selections, ConfirmedTotal: new(int64(297000)),
+	}
+	sendOrderAction(t, f, id, "review-add", action, http.StatusConflict)
+	f.count("SELECT COUNT(*) FROM orders WHERE revision=1", 1)
+	f.count("SELECT COUNT(*) FROM order_items", 1)
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE order_id IS NOT NULL", 1)
+	f.count("SELECT COUNT(*) FROM inventory_requests WHERE scope LIKE 'orders:%'", 1)
+	assertMVPStock(t, f, model, 5, 1)
+
+	selections[1].ExpectedUnitPrice = new(int64(85000))
+	selections[2].ExpectedUnitPrice = new(int64(70000))
+	created := createMVPOrder(t, f, input, "review-create")
+	if _, err := f.db.Exec("UPDATE variants SET price=90000 WHERE id=?", selections[1].VariantID); err != nil {
+		t.Fatal(err)
+	}
+	if replay := createMVPOrder(t, f, input, "review-create"); replay != created {
+		t.Fatalf("idempotent replay after price change created %v, want %v", replay, created)
+	}
+	got := mvpOrderDetail(t, f, created.ID)
+	if got.Subtotal != *input.ConfirmedTotal || got.Items[1].UnitPrice != 85000 || got.Items[2].UnitPrice != 70000 {
+		t.Fatalf("reviewed catalog prices were not snapshotted: %+v", got)
+	}
+}

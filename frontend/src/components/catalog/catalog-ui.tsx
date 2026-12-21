@@ -78,6 +78,7 @@ export function CatalogBatchActions({ onAddMany, onRestockMany, compact }: {
   onRestockMany?: () => void;
   compact?: boolean;
 }) {
+  if (!onAddMany && !onRestockMany) return null;
   const className = cn("h-11 min-w-0 gap-1.5 rounded-(--radius-search) px-1 text-current", compact ? "text-xs" : "justify-start");
 
   return (
@@ -85,9 +86,9 @@ export function CatalogBatchActions({ onAddMany, onRestockMany, compact }: {
       <Button variant="ghost" className={className} onClick={onAddMany} disabled={!onAddMany}>
         <Images aria-hidden="true" />Tambah banyak
       </Button>
-      <Button variant="ghost" className={className} onClick={onRestockMany} disabled={!onRestockMany}>
-        <PackagePlus aria-hidden="true" />Restock banyak
-      </Button>
+      {onRestockMany && <Button variant="ghost" className={className} onClick={onRestockMany}>
+        <PackagePlus aria-hidden="true" />Restock
+      </Button>}
     </div>
   );
 }

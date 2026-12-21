@@ -77,11 +77,6 @@ func (r *ProductRepository) FindProduct(ctx context.Context, id int) (Product, e
 	return products[0], nil
 }
 
-func (r *ProductRepository) CheckActiveProduct(ctx context.Context, id int) error {
-	var productID int
-	return r.db.QueryRowContext(ctx, "SELECT id FROM products WHERE id = ? AND archived_at IS NULL", id).Scan(&productID)
-}
-
 func activeProductPrice(ctx context.Context, tx *sql.Tx, productID int) (int, error) {
 	var price int
 	err := tx.QueryRowContext(ctx, "SELECT price FROM products WHERE id = ? AND archived_at IS NULL", productID).Scan(&price)
@@ -95,18 +90,31 @@ func activeMotifPrice(ctx context.Context, tx *sql.Tx, productID, motifID int) (
 	return price, err
 }
 
-func (r *ProductRepository) CreateProductWithPhoto(ctx context.Context, input CreateProductRequest, photo *inventoryPhoto) (Product, error) {
-	if photo == nil {
-		return r.Create(ctx, input.Name, input.Price)
-	}
-	product := Product{Name: input.Name, Price: input.Price, Motifs: []Motif{}, ImageURL: "/api/photos/" + photo.ID + "?thumbnail=1"}
+func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProductRequest, photo *inventoryPhoto, op inventoryOperation) (Product, error) {
+	product := Product{Name: input.Name, Price: input.Price, Motifs: []Motif{}}
 	err := r.transact(ctx, func(tx *sql.Tx) error {
+		replayed, err := op.replay(ctx, tx, &product)
+		if err != nil || replayed {
+			return err
+		}
 		photoID, err := storePhoto(ctx, tx, photo)
 		if err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, "INSERT INTO products (name, price, photo_id) VALUES (?, ?, ?) RETURNING id",
+		product.ImageURL = thumbnailURL(photoID)
+		err = tx.QueryRowContext(ctx, "INSERT INTO products (name, price, photo_id) VALUES (?, ?, ?) RETURNING id",
 			input.Name, input.Price, photoID).Scan(&product.ID)
+		if err != nil {
+			return fmt.Errorf("insert product: %w", err)
+		}
+		if input.InitialMotif != nil {
+			motif, err := createMotif(ctx, tx, product.ID, product.Price, *input.InitialMotif, photoID)
+			if err != nil {
+				return fmt.Errorf("create initial motif: %w", err)
+			}
+			product.Motifs = append(product.Motifs, motif)
+		}
+		return op.save(ctx, tx, product)
 	})
 	return product, err
 }
@@ -120,9 +128,7 @@ func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input Cre
 		if err != nil {
 			return err
 		}
-		if previous.Valid {
-			current.ImageURL = "/api/photos/" + previous.String + "?thumbnail=1"
-		}
+		current.ImageURL = thumbnailURL(previous)
 		if input.Expected != nil && *input.Expected != current {
 			return fmt.Errorf("%w: periksa kembali nama, harga dan foto model", errInventoryConflict)
 		}

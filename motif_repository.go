@@ -6,6 +6,28 @@ import (
 	"fmt"
 )
 
+const motifDefaultsQuery = "SELECT price, photo_id FROM products WHERE id = ? AND archived_at IS NULL"
+
+func (r *ProductRepository) CheckMotifDefaults(ctx context.Context, productID int, inputs []MotifInput) error {
+	_, _, err := readMotifDefaults(r.db.QueryRowContext(ctx, motifDefaultsQuery, productID), inputs)
+	return err
+}
+
+// Recheck the chosen poster inside the write transaction, even after a successful preview.
+func readMotifDefaults(row *sql.Row, inputs []MotifInput) (int, sql.NullString, error) {
+	var price int
+	var photoID sql.NullString
+	if err := row.Scan(&price, &photoID); err != nil {
+		return 0, sql.NullString{}, err
+	}
+	for i, input := range inputs {
+		if input.ModelPhotoURL != "" && input.ModelPhotoURL != thumbnailURL(photoID) {
+			return 0, sql.NullString{}, fmt.Errorf("%w: periksa kembali foto model untuk motif %d", errInventoryConflict, i+1)
+		}
+	}
+	return price, photoID, nil
+}
+
 func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inputs []MotifInput, photos map[int]*inventoryPhoto, op inventoryOperation) ([]Motif, error) {
 	var motifs []Motif
 	err := r.transact(ctx, func(tx *sql.Tx) error {
@@ -13,13 +35,20 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 		if err != nil || replayed {
 			return err
 		}
-		defaultPrice, err := activeProductPrice(ctx, tx, productID)
+		defaultPrice, modelPhotoID, err := readMotifDefaults(tx.QueryRowContext(ctx, motifDefaultsQuery, productID), inputs)
 		if err != nil {
 			return err
 		}
 		motifs = make([]Motif, 0, len(inputs))
 		for index, input := range inputs {
-			motif, err := createMotif(ctx, tx, productID, defaultPrice, input, photos[index])
+			photoID := modelPhotoID
+			if input.ModelPhotoURL == "" {
+				photoID, err = storePhoto(ctx, tx, photos[index])
+				if err != nil {
+					return fmt.Errorf("store photo for motif %d: %w", index+1, err)
+				}
+			}
+			motif, err := createMotif(ctx, tx, productID, defaultPrice, input, photoID)
 			if err != nil {
 				return fmt.Errorf("create motif %d: %w", index+1, err)
 			}
@@ -30,17 +59,13 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 	return motifs, err
 }
 
-func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, input MotifInput, photo *inventoryPhoto) (Motif, error) {
-	photoID, err := storePhoto(ctx, tx, photo)
-	if err != nil {
-		return Motif{}, err
-	}
+func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, input MotifInput, photoID sql.NullString) (Motif, error) {
 	motif := Motif{Name: input.Name, Variants: make([]Variant, 0, len(input.Variants))}
-	if photo != nil {
-		motif.ImageURL = "/api/photos/" + photo.ID
-		motif.ThumbnailURL = motif.ImageURL + "?thumbnail=1"
+	if photoID.Valid {
+		motif.ImageURL = "/api/photos/" + photoID.String
+		motif.ThumbnailURL = thumbnailURL(photoID)
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO motifs (product_id, name, image_url, photo_id)
+	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (product_id, name, image_url, photo_id)
 		VALUES (?, ?, '', ?) RETURNING id`, productID, motif.Name, photoID).Scan(&motif.ID)
 	if err != nil {
 		return Motif{}, fmt.Errorf("insert motif: %w", err)
@@ -170,17 +195,23 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 			return err
 		}
 		var current Variant
-		if err := tx.QueryRowContext(ctx, `SELECT size, CASE WHEN uses_default_price THEN ? ELSE price END, uses_default_price, reserved
+		if err := tx.QueryRowContext(ctx, `SELECT size, CASE WHEN uses_default_price THEN ? ELSE price END, uses_default_price, stock, reserved
 			FROM variants WHERE id=? AND motif_id=?`, defaultPrice, variantID, motifID).
-			Scan(&current.Size, &current.Price, &current.UsesDefaultPrice, &current.Reserved); err != nil {
+			Scan(&current.Size, &current.Price, &current.UsesDefaultPrice, &current.Stock, &current.Reserved); err != nil {
 			return err
 		}
 		if expected := input.Expected; expected != nil && (current.Size != expected.Size ||
 			current.Price != expected.Price || current.UsesDefaultPrice != expected.UsesDefaultPrice) {
 			return fmt.Errorf("%w: periksa kembali ukuran dan harga", errInventoryConflict)
 		}
-		if current.Reserved > 0 && current.Size != input.Size {
-			return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", errInventoryConflict)
+		if current.Size != input.Size {
+			if current.Reserved > 0 {
+				return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", errInventoryConflict)
+			}
+			// A rename would also relabel stock another admin just counted.
+			if expected := input.Expected; expected != nil && expected.Stock != nil && *expected.Stock != current.Stock {
+				return fmt.Errorf("%w: periksa stok fisik sebelum mengganti ukuran", errInventoryConflict)
+			}
 		}
 		variant.ID, variant.Size, variant.Price = variantID, input.Size, defaultPrice
 		variant.UsesDefaultPrice = input.Price == nil
@@ -196,17 +227,21 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 	return variant, err
 }
 
-func (r *ProductRepository) DeleteVariant(ctx context.Context, productID, motifID, variantID int) error {
+func (r *ProductRepository) DeleteVariant(ctx context.Context, productID, motifID, variantID int, expectedSize string) error {
 	return r.transact(ctx, func(tx *sql.Tx) error {
 		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
 			return err
 		}
+		var size string
 		var stock int
 		var hasHistory bool
-		err := tx.QueryRowContext(ctx, `SELECT stock, EXISTS(SELECT 1 FROM stock_movements WHERE variant_id = variants.id)
-			FROM variants WHERE id = ? AND motif_id = ?`, variantID, motifID).Scan(&stock, &hasHistory)
+		err := tx.QueryRowContext(ctx, `SELECT size, stock, EXISTS(SELECT 1 FROM stock_movements WHERE variant_id = variants.id)
+			FROM variants WHERE id = ? AND motif_id = ?`, variantID, motifID).Scan(&size, &stock, &hasHistory)
 		if err != nil {
 			return err
+		}
+		if expectedSize != "" && expectedSize != size {
+			return fmt.Errorf("%w: periksa kembali ukuran sebelum menghapus", errInventoryConflict)
 		}
 		if stock != 0 || hasHistory {
 			return fmt.Errorf("%w: ukuran dengan stok atau riwayat tidak dapat dihapus", errInventoryConflict)

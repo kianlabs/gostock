@@ -3,7 +3,7 @@ import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
 import type { Motif } from "@/types/product";
 import { maxStock } from "./stock-api";
-import { quantityValue } from "./stock-data";
+import { inventoryInteger } from "./motif-draft";
 import { InventorySheet } from "./stock-sheet";
 
 export function RestockFillSheet({ motifs, onApply, onClose }: {
@@ -16,7 +16,7 @@ export function RestockFillSheet({ motifs, onApply, onClose }: {
   const [sizes, setSizes] = useState<string[]>([]);
   const sizeOptions = [...new Set(motifs.filter(({ id }) => motifIds.includes(id)).flatMap(({ variants }) => variants.map(({ size }) => size)))];
   const targetVariants = motifs.filter(({ id }) => motifIds.includes(id)).flatMap(({ variants }) => variants.filter(({ size }) => sizes.includes(size)));
-  const quantity = quantityValue(amount);
+  const quantity = inventoryInteger(amount);
   const overflow = quantity !== undefined && targetVariants.some((variant) => quantity > maxStock - variant.stock);
   const canApply = quantity !== undefined && quantity > 0 && !overflow && targetVariants.length > 0;
 

@@ -11,6 +11,7 @@ export interface NewMotif {
   name: string;
   variants: MotifVariantInput[];
   photo?: File;
+  model_photo_url?: string;
 }
 
 function motifPath(productId: number, motifId?: number) {
@@ -18,9 +19,13 @@ function motifPath(productId: number, motifId?: number) {
   return motifId === undefined ? path : `${path}/${motifId}`;
 }
 
+function motifData(motifs: NewMotif[]) {
+  return JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({ name, variants, model_photo_url })));
+}
+
 export function createMotifs(productId: number, motifs: NewMotif[], key: string) {
   const body = new FormData();
-  body.set("data", JSON.stringify(motifs.map(({ name, variants }) => ({ name, variants }))));
+  body.set("data", motifData(motifs));
   motifs.forEach(({ photo }, index) => {
     if (photo) body.set(`photo_${index}`, photo);
   });
@@ -47,14 +52,14 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
   });
 }
 
-export function deleteMotifVariant(productId: number, motifId: number, variantId: number) {
-  return inventoryRequest(`${motifPath(productId, motifId)}/variants/${variantId}`, { method: "DELETE" });
+export function deleteMotifVariant(productId: number, motifId: number, variant: Variant) {
+  return inventoryRequest(`${motifPath(productId, motifId)}/variants/${variant.id}?expected_size=${encodeURIComponent(variant.size)}`, { method: "DELETE" });
 }
 
 export function previewMotifs(productId: number, motifs: NewMotif[]) {
   return inventoryRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(motifs.map(({ name, variants }) => ({ name, variants }))),
+    body: motifData(motifs),
   });
 }

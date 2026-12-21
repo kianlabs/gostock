@@ -42,7 +42,7 @@ function App() {
   const navigation = { hrefs: { stok: catalogHref(modelRoute) } };
 
   if (!route) {
-    return <CatalogScreen navigation={navigation} status={{
+    return <CatalogScreen navigation={navigation} onFirstStock={addFirstStock} status={{
       kind: "empty",
       message: "Halaman katalog tidak ditemukan.",
       action: { label: "Ke Stok barang", onClick: () => replaceRoute(modelRoute) },
@@ -59,7 +59,7 @@ function App() {
         replaceRoute({ kind: "models", modelSearch: "" });
       }}
       onSaved={(product) => {
-        const destination = { kind: "models", modelSearch: "" } as const;
+        const destination = { kind: "gallery", productId: product.id, modelSearch: "", motifSearch: "", filter: "all" } as const;
         notify(`${product.name} berhasil disimpan.`, destination);
         replaceRoute(destination);
       }}
@@ -91,9 +91,14 @@ function App() {
     navigate(destination, true);
   }
 
+  function addFirstStock(productId: number) {
+    navigate({ kind: "gallery", productId, modelSearch: "", motifSearch: "", filter: "all", view: "single" });
+  }
+
+  const newModel = () => navigate({ kind: "create", modelSearch: "" });
   if (route.kind === "models") {
     if (catalog.data && route.view === "restock") {
-      return <RestockScreen products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
+      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
     }
     const query = searchTerm(route.modelSearch);
     const setSearch = (modelSearch: string) => {
@@ -102,6 +107,10 @@ function App() {
     };
     const models = products.filter((product) => matches(product.name, query)).map(toCatalogModel);
 
+    if (!status && !products.length) {
+      status = { kind: "empty", message: "Mulai dengan nama model, harga dan stok yang sudah dihitung.",
+        action: { label: "Tambah model pertama", onClick: newModel } };
+    }
     if (!status && products.length > 0 && models.length === 0) {
       status = {
         kind: "empty",
@@ -122,6 +131,7 @@ function App() {
         status={status}
         addModelLink={linkTo({ kind: "create", modelSearch: route.modelSearch })}
         notice={notice}
+        onFirstStock={addFirstStock}
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
       />
@@ -162,12 +172,12 @@ function App() {
       />;
     }
     if (product && route.view === "restock") {
-      return <RestockScreen products={products} initialProductId={product.id} backLink={linkTo(galleryRoute, true)}
-        onSaved={(message) => complete(message, galleryRoute)} />;
+      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} initialProductId={product.id} backLink={linkTo(galleryRoute, true)}
+        onSaved={(message, productId) => complete(message, { ...galleryRoute, productId, filter: "all", motifSearch: "" })} />;
     }
     if (product && (route.view === "single" || route.view === "bulk")) {
       return <MotifEditor key={`${product.id}/${route.view}`} product={product} mode={route.view}
-        onClose={() => navigate(galleryRoute, true)} onSaved={(message) => complete(message, galleryRoute)} />;
+        onClose={() => navigate(galleryRoute, true)} onSaved={(message) => complete(message, { ...galleryRoute, filter: "all", motifSearch: "" })} />;
     }
     const query = searchTerm(route.motifSearch);
     const motifs = gallery?.motifs
@@ -213,6 +223,7 @@ function App() {
         enterFrom={enterFrom}
         notice={notice}
         onManageModel={product ? () => openDialog("manage") : undefined}
+        onFirstStock={() => addFirstStock(route.productId)}
         onAddMotif={product ? () => openDialog("add-motif") : undefined}
         onAddMany={product ? () => navigate({ ...route, view: "bulk" }) : undefined}
         onRestockMany={product?.motifs.length ? () => navigate({ ...route, view: "restock" }) : undefined}

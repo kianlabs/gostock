@@ -96,6 +96,36 @@ func TestCustomerStaleEditAndInternationalPhone(t *testing.T) {
 	}
 }
 
+func TestCustomerSearchReturnsLaterMatches(t *testing.T) {
+	f := newInventoryFixture(t)
+	var last Customer
+	for i := range 51 {
+		last = createMVPCustomer(t, f, CustomerInput{
+			Name: "Reseller Uji", Phone: fmt.Sprintf("00628123%09d", i),
+		})
+	}
+	type customerPage struct {
+		Customers []Customer
+		Next      int
+	}
+	path := "/api/customers?q=reseller"
+	firstResponse := f.json(http.MethodGet, path, "", "")
+	requireInventoryStatus(t, firstResponse, http.StatusOK)
+	first := decodeInventoryResponse[customerPage](t, firstResponse)
+	if len(first.Customers) != 50 || first.Next != first.Customers[49].ID {
+		t.Fatalf("first page has %d customers and cursor %d", len(first.Customers), first.Next)
+	}
+	secondResponse := f.json(http.MethodGet, fmt.Sprintf("%s&after=%d", path, first.Next), "", "")
+	requireInventoryStatus(t, secondResponse, http.StatusOK)
+	second := decodeInventoryResponse[customerPage](t, secondResponse)
+	if len(second.Customers) != 1 || second.Customers[0] != last || second.Next != 0 {
+		t.Fatalf("second page = %+v, want final customer %+v", second, last)
+	}
+	if last.Phone != "628123000000050" {
+		t.Fatalf("international prefix normalized to %q", last.Phone)
+	}
+}
+
 func TestCustomerListOrderSummary(t *testing.T) {
 	f := newInventoryFixture(t)
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})

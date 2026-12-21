@@ -25,16 +25,24 @@ type catalogSnapshot struct {
 	ImageURL string `json:"image_url"`
 }
 
+type variantSnapshot struct {
+	Size             string `json:"size"`
+	Price            int    `json:"price"`
+	UsesDefaultPrice bool   `json:"uses_default_price"`
+	Stock            *int   `json:"stock,omitempty"`
+}
+
 type VariantInput struct {
-	Expected *Variant `json:"expected,omitempty"`
-	Size     string   `json:"size"`
-	Price    *int     `json:"price"`
-	Stock    *int     `json:"stock"`
+	Expected *variantSnapshot `json:"expected,omitempty"`
+	Size     string           `json:"size"`
+	Price    *int             `json:"price"`
+	Stock    *int             `json:"stock"`
 }
 
 type MotifInput struct {
-	Name     string         `json:"name"`
-	Variants []VariantInput `json:"variants"`
+	Name          string         `json:"name"`
+	Variants      []VariantInput `json:"variants"`
+	ModelPhotoURL string         `json:"model_photo_url,omitempty"`
 }
 
 type StockChange struct {
@@ -115,7 +123,7 @@ func validateMotif(input MotifInput) (MotifInput, error) {
 	if err != nil {
 		return input, err
 	}
-	result := MotifInput{Name: name, Variants: make([]VariantInput, 0, len(input.Variants))}
+	result := MotifInput{Name: name, ModelPhotoURL: input.ModelPhotoURL, Variants: make([]VariantInput, 0, len(input.Variants))}
 	sizes := make([]string, 0, len(input.Variants))
 	hasStock := false
 	for _, entry := range input.Variants {

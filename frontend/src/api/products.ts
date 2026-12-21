@@ -1,3 +1,4 @@
+import type { MotifVariantInput } from "./motifs";
 import { inventoryRequest, InventoryRequestError } from "./inventory";
 import type { Product } from "@/types/product";
 
@@ -13,10 +14,11 @@ export interface ProductInput {
   name: string;
   price: number;
   photo?: File;
+  initial_motif?: { name: string; variants: MotifVariantInput[] };
 }
 
-export function productForm({ name, price, photo }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
-  const data = JSON.stringify({ name, price, expected });
+export function productForm({ name, price, photo, initial_motif }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
+  const data = JSON.stringify({ name, price, expected, initial_motif });
   if (photo) {
     const body = new FormData();
     body.set("data", data);
@@ -29,16 +31,17 @@ export function productForm({ name, price, photo }: ProductInput, expected?: Pic
   };
 }
 
-export async function createProduct(input: ProductInput): Promise<Product> {
+export async function createProduct(input: ProductInput, key: string): Promise<Product> {
   let product: Product;
   try {
+    const form = productForm(input);
     product = await inventoryRequest<Product>(
       "/api/products",
-      { method: "POST", ...productForm(input) },
+      { method: "POST", ...form, headers: { ...form.headers, "Idempotency-Key": key } },
       input.photo ? 90_000 : 15_000,
     );
   } catch (error) {
-    if (error instanceof InventoryRequestError && (error.status === 400 || error.status === 413 || error.status === 503)) {
+    if (error instanceof InventoryRequestError && (error.status === 400 || error.status === 413)) {
       if (error.message === "product name is required") throw new ProductValidationError("Nama model wajib diisi.");
       if (error.message === "product price must be greater than zero") throw new ProductValidationError("Harga dasar harus lebih dari nol.");
       throw new ProductValidationError(error.message || "Periksa kembali isian model.");
@@ -46,7 +49,8 @@ export async function createProduct(input: ProductInput): Promise<Product> {
     throw error;
   }
   if (!Number.isSafeInteger(product?.id) || product.id <= 0 ||
-    product.name !== input.name || product.price !== input.price || !Array.isArray(product.motifs)) {
+    product.name !== input.name || product.price !== input.price || !Array.isArray(product.motifs) ||
+    (input.initial_motif && product.motifs.length !== 1)) {
     throw new Error("Invalid create product response");
   }
   return product;

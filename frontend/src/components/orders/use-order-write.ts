@@ -5,6 +5,7 @@ import { customerKey } from "@/api/customers";
 import { dashboardKey } from "@/api/dashboard";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 
 type Request = { path: string; body: OrderInput | OrderAction; key: string };
 
@@ -12,7 +13,7 @@ function conflict(error: unknown) {
   return error instanceof InventoryRequestError && error.status === 409;
 }
 
-export function useOrderWrite(onSaved?: (id: number) => void) {
+export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) {
   const sending = useRef(false);
   const query = useQueryClient();
   function refresh() {
@@ -32,13 +33,21 @@ export function useOrderWrite(onSaved?: (id: number) => void) {
   });
 
   const { error, variables } = mutation;
-  const rejected = error instanceof InventoryRequestError && error.status >= 400 && error.status < 500 && error.status !== 408;
+  const rejected = error instanceof InventoryRequestError && [400, 404, 409, 413].includes(error.status);
   const retryOnly = !!error && !rejected;
+  const uncertain = mutation.isPending || retryOnly;
+  const releaseDraft = useDraftGuard(hasDraft || uncertain, uncertain
+    ? "Hasil penyimpanan belum terkonfirmasi. Jika keluar sekarang, periksa daftar atau detail pesanan sebelum mencatat ulang. Tetap keluar?"
+    : undefined);
+
   function submit(request: Request) {
     if (sending.current) return;
     sending.current = true;
     // Invalidate shared data even after navigation, but only redirect the submitting screen.
-    mutation.mutate(request, { onSuccess: ({ id }) => onSaved?.(id) });
+    mutation.mutate(request, { onSuccess: ({ id }) => {
+      releaseDraft();
+      onSaved?.(id);
+    } });
   }
   function send(path: string, body: OrderInput | OrderAction) {
     if (retryOnly || conflict(error)) return;

@@ -16,11 +16,12 @@ export interface CatalogScreenProps {
   modelLink?: (productId: number) => CatalogLink;
   addModelLink?: CatalogLink;
   notice?: string;
+  onFirstStock: (productId: number) => void;
   onAddMany?: () => void;
   onRestockMany?: () => void;
 }
 
-export function CatalogScreen({ models = [], search, status, navigation, enterFrom, modelLink, addModelLink, notice, onAddMany, onRestockMany }: CatalogScreenProps) {
+export function CatalogScreen({ models = [], search, status, navigation, enterFrom, modelLink, addModelLink, notice, onFirstStock, onAddMany, onRestockMany }: CatalogScreenProps) {
   const contentStatus = status ?? (models.length === 0 ? { kind: "empty", message: "Belum ada model." } as const : undefined);
 
   const list = useMovingList();
@@ -48,7 +49,7 @@ export function CatalogScreen({ models = [], search, status, navigation, enterFr
           </p>
           <ul ref={list} className="app-list-enter mt-3 grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar model">
             {models.map((model, index) => (
-              <li key={model.id} className="min-w-0"><ModelCard model={model} link={modelLink?.(model.id)} eager={index < 2} /></li>
+              <li key={model.id} className="min-w-0"><ModelCard model={model} onFirstStock={() => onFirstStock(model.id)} link={modelLink?.(model.id)} eager={index < 2} /></li>
             ))}
           </ul>
         </>

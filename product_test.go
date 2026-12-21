@@ -281,3 +281,36 @@ func TestCreateProductHandlerRejectsMultipleJSONDocuments(t *testing.T) {
 		t.Errorf("expected %d products, got %d", 0, count)
 	}
 }
+
+// A busy catalog has about 10 models, 50 motifs per model and four sizes per motif.
+func BenchmarkProductCatalog(b *testing.B) {
+	db, err := openDatabase(filepath.Join(b.TempDir(), "catalog.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrateDatabase(db); err != nil {
+		b.Fatal(err)
+	}
+	_, err = db.Exec(`
+		WITH RECURSIVE models(id) AS (VALUES(1) UNION ALL SELECT id + 1 FROM models WHERE id < 10)
+		INSERT INTO products (id, name, price) SELECT id, 'Model ' || id, 70000 FROM models;
+		WITH RECURSIVE motifs_per_model(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM motifs_per_model WHERE n < 50)
+		INSERT INTO motifs (product_id, name, image_url)
+			SELECT id, 'Motif ' || n, '' FROM products CROSS JOIN motifs_per_model;
+		WITH sizes(size) AS (VALUES ('S'), ('M'), ('L'), ('XL'))
+		INSERT INTO variants (motif_id, size, price, stock, reserved)
+			SELECT id, size, 70000, 5, 2 FROM motifs CROSS JOIN sizes;`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	router := newRouter(NewProductRepository(db))
+	b.ReportAllocs()
+	for b.Loop() {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/products", nil))
+		if response.Code != http.StatusOK {
+			b.Fatal(response.Body)
+		}
+	}
+}

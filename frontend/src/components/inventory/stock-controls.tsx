@@ -5,7 +5,7 @@ import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Motif } from "@/types/product";
-import { quantityValue } from "./stock-data";
+import { inventoryInteger } from "./motif-draft";
 
 export function StockMotifHeader({ motif, modelName, description }: {
   motif: Motif;
@@ -37,7 +37,7 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
   withBorder?: boolean;
 }) {
   const input = useQuantityMotion(value);
-  const parsed = quantityValue(value);
+  const parsed = inventoryInteger(value);
   const quantity = parsed ?? min;
   const hasRestock = withBorder && quantity > 0 && quantity <= max;
   return (

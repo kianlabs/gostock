@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
 import { catalogNumber } from "./catalog-format";
@@ -14,9 +15,10 @@ interface ModelCardProps {
   model: CatalogModel;
   link?: CatalogLink;
   eager?: boolean;
+  onFirstStock: () => void;
 }
 
-export function ModelCard({ model, link, eager }: ModelCardProps) {
+export function ModelCard({ model, link, eager, onFirstStock }: ModelCardProps) {
   const poster = <CatalogPhoto photo={model.photo} placeholder="Foto model" className="rounded-motif" eager={eager} />;
 
   return (
@@ -30,11 +32,18 @@ export function ModelCard({ model, link, eager }: ModelCardProps) {
             </a>
           ) : model.name}
         </h2>
-        {model.motifCount !== undefined && <p className="text-muted-foreground">{catalogNumber.format(model.motifCount)} motif</p>}
-        {model.ready !== undefined && (
-          <p className={model.ready === 0 ? "font-medium text-destructive" : "font-medium text-ready"}>
-            {catalogNumber.format(model.ready)} pcs ready
-          </p>
+        {model.motifCount === 0 ? (
+          <Button variant="secondary" className="relative mt-1 min-h-11 w-full rounded-search px-2 text-sm"
+            onClick={onFirstStock}>Isi stok awal</Button>
+        ) : (
+          <>
+            {model.motifCount !== undefined && <p className="text-muted-foreground">{catalogNumber.format(model.motifCount)} motif</p>}
+            {model.ready !== undefined && (
+              <p className={model.ready === 0 ? "font-medium text-destructive" : "font-medium text-ready"}>
+                {catalogNumber.format(model.ready)} pcs ready
+              </p>
+            )}
+          </>
         )}
       </div>
     </article>

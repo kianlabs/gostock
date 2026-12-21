@@ -22,7 +22,7 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 	query := `
 		SELECT
 			p.id, p.name, p.price, COALESCE('/api/photos/' || p.photo_id || '?thumbnail=1', ''),
-			m.id, m.name, COALESCE('/api/photos/' || m.photo_id, m.image_url), m.photo_id,
+			m.id, m.name, COALESCE('/api/photos/' || m.photo_id, m.image_url), m.photo_id IS NOT NULL,
 			v.id, v.size, CASE WHEN v.uses_default_price THEN p.price ELSE v.price END,
 			v.stock, v.reserved, v.uses_default_price
 		FROM products AS p
@@ -42,19 +42,15 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 	}
 	defer rows.Close()
 
+	// Scan into reusable values. Only append copies to the result.
+	var product Product
+	var motifID, variantID sql.NullInt64
+	var motifName, motifImageURL, variantSize sql.NullString
+	var hasPhoto bool
+	var usesDefault sql.NullBool
+	var variantPrice, variantStock, variantReserved sql.NullInt64
 	products := make([]Product, 0)
 	for rows.Next() {
-		var product Product
-		var motifID sql.NullInt64
-		var motifName sql.NullString
-		var motifImageURL, photoID sql.NullString
-		var usesDefault sql.NullBool
-		var variantID sql.NullInt64
-		var variantSize sql.NullString
-		var variantPrice sql.NullInt64
-		var variantStock sql.NullInt64
-		var variantReserved sql.NullInt64
-
 		err := rows.Scan(
 			&product.ID,
 			&product.Name,
@@ -63,7 +59,7 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 			&motifID,
 			&motifName,
 			&motifImageURL,
-			&photoID,
+			&hasPhoto,
 			&variantID,
 			&variantSize,
 			&variantPrice,
@@ -89,7 +85,7 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 				Name:     motifName.String,
 				ImageURL: motifImageURL.String,
 			}
-			if photoID.Valid {
+			if hasPhoto {
 				motif.ThumbnailURL = motif.ImageURL + "?thumbnail=1"
 			}
 			motif.Variants = make([]Variant, 0)
@@ -116,28 +112,4 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 		return nil, fmt.Errorf("failed to iterate products: %w", err)
 	}
 	return products, nil
-}
-
-func (r *ProductRepository) Create(ctx context.Context, name string, price int) (Product, error) {
-	query := `
-		INSERT INTO products (name, price)
-		VALUES (?, ?)
-		RETURNING id, name, price
-	`
-
-	product := Product{
-		Motifs: make([]Motif, 0),
-	}
-
-	err := r.db.QueryRowContext(ctx, query, name, price).Scan(
-		&product.ID,
-		&product.Name,
-		&product.Price,
-	)
-
-	if err != nil {
-		return Product{}, fmt.Errorf("failed to create product: %w", err)
-	}
-
-	return product, nil
 }

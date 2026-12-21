@@ -1,3 +1,4 @@
+import { confirmDiscardDraft } from "./use-draft-guard";
 import { transitionPage } from "./motion";
 import { useRef, useCallback, useEffect, useState, type MouseEventHandler } from "react";
 import type { MotifFilter } from "@/components/catalog/motif-gallery-screen";
@@ -121,11 +122,11 @@ export function useCatalogNavigation() {
     const href = catalogHref(route);
     const current = readRoute(window.location.hash);
     if (current && catalogHref(current) === href) return;
-
     if (back && window.history.state?.catalogParent === href) {
       window.history.back();
       return;
     }
+    if (!confirmDiscardDraft()) return;
     if (back) {
       window.history.replaceState(null, "", href);
     } else {

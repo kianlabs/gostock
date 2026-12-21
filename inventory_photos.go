@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -37,6 +38,9 @@ var photoUploadSlot = make(chan struct{}, 1)
 
 func readPhoto(r io.Reader) (*inventoryPhoto, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxPhotoBytes+1))
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, inventoryInputError("Unggahan foto tidak lengkap. Coba unggah kembali.")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read photo: %w", err)
 	}
@@ -148,22 +152,32 @@ func exifOrientation(tiff []byte) int {
 	for i := 0; i < entries; i++ {
 		entry := directory[2+i*12:]
 		if order.Uint16(entry) == 0x112 && order.Uint16(entry[2:]) == 3 && order.Uint32(entry[4:]) == 1 {
-			return int(order.Uint16(entry[8:]))
+			orientation := int(order.Uint16(entry[8:]))
+			if orientation >= 1 && orientation <= 8 {
+				return orientation
+			}
 		}
 	}
 	return 1
 }
 
-func storePhoto(ctx context.Context, tx *sql.Tx, photo *inventoryPhoto) (any, error) {
+func thumbnailURL(photoID sql.NullString) string {
+	if !photoID.Valid {
+		return ""
+	}
+	return "/api/photos/" + photoID.String + "?thumbnail=1"
+}
+
+func storePhoto(ctx context.Context, tx *sql.Tx, photo *inventoryPhoto) (sql.NullString, error) {
 	if photo == nil {
-		return nil, nil
+		return sql.NullString{}, nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO inventory_photos (id, mime_type, original, thumbnail)
 		VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, photo.ID, photo.MIME, photo.Original, photo.Thumbnail)
 	if err != nil {
-		return nil, fmt.Errorf("store photo: %w", err)
+		return sql.NullString{}, fmt.Errorf("store photo: %w", err)
 	}
-	return photo.ID, nil
+	return sql.NullString{String: photo.ID, Valid: true}, nil
 }
 
 func deleteUnusedPhoto(ctx context.Context, tx *sql.Tx, photoID sql.NullString) error {

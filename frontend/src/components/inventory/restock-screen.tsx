@@ -1,3 +1,4 @@
+import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
 import { useId, useState } from "react";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
@@ -9,7 +10,8 @@ import type { Product, Variant } from "@/types/product";
 import { RestockFillSheet } from "./restock-fill-sheet";
 import { maxStock, maxStockChanges, useStockMutation } from "./stock-api";
 import { StockMotifHeader, StockMutationError, StockQuantity } from "./stock-controls";
-import { quantityValue, summarizeStock } from "./stock-data";
+import { summarizeStock } from "./stock-data";
+import { inventoryInteger } from "./motif-draft";
 import { InventorySheet } from "./stock-sheet";
 
 type RestockFilter = "all" | "unfilled" | "out";
@@ -19,11 +21,13 @@ type RestockDraft = Record<number, { size: string; value: string }>;
 interface RestockScreenProps {
   products: readonly Product[];
   initialProductId?: number;
+  onCreate: () => void;
+  onFirstStock: (id: number) => void;
   backLink: CatalogLink;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, productId: number) => void;
 }
 
-export function RestockScreen({ products, initialProductId, backLink, onSaved }: RestockScreenProps) {
+export function RestockScreen({ products, initialProductId, onCreate, onFirstStock, backLink, onSaved }: RestockScreenProps) {
   const [productId, setProductId] = useState(initialProductId);
   const product = products.find(({ id }) => id === productId) ?? products[0];
 
@@ -32,25 +36,28 @@ export function RestockScreen({ products, initialProductId, backLink, onSaved }:
       <header className="flex items-start gap-3">
         <CatalogBackButton label="Kembali ke stok" link={backLink} />
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight">Restock banyak motif</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Tambah stok hasil hitungan</p>
+          <h1 className="text-2xl font-semibold tracking-tight">Restock barang</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Masukkan tambahan pcs untuk satu atau banyak motif.</p>
         </div>
       </header>
       <label className="mt-1 grid gap-0.5 text-sm text-muted-foreground">
         Model produk
-        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => setProductId(Number(event.currentTarget.value))} disabled={products.length === 0}>
+        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => { if (confirmDiscardDraft()) setProductId(Number(event.currentTarget.value)); }} disabled={products.length === 0}>
           {products.length === 0 && <option value="">Belum ada model</option>}
           {products.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
         </select>
       </label>
-      {product ? <RestockForm key={product.id} product={product} onSaved={onSaved} /> : (
-        <div className="mt-3"><CatalogState status={{ kind: "empty", message: "Tambahkan model dan motif sebelum restock." }} /></div>
+      {product?.motifs.length ? <RestockForm key={product.id} product={product} onSaved={onSaved} /> : (
+        <div className="mt-3"><CatalogState status={{ kind: "empty",
+          message: product ? "Model ini belum punya motif. Catat ukuran dan stok pertama sebelum restock." : "Tambahkan model dan stok pertama sebelum restock.",
+          action: product ? { label: "Isi stok awal", onClick: () => onFirstStock(product.id) } : { label: "Tambah model", onClick: onCreate },
+        }} /></div>
       )}
     </AppLayout>
   );
 }
 
-function RestockForm({ product, onSaved }: { product: Product; onSaved: (message: string) => void }) {
+function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockScreenProps["onSaved"] }) {
   const [draft, setDraft] = useState<RestockDraft>({});
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<RestockMode>("Detail");
@@ -59,12 +66,16 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
   const [sheet, setSheet] = useState<"fill" | "confirm">();
   const [counted, setCounted] = useState(false);
   const formId = useId();
-  const mutation = useStockMutation(product.id, (count) => onSaved(`Restock ${count} ukuran berhasil disimpan.`));
+  const releaseDraft = useDraftGuard(Object.values(draft).some((entry) => entry.value !== "0"));
+  const mutation = useStockMutation(product.id, (count) => {
+    releaseDraft();
+    onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
+  });
   const entries = product.motifs.map((motif) => ({
     motif,
     summary: summarizeStock(motif),
     changes: motif.variants.flatMap((variant) => {
-      const quantity = quantityValue(draft[variant.id]?.value ?? "0");
+      const quantity = inventoryInteger(draft[variant.id]?.value ?? "0");
       return quantity && quantity <= maxStock - variant.stock ? [{ variant_id: variant.id, quantity, expected_size: variant.size }] : [];
     }),
   }));
@@ -197,7 +208,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: (message
 }
 
 function isRestockQuantityValid(draft: RestockDraft, variant: Variant) {
-  const amount = quantityValue(draft[variant.id]?.value ?? "0");
+  const amount = inventoryInteger(draft[variant.id]?.value ?? "0");
   return amount !== undefined && (amount === 0 || amount <= maxStock - variant.stock);
 }
 
@@ -210,7 +221,7 @@ function RestockVariant({ motifName, variant, mode, draft, locked, onChange }: {
   onChange: (value: string) => void;
 }) {
   const value = draft[variant.id]?.value ?? "0";
-  const amount = quantityValue(value);
+  const amount = inventoryInteger(value);
   const valid = isRestockQuantityValid(draft, variant);
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2.5">

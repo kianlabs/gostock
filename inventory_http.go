@@ -197,7 +197,7 @@ func registerInventoryRoutes(router *gin.Engine, repo *ProductRepository) {
 	router.HEAD("/api/photos/:photo", photoHandler(repo))
 }
 
-func readProductForm(c *gin.Context) (CreateProductRequest, *inventoryPhoto, error) {
+func readProductForm(c *gin.Context) (CreateProductRequest, map[int]*inventoryPhoto, error) {
 	var input CreateProductRequest
 	photos, err := readInventoryForm(c, &input, 1)
 	if err != nil {
@@ -216,7 +216,20 @@ func readProductForm(c *gin.Context) (CreateProductRequest, *inventoryPhoto, err
 	if input.Price > maxInventoryValue {
 		return input, nil, inventoryInputError("Harga dasar melebihi batas.")
 	}
-	return input, photos[0], nil
+	if input.InitialMotif != nil {
+		if c.Request.Method != http.MethodPost {
+			return input, nil, inventoryInputError("Motif awal hanya dapat diisi saat membuat model.")
+		}
+		if input.InitialMotif.ModelPhotoURL != "" {
+			return input, nil, inventoryInputError("Gunakan foto unggahan model baru untuk motif awal.")
+		}
+		motif, err := validateMotif(*input.InitialMotif)
+		if err != nil {
+			return input, nil, err
+		}
+		input.InitialMotif = &motif
+	}
+	return input, photos, nil
 }
 
 func (h inventoryHTTP) product(c *gin.Context) {
@@ -249,9 +262,9 @@ func (h inventoryHTTP) updateProduct(c *gin.Context) {
 	if !ok {
 		return
 	}
-	input, photo, err := readProductForm(c)
+	input, photos, err := readProductForm(c)
 	if err == nil {
-		err = h.repo.UpdateProduct(c.Request.Context(), id, input, photo)
+		err = h.repo.UpdateProduct(c.Request.Context(), id, input, photos[0])
 	}
 	sendInventoryNoContent(c, err)
 }
