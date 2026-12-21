@@ -50,7 +50,7 @@ export function RestockScreen({ products, initialProductId, onCreate, onFirstSto
       {product?.motifs.length ? <RestockForm key={product.id} product={product} onSaved={onSaved} /> : (
         <div className="mt-3"><CatalogState status={{ kind: "empty",
           message: product ? "Model ini belum punya motif. Catat ukuran dan stok pertama sebelum restock." : "Tambahkan model dan stok pertama sebelum restock.",
-          action: product ? { label: "Isi stok awal", onClick: () => onFirstStock(product.id) } : { label: "Tambah model", onClick: onCreate },
+          action: product ? { label: "Isi stok awal", onClick: () => onFirstStock(product.id) } : { label: "Tambah produk", onClick: onCreate },
         }} /></div>
       )}
     </AppLayout>
@@ -86,7 +86,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const stale = Object.entries(draft).filter(([id, entry]) => sizes.get(Number(id)) !== entry.size);
   const invalid = stale.length > 0 || product.motifs.some(({ variants }) => variants.some((variant) => !isRestockQuantityValid(draft, variant)));
   const query = search.trim().toLocaleLowerCase("id-ID");
-  const visible = entries.filter(({ motif, summary }) => motif.name.toLocaleLowerCase("id-ID").includes(query) &&
+  const visible = entries.length === 1 ? entries : entries.filter(({ motif, summary }) => motif.name.toLocaleLowerCase("id-ID").includes(query) &&
     (filter === "all" || (filter === "unfilled" ? unfilled?.has(motif.id) : summary.ready === 0)));
   const maxReached = changes.length > maxStockChanges;
 
@@ -109,30 +109,32 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
 
   return (
     <>
-      <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} className="mt-3" />
-      <div className="mt-6 flex justify-between px-3 text-xs">
-        <p role="status">{filled.length} dari {entries.length} motif diisi</p>
-        <p className="text-muted-foreground">Keep tetap aman</p>
-      </div>
-      <div className="mt-8 flex gap-2">
-        <div role="group" aria-label="Mode restock" className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg border border-border bg-card p-1">
-          {(["Ringkas", "Detail"] as const).map((choice) => (
-            <Button key={choice} type="button" variant={mode === choice ? "default" : "ghost"} aria-pressed={mode === choice} className="h-11 rounded-search text-xs" onClick={() => setMode(choice)}>
-              {choice}
-            </Button>
+      {entries.length > 1 && <>
+        <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} className="mt-3" />
+        <div className="mt-6 flex justify-between px-3 text-xs">
+          <p role="status">{filled.length} dari {entries.length} motif diisi</p>
+          <p className="text-muted-foreground">Keep tetap aman</p>
+        </div>
+        <div className="mt-8 flex gap-2">
+          <div role="group" aria-label="Mode restock" className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg border border-border bg-card p-1">
+            {(["Ringkas", "Detail"] as const).map((choice) => (
+              <Button key={choice} type="button" variant={mode === choice ? "default" : "ghost"} aria-pressed={mode === choice} className="h-11 rounded-search text-xs" onClick={() => setMode(choice)}>
+                {choice}
+              </Button>
+            ))}
+          </div>
+          <Button type="button" variant="secondary" className="h-11 self-center rounded-search border border-border bg-card text-xs" disabled={!visible.length || mutation.uncertain} onClick={() => setSheet("fill")}>Isi massal</Button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label="Filter restock">
+          {([{ value: "all", label: `Semua (${entries.length})` }, { value: "unfilled", label: "Belum diisi" }, { value: "out", label: "Stok habis" }] as const).map(({ value, label }) => (
+            <Button type="button" key={value} variant={filter === value ? "default" : "secondary"} aria-pressed={filter === value} className="h-11 rounded-search text-xs" onClick={() => {
+              // Keep rows mounted while typing a multi-digit quantity.
+              if (value === "unfilled") setUnfilled(new Set(entries.filter((item) => !item.changes.length).map((item) => item.motif.id)));
+              setFilter(value);
+            }}>{label}</Button>
           ))}
         </div>
-        <Button type="button" variant="secondary" className="h-11 self-center rounded-search border border-border bg-card text-xs" disabled={!visible.length || mutation.uncertain} onClick={() => setSheet("fill")}>Isi massal</Button>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label="Filter restock">
-        {([{ value: "all", label: `Semua (${entries.length})` }, { value: "unfilled", label: "Belum diisi" }, { value: "out", label: "Stok habis" }] as const).map(({ value, label }) => (
-          <Button type="button" key={value} variant={filter === value ? "default" : "secondary"} aria-pressed={filter === value} className="h-11 rounded-search text-xs" onClick={() => {
-            // Keep rows mounted while typing a multi-digit quantity.
-            if (value === "unfilled") setUnfilled(new Set(entries.filter((item) => !item.changes.length).map((item) => item.motif.id)));
-            setFilter(value);
-          }}>{label}</Button>
-        ))}
-      </div>
+      </>}
       {visible.length ? (
         <ul className="mt-3 divide-y divide-border">
           {visible.map(({ motif, summary }) => (

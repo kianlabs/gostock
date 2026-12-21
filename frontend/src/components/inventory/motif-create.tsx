@@ -28,7 +28,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
 }) {
   const [rows, setRows] = useState<MotifDraft[]>(() => bulk ? [] : [{ id: 0, name: "", variants: [], customSizes: false }]);
   const [sizes, setSizes] = useState<string[]>([]);
-  const [modelPhoto, setModelPhoto] = useState<string>();
+  const defaultPhoto = !bulk && !product.motifs.length ? product.image_url || undefined : undefined;
+  const [modelPhoto, setModelPhoto] = useState(defaultPhoto);
   const [batchPrice, setBatchPrice] = useState("");
   const [view, setView] = useState<"summary" | "detail">("detail");
   const [incompleteOnly, setIncompleteOnly] = useState<Set<number>>();
@@ -46,9 +47,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const states = rows.map((row) => readMotifDraft(row, price ?? null));
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
-  const dirty = !!batchPrice || !!modelPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
+  const dirty = !!batchPrice || modelPhoto !== defaultPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
   const releaseDraft = useDraftGuard(dirty);
-  const title = bulk ? "Tambah banyak motif" : "Tambah motif";
+  const title = bulk ? "Tambah banyak motif" : product.motifs.length ? "Tambah motif" : "Isi stok awal";
   const preview = useMutation({
     mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
     networkMode: "always",
@@ -56,7 +57,14 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const save = useMutation({
     mutationFn: (request: Review) => createMotifs(product.id, request.motifs, request.key),
     networkMode: "always",
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: productsQueryKey }); },
+    onSuccess: (created) => {
+      queryClient.setQueryData<Product[]>(productsQueryKey, (products) => products?.map((item) => {
+        if (item.id !== product.id) return item;
+        const added = created.filter((next) => !item.motifs.some((existing) => existing.id === next.id));
+        return { ...item, motifs: [...item.motifs, ...added] };
+      }));
+      void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+    },
   });
   const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
   const submitting = preview.isPending || save.isPending;

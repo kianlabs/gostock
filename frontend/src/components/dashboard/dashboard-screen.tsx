@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 
 const quick = [
   { label: "Tambah stok", href: "#/stok?aksi=restock", icon: PackagePlus },
-  { label: "Tambah motif", href: "#/stok?aksi=pilih-model", icon: SquarePlus },
+  { label: "Tambah produk", href: "#/stok/tambah-model", icon: SquarePlus },
   { label: "Cek stok", href: "#/stok", icon: Search },
 ];
 

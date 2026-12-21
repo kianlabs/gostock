@@ -6,13 +6,14 @@ import { motifInputClass, MotifSizePicker, SizeChips } from "./motif-fields";
 
 interface SingleMotifFieldsProps {
   row: MotifDraft;
+  index?: number;
   price: number;
   error?: string;
   onChange: (row: MotifDraft) => void;
   children?: ReactNode;
 }
 
-export function SingleMotifFields({ row, price, error, onChange, children }: SingleMotifFieldsProps) {
+export function SingleMotifFields({ row, index, price, error, onChange, children }: SingleMotifFieldsProps) {
   const [picker, setPicker] = useState(false);
   const sizes = row.variants.map(({ size }) => size);
 
@@ -34,7 +35,7 @@ export function SingleMotifFields({ row, price, error, onChange, children }: Sin
       <SizeChips selected={sizes} onChange={changeSizes} />
       <Button type="button" variant="ghost" className="h-11" onClick={() => setPicker(true)}>Atur ukuran khusus</Button>
       {!!sizes.length && <p className="mb-2 text-xs text-muted-foreground">Isi jumlah yang sudah dihitung. Kosongkan harga jika mengikuti harga dasar.</p>}
-      <MotifCreateRow row={row} price={price} error={error} mode="single" onChange={onChange} />
+      <MotifCreateRow row={row} price={price} error={error} mode="single" index={index} onChange={onChange} />
     </div>
     {picker && <MotifSizePicker title="Atur ukuran" sizes={sizes} onClose={() => setPicker(false)} onSave={changeSizes} />}
   </>;

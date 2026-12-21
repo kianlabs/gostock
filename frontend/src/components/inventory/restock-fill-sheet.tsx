@@ -35,7 +35,7 @@ export function RestockFillSheet({ motifs, onApply, onClose }: {
           Tambahan stok per ukuran
           <input inputMode="numeric" type="text" value={amount} onChange={(event) => setAmount(event.currentTarget.value)} className="h-11 rounded-search border border-border bg-background px-3 text-base text-foreground outline-none focus-visible:border-ring disabled:opacity-45" placeholder="0 pcs" />
         </label>
-        <fieldset>
+        {motifs.length > 1 && <fieldset>
           <legend className="mb-1 text-sm text-muted-foreground">Motif target</legend>
           <div className="grid grid-cols-2 gap-1.5">
             {motifs.map((motif) => (
@@ -45,7 +45,7 @@ export function RestockFillSheet({ motifs, onApply, onClose }: {
               </label>
             ))}
           </div>
-        </fieldset>
+        </fieldset>}
         <fieldset>
           <legend className="mb-1 text-sm text-muted-foreground">Ukuran target</legend>
           <div className="grid grid-cols-3 gap-1.5">
