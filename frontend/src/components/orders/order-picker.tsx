@@ -8,6 +8,7 @@ import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import type { Motif, Product, Variant } from "@/types/product";
+import { evaluateOrderQuantity } from "./order-quantity";
 
 export type OrderDraft = Record<number, number>;
 
@@ -30,11 +31,14 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const [localSearch, setLocalSearch] = useState("");
   const [localReadyOnly, setLocalReadyOnly] = useState(true);
   const [editing, setEditing] = useState<number | undefined>(initialMotif);
+  const [editingText, setEditingText] = useState<Record<number, string>>({});
+  const [limitNotice, setLimitNotice] = useState<{ variantId: number; message: string }>();
   const productId = view?.productId ?? localProductId;
   const search = view?.search ?? localSearch;
   const readyOnly = view?.readyOnly ?? localReadyOnly;
   const setProduct = (next: number) => {
     setLocalProduct(next);
+    setLimitNotice(undefined);
     onViewChange?.({ productId: next, search: "", readyOnly });
   };
   const setSearch = (next: string) => {
@@ -55,10 +59,36 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const currentVariantIds = new Set(product?.motifs.flatMap((m) => m.variants.map((v) => v.id)) ?? []);
   const otherModelPieces = Object.entries(selection).reduce((sum, [id, qty]) => (qty > 0 && !currentVariantIds.has(Number(id)) ? sum + qty : sum), 0);
 
-  function changeQuantity(variant: Variant, raw: string) {
-    const quantity = Number(raw);
-    if (/^\d*$/.test(raw) && (quantity <= variant.available || quantity < (selection[variant.id] ?? 0))) {
-      onChange({ ...selection, [variant.id]: quantity });
+  function clearEditingText(variantId: number) {
+    setEditingText((previous) => {
+      if (!(variantId in previous)) return previous;
+      const next = { ...previous };
+      delete next[variantId];
+      return next;
+    });
+  }
+
+  function changeQuantity(variant: Variant, raw: string, itemLabel: string) {
+    const currentValid = selection[variant.id] ?? 0;
+    const result = evaluateOrderQuantity(raw, currentValid, variant.available, itemLabel);
+    if (result.draftText !== undefined) {
+      setEditingText((previous) => ({ ...previous, [variant.id]: result.draftText! }));
+      if (limitNotice?.variantId === variant.id) setLimitNotice(undefined);
+      return;
+    }
+    clearEditingText(variant.id);
+    if (result.accepted) {
+      if (limitNotice?.variantId === variant.id) setLimitNotice(undefined);
+      onChange({ ...selection, [variant.id]: result.nextQuantity });
+    } else if (result.limitMessage) {
+      setLimitNotice({ variantId: variant.id, message: result.limitMessage });
+    }
+  }
+
+  function blurQuantity(variant: Variant) {
+    if (editingText[variant.id] === "") {
+      clearEditingText(variant.id);
+      if ((selection[variant.id] ?? 0) !== 0) onChange({ ...selection, [variant.id]: 0 });
     }
   }
 
@@ -91,6 +121,9 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     {otherModelPieces > 0 && <p role="status" className="mt-2 rounded-search bg-card px-3 py-2 text-xs text-info">
       {otherModelPieces} pcs sudah dipilih dari model lain.
     </p>}
+    {limitNotice && <p role="alert" className="mt-2 rounded-search bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      {limitNotice.message}
+    </p>}
     {!only && !!product?.motifs.length && <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
       <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
       <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
@@ -112,7 +145,9 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
               <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · {variant.available} ready</p>
             </div>
             <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
-              disabled={!variant.available && !chosen} value={String(chosen)} onChange={(raw) => changeQuantity(variant, raw)} />
+              disabled={!variant.available && !chosen} value={editingText[variant.id] ?? String(chosen)}
+              onChange={(raw) => changeQuantity(variant, raw, `${product.name} ${variant.size}`)}
+              onBlur={() => blurQuantity(variant)} />
           </li>;
         })}
       </ul> : <CatalogState status={{
@@ -136,7 +171,9 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           </div>
           {single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">
             <StockQuantity label={`Jumlah ${item.name} ${single.size}`} min={0} max={single.available} disabled={!ready && !chosen}
-              value={String(chosen)} onChange={(raw) => changeQuantity(single, raw)} />
+              value={editingText[single.id] ?? String(chosen)}
+              onChange={(raw) => changeQuantity(single, raw, `${item.name} ${single.size}`)}
+              onBlur={() => blurQuantity(single)} />
           </div> : <Button className="mx-auto mt-1 flex h-11 w-full rounded-search text-xs min-[380px]:w-[calc(100%-24px)]"
             aria-label={`Pilih ukuran ${item.name}`} disabled={!ready && !chosen} onClick={() => setEditing(item.id)}>
             {chosen ? `${chosen} pcs dipilih` : "Pilih ukuran"}
@@ -156,12 +193,48 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
   onClose: () => void;
   onSave: (draft: OrderDraft) => void;
 }) {
-  const [draft, setDraft] = useState<Record<number, string>>(Object.fromEntries(motif.variants.map(({ id }) => [id, String(selection[id] ?? 0)])));
-  const dirty = Object.entries(draft).some(([id, quantity]) => quantity !== String(selection[Number(id)] ?? 0));
+  const [draft, setDraft] = useState<Record<number, number>>(
+    () => Object.fromEntries(motif.variants.map(({ id }) => [id, selection[id] ?? 0])),
+  );
+  const [editingText, setEditingText] = useState<Record<number, string>>({});
+  const [limitNotice, setLimitNotice] = useState<{ variantId: number; message: string }>();
+  const dirty = motif.variants.some(({ id }) => (draft[id] ?? 0) !== (selection[id] ?? 0));
   const draftGuard = useDraftGuard(dirty);
-  const quantityFor = (id: number) => draft[id] ?? "0";
-  const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(quantityFor(id)) || Number(quantityFor(id)) > available);
-  const invalid = !!invalidVariant;
+  const quantityFor = (id: number) => draft[id] ?? 0;
+
+  function clearEditingText(variantId: number) {
+    setEditingText((previous) => {
+      if (!(variantId in previous)) return previous;
+      const next = { ...previous };
+      delete next[variantId];
+      return next;
+    });
+  }
+
+  function changeVariant(variant: Variant, raw: string) {
+    const currentValid = quantityFor(variant.id);
+    const result = evaluateOrderQuantity(raw, currentValid, variant.available, `Ukuran ${variant.size}`);
+    if (result.draftText !== undefined) {
+      setEditingText((previous) => ({ ...previous, [variant.id]: result.draftText! }));
+      if (limitNotice?.variantId === variant.id) setLimitNotice(undefined);
+      return;
+    }
+    clearEditingText(variant.id);
+    if (result.accepted) {
+      if (limitNotice?.variantId === variant.id) setLimitNotice(undefined);
+      setDraft((previous) => ({ ...previous, [variant.id]: result.nextQuantity }));
+    } else if (result.limitMessage) {
+      setLimitNotice({ variantId: variant.id, message: result.limitMessage });
+    }
+  }
+
+  function blurVariant(variant: Variant) {
+    if (editingText[variant.id] === "") {
+      clearEditingText(variant.id);
+      setDraft((previous) => ({ ...previous, [variant.id]: 0 }));
+    }
+  }
+
   return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}
     beforeClose={draftGuard.confirmDiscard}>
     <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
@@ -170,15 +243,16 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
           <p className="font-semibold">Ukuran {variant.size}</p>
           <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · <span className="text-ready">Tersedia {variant.available} pcs</span></p>
         </div>
-        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available} value={quantityFor(variant.id)} disabled={!variant.available && !Number(quantityFor(variant.id))}
-          onChange={(value) => setDraft((previous) => ({ ...previous, [variant.id]: value }))} />
+        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
+          value={editingText[variant.id] ?? String(quantityFor(variant.id))}
+          disabled={!variant.available && !quantityFor(variant.id)}
+          onChange={(value) => changeVariant(variant, value)}
+          onBlur={() => blurVariant(variant)} />
       </li>)}
     </ul>
-    {invalidVariant && <p role="alert" className="mt-3 text-sm text-destructive">
-      Jumlah ukuran {invalidVariant.size} maksimal {invalidVariant.available} pcs (bilangan bulat nonnegatif).
-    </p>}
-    <Button className={`mt-4 w-full ${actionClass}`} disabled={invalid}
-      onClick={() => onSave(Object.fromEntries(motif.variants.map(({ id }) => [id, Number(quantityFor(id))])))}>
+    {limitNotice && <p role="alert" className="mt-3 text-sm text-destructive">{limitNotice.message}</p>}
+    <Button className={`mt-4 w-full ${actionClass}`}
+      onClick={() => onSave(Object.fromEntries(motif.variants.map(({ id }) => [id, editingText[id] === "" ? 0 : quantityFor(id)])))}>
       Simpan pilihan ukuran
     </Button>
   </InventorySheet>;

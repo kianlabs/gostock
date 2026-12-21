@@ -15,5 +15,5 @@ export interface DashboardSummary {
 
 export const dashboardKey = ["dashboard"] as const;
 export function fetchDashboardSummary(signal?: AbortSignal) {
-  return inventoryRequest<DashboardSummary>("/api/dashboard", { signal });
+  return inventoryRequest<DashboardSummary>("/api/dashboard", { signal }, 15_000);
 }

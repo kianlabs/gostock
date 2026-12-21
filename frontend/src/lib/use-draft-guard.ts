@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { confirmAction } from "./confirm.ts";
+import { consumeOverlaySentinel } from "./use-overlay-back.ts";
 
 // Draft registry with ownership: each form owns its entry. Discarding a
 // child sheet's draft must never clear a parent form's protection, so
@@ -96,8 +97,11 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
   useLayoutEffect(() => {
     if (!dirty) return;
     const id = key;
-    previousURL = location.href;
-    draftIndex = entryIndex();
+    if (!drafts.size || location.href !== previousURL) {
+      previousURL = location.href;
+      const currentIndex = entryIndex();
+      draftIndex = history.state?.gostockOverlay ? Math.max(0, currentIndex - 1) : currentIndex;
+    }
     const unregister = registerDraft(id, warning);
     window.addEventListener("beforeunload", beforeUnload);
     return unregister;
@@ -159,12 +163,12 @@ export function guardDraftNavigation() {
     event.preventDefault();
     pendingDestination = event.destination.url;
     if (asking) return;
-    void askDiscard().then((approved) => {
+    void askDiscard().then(async (approved) => {
       const destination = pendingDestination;
       pendingDestination = undefined;
-      if (approved && destination && destination !== location.href) {
-        location.href = destination;
-      }
+      if (!approved || !destination || destination === location.href) return;
+      await consumeOverlaySentinel();
+      location.href = destination;
     });
   });
 
@@ -177,12 +181,20 @@ export function guardDraftNavigation() {
   let reversing = false;
   let queuedReversal = 0;
   let askAfterReversal = false;
+  let pendingForwardUrl: string | undefined;
 
   function startAsk() {
-    void askDiscard().then((approved) => {
+    void askDiscard().then(async (approved) => {
       const replay = pendingDistance;
+      const forwardUrl = pendingForwardUrl;
       pendingDistance = 0;
+      pendingForwardUrl = undefined;
       if (!approved || !replay) return;
+      await consumeOverlaySentinel();
+      if (replay < 0 && forwardUrl) {
+        location.href = forwardUrl;
+        return;
+      }
       approvedTraversal = true;
       history.go(-replay);
     });
@@ -224,6 +236,7 @@ export function guardDraftNavigation() {
     // approval.
     rejectedIndex = index;
     pendingDistance = distance;
+    pendingForwardUrl = distance < 0 ? location.href : undefined;
     if (reversing) {
       const extra = distance - queuedReversal;
       if (extra > 0) {

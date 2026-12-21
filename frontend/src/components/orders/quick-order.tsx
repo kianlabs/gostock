@@ -224,7 +224,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
             </li>
           )}
         </ul>
-        <div className="mt-3"><StockMutationError error={mutation.error} uncertain={mutation.retryOnly} /></div>
+        <div className="mt-3"><StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan pesanan…" /></div>
       </>}
     {lineCountInvalid && <p role="alert" className="mt-2 text-sm text-destructive">Maksimal 200 baris ukuran per pesanan.</p>}
     {totalOverflow && <p role="alert" className="mt-2 text-sm text-destructive">Total harga pesanan melebihi batas.</p>}

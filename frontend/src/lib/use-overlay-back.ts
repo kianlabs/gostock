@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 // Central overlay stack: Browser Back closes only the topmost overlay.
-// One shared sentinel history entry (same URL) represents the whole stack,
-// so nested overlays never create duplicate same-URL entries and closing
-// through the UI consumes the sentinel exactly once. attemptClose resolves
-// true when the overlay actually closed; on false (draft kept, busy) the
-// sentinel is restored so the next Back tries again.
+// One shared sentinel history entry (same URL, without catalogParent)
+// represents the whole stack, so nested overlays never create duplicate
+// same-URL entries and closing through the UI consumes the sentinel
+// deterministically before any route traversal runs.
 interface OverlayEntry {
   id: number;
   attemptClose: () => Promise<boolean>;
@@ -17,9 +16,26 @@ let sequence = 0;
 let listening = false;
 let sentinelActive = false;
 let consuming = false;
+let suppressRestoreBelowId = 0;
+let sentinelBaseHref = "";
+let sentinelReplacedHref: string | undefined;
+let settleWaiters: (() => void)[] = [];
+
+function resolveSettleWaiters() {
+  if (!settleWaiters.length) return;
+  const waiters = settleWaiters.splice(0);
+  for (const resolve of waiters) resolve();
+}
 
 function pushSentinel() {
-  history.pushState({ ...history.state, gostockOverlay: true }, "", location.href);
+  const rawState = history.state && typeof history.state === "object"
+    ? (history.state as Record<string, unknown>)
+    : {};
+  const { catalogParent: _omitParent, ...baseState } = rawState;
+  void _omitParent;
+  sentinelBaseHref = location.href;
+  sentinelReplacedHref = undefined;
+  history.pushState({ ...baseState, gostockOverlay: true }, "", location.href);
   sentinelActive = true;
 }
 
@@ -27,28 +43,116 @@ function ensureSentinel() {
   if (stack.length && !sentinelActive) pushSentinel();
 }
 
-async function handlePopState() {
+// Track URL parameter updates (e.g. Filter pesanan) made while a sentinel
+// entry is on top of history so popping the sentinel restores the latest URL
+// instead of reverting the user's filter selection.
+export function notifyOverlayUrlReplaced(href: string) {
+  if (sentinelActive || consuming) {
+    sentinelReplacedHref = href;
+  }
+}
+
+export function isOverlaySentinelActive(): boolean {
+  return sentinelActive && !consuming && !!history.state?.gostockOverlay;
+}
+
+export function isOverlaySentinelConsuming(): boolean {
+  return consuming;
+}
+
+// Convert the active overlay sentinel into a forward navigation destination
+// via history.replaceState instead of pushing past it or firing history.back().
+export function claimOverlaySentinel(): boolean {
+  if (!sentinelActive || consuming || !history.state?.gostockOverlay) return false;
+  sentinelActive = false;
+  sentinelBaseHref = "";
+  sentinelReplacedHref = undefined;
+  return true;
+}
+
+export function whenOverlaySentinelSettled(): Promise<void> {
+  if (!consuming) return Promise.resolve();
+  return new Promise((resolve) => {
+    settleWaiters.push(resolve);
+  });
+}
+
+// Deterministically pop the active sentinel before a committed back
+// navigation, history.go(-n) replay, location.href assignment, or
+// replaceRoute. Entries registered at or before this call will not
+// re-push a sentinel while their outgoing route unmounts.
+export function consumeOverlaySentinel(): Promise<void> {
+  if (consuming) {
+    suppressRestoreBelowId = Math.max(suppressRestoreBelowId, sequence);
+    return whenOverlaySentinelSettled();
+  }
+  if (sentinelActive && history.state?.gostockOverlay) {
+    consuming = true;
+    suppressRestoreBelowId = sequence;
+    sentinelReplacedHref = undefined;
+    const settled = new Promise<void>((resolve) => {
+      settleWaiters.push(resolve);
+    });
+    history.back();
+    return settled;
+  }
+  sentinelActive = false;
+  sentinelBaseHref = "";
+  sentinelReplacedHref = undefined;
+  return Promise.resolve();
+}
+
+async function handlePopState(event: PopStateEvent) {
   const onSentinel = !!history.state?.gostockOverlay;
   if (consuming) {
+    event.stopImmediatePropagation();
     consuming = false;
     sentinelActive = false;
-    // A new overlay may have registered while the consume traversal was
-    // in flight (React StrictMode remount): give it a fresh sentinel.
-    ensureSentinel();
+    const restoreHref = sentinelReplacedHref;
+    sentinelReplacedHref = undefined;
+    sentinelBaseHref = "";
+    if (restoreHref && location.href !== restoreHref) {
+      history.replaceState(history.state, "", restoreHref);
+    }
+    const threshold = suppressRestoreBelowId;
+    suppressRestoreBelowId = 0;
+    resolveSettleWaiters();
+    if (stack.some((entry) => entry.id > threshold)) ensureSentinel();
     return;
   }
   if (onSentinel) {
+    event.stopImmediatePropagation();
     // Forward landed on a sentinel whose overlays are already closed:
-    // step back off the dead entry instead of trapping the user on it.
-    if (!stack.length) history.back();
+    // step back off the dead entry without leaking popstate to routers.
+    if (!stack.length) {
+      consuming = true;
+      history.back();
+    }
     return;
   }
   if (!stack.length) {
-    // Reconcile a stale flag so the next overlay still gets a sentinel.
+    // Reconcile stale flags so the next overlay still gets a sentinel.
     sentinelActive = false;
+    sentinelBaseHref = "";
+    sentinelReplacedHref = undefined;
     return;
   }
+  // If browser history jumped to a different URL past the sentinel,
+  // allow normal navigation instead of trapping the user.
+  if (sentinelBaseHref && location.href !== sentinelBaseHref) {
+    sentinelActive = false;
+    sentinelBaseHref = "";
+    sentinelReplacedHref = undefined;
+    return;
+  }
+  event.stopImmediatePropagation();
   sentinelActive = false;
+  const restoreHref = sentinelReplacedHref;
+  sentinelReplacedHref = undefined;
+  if (restoreHref && location.href !== restoreHref) {
+    history.replaceState(history.state, "", restoreHref);
+    sentinelBaseHref = restoreHref;
+  }
   const top = stack[stack.length - 1];
   if (top.closing) {
     // A close attempt (and its confirmation) is already running; restore
@@ -70,21 +174,19 @@ async function handlePopState() {
     if (index >= 0) stack.splice(index, 1);
   }
   if (!stack.length && history.state?.gostockOverlay && !consuming) {
-    // An interim overlay pushed a sentinel while this close was pending
-    // and has since gone: consume the dead entry instead of leaving
-    // sentinelActive set with an empty stack.
     consuming = true;
     history.back();
     return;
   }
-  // Remaining overlays (or a rejected close) still need Back protection.
-  ensureSentinel();
+  if (stack.length) ensureSentinel();
 }
 
-function ensureListener() {
+export function installOverlayBackListener() {
   if (listening) return;
   listening = true;
-  window.addEventListener("popstate", () => void handlePopState());
+  window.addEventListener("popstate", (event) => {
+    void handlePopState(event as PopStateEvent);
+  }, true);
 }
 
 export function useOverlayBack(attemptClose: () => Promise<boolean>, enabled = true) {
@@ -94,7 +196,7 @@ export function useOverlayBack(attemptClose: () => Promise<boolean>, enabled = t
 
   useEffect(() => {
     if (!enabled) return;
-    ensureListener();
+    installOverlayBackListener();
     const entry: OverlayEntry = {
       id: ++sequence,
       attemptClose: () => attemptRef.current(),
@@ -124,14 +226,41 @@ export function useOverlayBack(attemptClose: () => Promise<boolean>, enabled = t
 }
 
 function consumeSentinelIfIdle() {
-  // A consume traversal may already be queued while the current entry is
-  // still the sentinel; a second history.back() here would traverse one
-  // entry too far.
   if (stack.length || !sentinelActive || consuming) return;
   if (history.state?.gostockOverlay) {
     consuming = true;
     history.back();
   } else {
     sentinelActive = false;
+    sentinelBaseHref = "";
+    sentinelReplacedHref = undefined;
   }
+}
+
+export function resetOverlayBackForTests() {
+  stack.length = 0;
+  sequence = 0;
+  listening = false;
+  sentinelActive = false;
+  consuming = false;
+  suppressRestoreBelowId = 0;
+  sentinelBaseHref = "";
+  sentinelReplacedHref = undefined;
+  settleWaiters = [];
+}
+
+export function registerOverlayForTests(attemptClose: () => Promise<boolean>) {
+  installOverlayBackListener();
+  const entry: OverlayEntry = {
+    id: ++sequence,
+    attemptClose,
+    closing: false,
+  };
+  stack.push(entry);
+  ensureSentinel();
+  return () => {
+    const index = stack.indexOf(entry);
+    if (index >= 0) stack.splice(index, 1);
+    consumeSentinelIfIdle();
+  };
 }

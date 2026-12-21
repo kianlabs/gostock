@@ -274,7 +274,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
             )}
           </>
         )}
-        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan perubahan pesanan…" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
           {!isPaid && (
@@ -373,7 +373,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
           </p>
         )}
         {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
-        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan informasi pesanan…" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
           <Button type="button" className={actionClass}
@@ -462,7 +462,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
         Dana {formatRupiah(total)} sudah dikembalikan seluruhnya
       </label>}
-      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Memproses tindakan pesanan…" />
       <div className="grid grid-cols-2 gap-2">
         <Button variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
         {!blockedUnpaidComplete && (

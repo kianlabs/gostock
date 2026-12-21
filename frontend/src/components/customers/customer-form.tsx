@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { customerKey, saveCustomer, type Customer, type CustomerInput } from "@/api/customers";
+import { customerKey, saveCustomer, toCustomerInput, type Customer, type CustomerInput } from "@/api/customers";
 import { isInventoryConflict } from "@/api/inventory";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
 }) {
   const [baseline, setBaseline] = useState(customer);
   const [validationError, setValidationError] = useState<string>();
-  const [draft, setDraft] = useState<CustomerInput>(customer ?? emptyCustomer);
+  const [draft, setDraft] = useState<CustomerInput>(() => (customer ? toCustomerInput(customer) : emptyCustomer));
   const original = baseline ?? emptyCustomer;
   const dirty = draft.name !== original.name || draft.phone !== original.phone ||
     draft.address !== original.address || draft.notes !== original.notes;
@@ -47,7 +47,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
   const submit = changed ? <Button type="button" className={`w-full ${actionClass}`} onClick={(event) => {
     event.preventDefault();
     setBaseline(customer);
-    setDraft(customer);
+    setDraft(toCustomerInput(customer));
     mutation.reset();
   }}>Ganti isian dengan data terbaru</Button> : <Button type="submit" className={`w-full ${actionClass}`} disabled={mutation.isPending}>
     {mutation.isPending ? "Menyimpan…" : "Simpan pelanggan"}
@@ -78,7 +78,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
         onChange={(event) => update("notes", event.currentTarget.value)} /></Field>
     </fieldset>
     {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
-    <Feedback error={mutation.error} />
+    <Feedback error={mutation.error} pending={mutation.isPending} pendingLabel="Menyimpan pelanggan…" />
     {fixedSubmit ? <ActionBar>{submit}</ActionBar> : submit}
   </form>;
   if (!onCancel) return form;

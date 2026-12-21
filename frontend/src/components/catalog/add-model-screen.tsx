@@ -11,6 +11,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
 import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import type { Product } from "@/types/product";
@@ -254,7 +255,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
           {mutation.isPending ? "Menyimpan…" : "Simpan model dan stok"}
         </Button>
       </InventorySheet>}
-      {mutation.isPending && <p role="status" className="sr-only">Menyimpan model…</p>}
+      <PendingNotice pending={mutation.isPending} label="Menyimpan model…" className="mt-4" />
       {mutation.isError && <p role="alert" className="mt-4 rounded-search bg-card p-3 text-sm text-destructive">
         {uncertain ? "Galat server atau koneksi. Penyimpanan belum terkonfirmasi. Periksa katalog atau ulangi permintaan yang sama." : mutation.error.message}
       </p>}

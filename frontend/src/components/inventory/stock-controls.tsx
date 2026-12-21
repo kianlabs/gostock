@@ -2,6 +2,7 @@ import { useQuantityMotion } from "@/lib/motion";
 import { Minus, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Motif } from "@/types/product";
@@ -30,10 +31,11 @@ export function StockMotifHeader({ motif, modelName, showModelOnly, modelPhoto, 
   );
 }
 
-export function StockQuantity({ label, value, onChange, min, max, disabled, withBorder }: {
+export function StockQuantity({ label, value, onChange, onBlur, min, max, disabled, withBorder }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onBlur?: () => void;
   min: number;
   max: number;
   disabled?: boolean;
@@ -59,6 +61,7 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
           disabled={disabled}
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
+          onBlur={onBlur}
           className={cn("h-11 w-11 min-w-11 rounded-lg bg-transparent text-center text-base font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive disabled:opacity-45", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
         />
       </div>
@@ -69,7 +72,15 @@ export function StockQuantity({ label, value, onChange, min, max, disabled, with
   );
 }
 
-export function StockMutationError({ error, uncertain }: { error: Error | null; uncertain?: boolean }) {
+export function StockMutationError({ error, uncertain, pending, pendingLabel }: {
+  error: Error | null;
+  uncertain?: boolean;
+  pending?: boolean;
+  pendingLabel?: string;
+}) {
+  if (pending) {
+    return <PendingNotice pending={pending} label={pendingLabel} className="mt-3" />;
+  }
   if (!error) return null;
   return (
     <p role="alert" className="mt-3 rounded-search bg-secondary p-3 text-sm text-destructive">

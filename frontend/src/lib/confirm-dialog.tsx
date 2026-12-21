@@ -26,6 +26,13 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     }
     // Safe action receives initial focus.
     cancelButton.current?.focus({ preventScroll: true });
+    return () => {
+      if (returnFocus.current?.isConnected) {
+        const target = returnFocus.current;
+        returnFocus.current = null;
+        target.focus({ preventScroll: true });
+      }
+    };
   }, [current]);
 
   // Browser Back cancels the confirmation (topmost overlay) instead of
@@ -35,9 +42,11 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
 
   function answer(value: boolean) {
     if (!current) return;
+    const target = returnFocus.current;
+    returnFocus.current = null;
     dialog.current?.close();
     settleConfirm(current, value);
-    returnFocus.current?.focus({ preventScroll: true });
+    if (target?.isConnected) target.focus({ preventScroll: true });
   }
 
   return <>

@@ -1,4 +1,11 @@
-import { confirmDiscardDraft } from "./use-draft-guard";
+import { confirmDiscardDraft, hasUnsavedDraft } from "./use-draft-guard";
+import {
+  claimOverlaySentinel,
+  consumeOverlaySentinel,
+  isOverlaySentinelActive,
+  isOverlaySentinelConsuming,
+  whenOverlaySentinelSettled,
+} from "./use-overlay-back";
 import { transitionPage } from "./motion";
 import { useRef, useCallback, useEffect, useState, type MouseEventHandler } from "react";
 import type { MotifFilter } from "@/components/catalog/motif-gallery-screen";
@@ -113,30 +120,48 @@ export function useCatalogNavigation() {
     };
   }, [sync]);
 
-  function replaceRoute(route: CatalogRoute) {
+  function applyReplace(route: CatalogRoute) {
     // Never carry the overlay sentinel marker onto a real route entry.
-    const state = { ...window.history.state };
+    const state = window.history.state && typeof window.history.state === "object"
+      ? { ...(window.history.state as Record<string, unknown>) }
+      : {};
     delete state.gostockOverlay;
     window.history.replaceState(state, "", catalogHref(route));
     sync();
+  }
+
+  function replaceRoute(route: CatalogRoute) {
+    if (isOverlaySentinelActive() || isOverlaySentinelConsuming()) {
+      void consumeOverlaySentinel().then(() => applyReplace(route));
+      return;
+    }
+    applyReplace(route);
   }
 
   async function navigate(route: CatalogRoute, back = false) {
     const href = catalogHref(route);
     const current = readRoute(window.location.hash);
     if (current && catalogHref(current) === href) return;
-    if (back && window.history.state?.catalogParent === href) {
-      window.history.back();
+    if (hasUnsavedDraft() && !await confirmDiscardDraft()) return;
+    if (back) {
+      if (isOverlaySentinelActive() || isOverlaySentinelConsuming()) {
+        await consumeOverlaySentinel();
+      }
+      if (window.history.state?.catalogParent === href) {
+        window.history.back();
+        return;
+      }
+      window.history.replaceState(null, "", href);
+      sync();
       return;
     }
-    if (!await confirmDiscardDraft()) return;
-    if (back) {
-      window.history.replaceState(null, "", href);
-    } else if (window.history.state?.gostockOverlay) {
+    if (isOverlaySentinelConsuming()) {
+      await whenOverlaySentinelSettled();
+    }
+    if (claimOverlaySentinel()) {
       // Navigating away while an overlay sentinel is the current entry:
       // convert the sentinel into the destination entry instead of
-      // pushing past it, which would orphan it mid-history and trap
-      // Forward on the dead sentinel.
+      // pushing past it, which would orphan it mid-history.
       window.history.replaceState(
         { catalogParent: current && catalogHref(current) }, "", href);
     } else {

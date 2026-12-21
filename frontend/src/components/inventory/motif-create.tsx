@@ -9,6 +9,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { SingleMotifFields } from "./single-motif-fields";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types/product";
@@ -242,6 +243,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
         {bulk && incompleteOnly && complete === rows.length && <p className="text-sm text-muted-foreground">Semua motif sudah lengkap.</p>}
       </div>}
       {showErrors && price === undefined && <p role="alert" className="mt-3 text-sm text-destructive">Masukkan harga berupa Rupiah bulat.</p>}
+      <PendingNotice pending={preview.isPending || save.isPending} label={preview.isPending ? "Memeriksa stok awal…" : "Menyimpan motif…"} className="mt-3" />
       {preview.isError && <p role="alert" className="mt-3 text-sm text-destructive">{preview.error.message}</p>}
 
     </fieldset>
@@ -276,6 +278,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           <p className="text-muted-foreground">{motif.variants.map(({ size, stock, price }) => `${size} · ${stock} pcs · ${formatRupiah(price ?? product.price)}`).join(" / ")}</p>
         </li>)}
       </ul>
+      <PendingNotice pending={save.isPending} label="Menyimpan motif…" className="mt-3" />
       {save.isError && <p className="mt-3 text-sm text-destructive" role="alert">
         {uncertain ? "Penyimpanan belum terkonfirmasi. Coba lagi untuk memeriksa hasil permintaan yang sama." : save.error.message}
       </p>}

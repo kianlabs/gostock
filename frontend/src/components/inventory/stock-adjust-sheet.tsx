@@ -114,7 +114,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
         </div>
         {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
         {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}
-        <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
+        <StockMutationError error={mutation.error} uncertain={mutation.uncertain} pending={mutation.pending} pendingLabel="Menyimpan stok…" />
         <div className="mt-6 grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={() => { void releaseDraft.confirmDiscard().then((approved) => { if (approved) onClose(); }); }}>Batal</Button>
           {mutation.conflict ? (

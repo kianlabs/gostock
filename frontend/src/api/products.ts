@@ -18,8 +18,12 @@ export interface ProductInput {
 }
 
 export function productForm({ name, price, photo, motifs }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
-  const initial_motifs = motifs?.map(({ name, variants }) => ({ name, variants }));
-  const data = JSON.stringify({ name, price, expected, initial_motifs });
+  const initial_motifs = motifs?.map(({ name, variants }) => ({
+    name,
+    variants: variants.map(({ size, price, stock }) => ({ size, price, stock })),
+  }));
+  const expectedPayload = expected ? { name: expected.name, price: expected.price, image_url: expected.image_url } : undefined;
+  const data = JSON.stringify({ name, price, expected: expectedPayload, initial_motifs });
   if (photo || motifs) {
     const body = new FormData();
     body.set("data", new Blob([data], { type: "application/json" }), "");

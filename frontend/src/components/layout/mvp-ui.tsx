@@ -1,6 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { cloneElement, useId, type ReactElement, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { useSlowPending } from "@/lib/use-slow-pending";
 import { cn } from "@/lib/utils";
 
 export const fieldClass = "min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45";
@@ -42,7 +43,28 @@ export function Field({ label, children }: { label: string; children: ReactEleme
   </div>;
 }
 
-export function Feedback({ error }: { error: unknown }) {
+export function PendingNotice({ pending, label = "Menyimpan perubahan…", className }: {
+  pending: boolean;
+  label?: string;
+  className?: string;
+}) {
+  const slow = useSlowPending(pending);
+  if (!pending) return null;
+  return <p role="status" aria-live="polite" className={cn(
+    "rounded-search bg-secondary px-3 py-2 text-xs",
+    slow ? "text-keep" : "text-muted-foreground",
+    className,
+  )}>
+    {slow ? "Koneksi lambat, permintaan masih diproses. Jangan tutup halaman atau kirim ulang." : label}
+  </p>;
+}
+
+export function Feedback({ error, pending, pendingLabel }: {
+  error: unknown;
+  pending?: boolean;
+  pendingLabel?: string;
+}) {
+  if (pending) return <PendingNotice pending={pending} label={pendingLabel} />;
   if (!error) return null;
   return <p role="alert" className="rounded-search bg-destructive/10 p-3 text-sm text-destructive">
     {error instanceof Error ? error.message : "Permintaan gagal."}

@@ -20,7 +20,11 @@ function motifPath(productId: number, motifId?: number) {
 }
 
 function motifData(motifs: NewMotif[]) {
-  return JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({ name, variants, model_photo_url })));
+  return JSON.stringify(motifs.map(({ name, variants, model_photo_url }) => ({
+    name,
+    variants: variants.map(({ size, price, stock }) => ({ size, price, stock })),
+    model_photo_url,
+  })));
 }
 
 export function createMotifs(productId: number, motifs: NewMotif[], key: string) {
@@ -38,17 +42,31 @@ export function createMotifs(productId: number, motifs: NewMotif[], key: string)
 
 export function updateMotif(productId: number, motifId: number, name: string, expected: Pick<Motif, "name" | "image_url">, photo?: File) {
   const body = new FormData();
-  body.set("data", new Blob([JSON.stringify({ name, expected })], { type: "application/json" }), "");
+  const expectedPayload = { name: expected.name, image_url: expected.image_url };
+  body.set("data", new Blob([JSON.stringify({ name, expected: expectedPayload })], { type: "application/json" }), "");
   if (photo) body.set("photo_0", photo);
   return inventoryRequest(motifPath(productId, motifId), { method: "PATCH", body });
 }
 
 export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Pick<Variant, "size" | "price" | "uses_default_price" | "stock"> }, variantId?: number) {
   const path = `${motifPath(productId, motifId)}/variants`;
+  const payload = {
+    size: input.size,
+    price: input.price,
+    ...(input.stock !== undefined ? { stock: input.stock } : {}),
+    ...(input.expected ? {
+      expected: {
+        size: input.expected.size,
+        price: input.expected.price,
+        uses_default_price: input.expected.uses_default_price,
+        stock: input.expected.stock,
+      },
+    } : {}),
+  };
   return inventoryRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
     method: variantId === undefined ? "POST" : "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(payload),
   });
 }
 

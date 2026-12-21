@@ -65,9 +65,12 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const [unfilled, setUnfilled] = useState<Set<number>>();
   const [sheet, setSheet] = useState<"fill" | "confirm">();
   const [counted, setCounted] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const formId = useId();
   const releaseRef = useRef(() => {});
   const mutation = useStockMutation(product.id, (count) => {
+    setCompleted(true);
+    setSheet(undefined);
     releaseRef.current();
     onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
   });
@@ -188,12 +191,13 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
       {sheet === "confirm" && (
         <InventorySheet title="Konfirmasi restock" onClose={closeSheet} dismissible={!mutation.pending} footer={
           mutation.conflict ? <Button type="button" className="h-11 w-full rounded-full" onClick={closeSheet}>Periksa stok terbaru</Button> :
-          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || (!mutation.uncertain && (!counted || invalid || maxReached))}>
+          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || completed || (!mutation.uncertain && (!counted || invalid || maxReached))}>
             {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Terapkan restock"}
           </Button>
         }>
           <form id={formId} className="mt-2 space-y-3" aria-busy={mutation.pending} onSubmit={(event) => {
             event.preventDefault();
+            if (completed) return;
             if (mutation.uncertain) mutation.retry();
             else if (!mutation.conflict && counted && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
           }}>
@@ -210,7 +214,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
               <input type="checkbox" className="size-5 shrink-0 accent-info" checked={counted} onChange={(event) => setCounted(event.currentTarget.checked)} disabled={mutation.pending} />
               Barang masuk sudah saya hitung
             </label>
-            <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
+            <StockMutationError error={mutation.error} uncertain={mutation.uncertain} pending={mutation.pending} pendingLabel="Menyimpan restock…" />
           </form>
         </InventorySheet>
       )}

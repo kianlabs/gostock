@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { dashboardKey } from "@/api/dashboard";
 import { generateRequestKey, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
@@ -56,7 +57,7 @@ export function fetchStockHistory(productId: number, motifId: number, before: nu
   if (type && type !== "all") params.set("type", type);
   const query = params.toString();
   const path = `/api/products/${productId}/motifs/${motifId}/history`;
-  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
+  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal }, 15_000);
 }
 
 const isAmbiguous = isUncertainMutationError;
@@ -109,6 +110,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
       writePending(undefined, productId);
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       void queryClient.invalidateQueries({ queryKey: stockHistoryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
     },
     onError: async (error) => {
       if (!isAmbiguous(error)) {

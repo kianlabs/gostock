@@ -7,6 +7,7 @@ import { isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Motif, Product, Variant } from "@/types/product";
@@ -96,6 +97,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
           disabled={save.isPending} onChange={(event) => setName(event.target.value)} />
       </label>
     </form>
+    <PendingNotice pending={save.isPending} label="Menyimpan perubahan motif…" className="mt-3" />
     {save.isError && <p role="alert" className="mt-3 text-sm text-destructive">{save.error.message}</p>}
 
     <section className="mt-6" aria-labelledby={`${formId}-sizes`}>
@@ -218,6 +220,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
         <Trash2 aria-hidden="true" />Hapus ukuran
       </Button>}
     </form>
+    <PendingNotice pending={mutation.isPending} label="Menyimpan ukuran…" className="mt-3" />
     {(validation || mutation.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{validation || mutation.error?.message}</p>}
   </InventorySheet>;
 }

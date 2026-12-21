@@ -4,6 +4,7 @@ import { dashboardKey } from "@/api/dashboard";
 import { deleteCatalogEntry, generateRequestKey, InventoryRequestError, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import type { Variant } from "@/types/product";
 import { InventorySheet } from "./stock-sheet";
@@ -54,6 +55,7 @@ export function DeleteCatalogSheet({ kind, name, label, variants, path, onClose,
       Penghapusan hanya berlaku jika barang bebas Keep dan riwayat pesanan.
     </p>
     <p className="mt-2 text-sm text-muted-foreground">Tindakan ini tidak bisa dibatalkan.</p>
+    <PendingNotice pending={mutation.isPending} label={`Menghapus ${kind}…`} className="mt-3" />
     {mutation.error && <p role="alert" className="mt-3 text-sm text-destructive">
       {uncertain ? "Hasil penghapusan belum terkonfirmasi. Coba lagi untuk memeriksa permintaan yang sama." : mutation.error.message}
     </p>}

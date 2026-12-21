@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { notifyOverlayUrlReplaced } from "./use-overlay-back";
 
 export { cn } from "cn"
 
@@ -11,6 +12,7 @@ export function replaceHashParams(path: string, values: Record<string, string>) 
   const next = `#${path}${query ? `?${query}` : ""}`;
   if (window.location.hash !== next) {
     window.history.replaceState(window.history.state, "", next);
+    notifyOverlayUrlReplaced(window.location.href);
   }
 }
 
