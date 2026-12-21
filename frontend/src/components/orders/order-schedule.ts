@@ -29,3 +29,7 @@ export function orderGroupKey(order: Order, now: number): string {
   if (!order.fulfillment_at) return "unscheduled";
   return `date:${wibDateValue(order.fulfillment_at)}`;
 }
+
+export function preparationGroupKey(order: Pick<Order, "fulfillment_at">): string {
+  return order.fulfillment_at ? `date:${wibDateValue(order.fulfillment_at)}` : "unscheduled";
+}

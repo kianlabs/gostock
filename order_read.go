@@ -212,11 +212,40 @@ type PreparationOrder struct {
 
 type PreparationPage struct {
 	Orders    []PreparationOrder `json:"orders"`
+	Groups    []OrderGroup       `json:"groups"`
 	Next      int                `json:"next"`
 	ServerNow int64              `json:"server_now"`
 }
 
 func (r *ProductRepository) preparation(ctx context.Context, channel string, before int) (PreparationPage, error) {
+	// Preparation totals are computed over every active order for the channel,
+	// not just the rows on the current page.
+	groupRows, err := r.db.QueryContext(ctx, `SELECT
+		CASE WHEN o.fulfillment_at=0 THEN 'unscheduled'
+			ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END AS group_key,
+		COUNT(*),COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id)),0)
+		FROM orders o WHERE o.status IN ('keep','prepared') AND (?='' OR o.channel=?)
+		GROUP BY group_key ORDER BY group_key`, channel, channel)
+	if err != nil {
+		return PreparationPage{}, err
+	}
+	groups := []OrderGroup{}
+	for groupRows.Next() {
+		var group OrderGroup
+		if err := groupRows.Scan(&group.Key, &group.Count, &group.Quantity); err != nil {
+			groupRows.Close()
+			return PreparationPage{}, err
+		}
+		groups = append(groups, group)
+	}
+	if err := groupRows.Err(); err != nil {
+		groupRows.Close()
+		return PreparationPage{}, err
+	}
+	if err := groupRows.Close(); err != nil {
+		return PreparationPage{}, err
+	}
+
 	// Limit orders before joining items. One query covers the whole page of picking rows.
 	rows, err := r.db.QueryContext(ctx, `WITH selected AS (
 		SELECT id,customer_name,channel,delivery_address,status,fulfillment_at,revision FROM orders
@@ -230,7 +259,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, bef
 		return PreparationPage{}, err
 	}
 	defer rows.Close()
-	page := PreparationPage{Orders: []PreparationOrder{}, ServerNow: time.Now().Unix()}
+	page := PreparationPage{Orders: []PreparationOrder{}, Groups: groups, ServerNow: time.Now().Unix()}
 	for rows.Next() {
 		var order PreparationOrder
 		var item OrderItem

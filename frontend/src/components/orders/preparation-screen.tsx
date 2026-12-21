@@ -1,7 +1,7 @@
 import { orderItemName } from "@/api/orders";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery } from "@/api/orders";
+import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery, type PreparationRow } from "@/api/orders";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
+import { preparationGroupKey, scheduleDateLabel } from "./order-schedule";
 import { useOrderWrite } from "./use-order-write";
 
 function readPrepParams() {
@@ -62,6 +63,42 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
   const groups = hidePrepared ? allGroups.filter((order) => order.status === "keep") : allGroups;
   const total = allGroups.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
   const ready = allGroups.filter((order) => order.status === "prepared").reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
+  const byDate = new Map<string, PreparationRow[]>();
+  for (const order of groups) {
+    const key = preparationGroupKey(order);
+    const entries = byDate.get(key) ?? [];
+    entries.push(order);
+    byDate.set(key, entries);
+  }
+  const dateTotals = hidePrepared ? [] : [...(result.data?.pages[0]?.groups ?? [])];
+  const known = new Set(dateTotals.map((item) => item.key));
+  for (const [key, entries] of byDate) {
+    if (!known.has(key)) dateTotals.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0) });
+  }
+  const partial = hidePrepared || !!result.hasNextPage;
+  const renderOrders = (subset: PreparationRow[]) => groupBy === "motifs" ? <PickingByMotif orders={subset} /> : <ul className="app-list-enter grid gap-3">
+    {subset.map((order) => <li key={order.id} className={panelClass}>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="font-semibold">{order.customer_name} · {orderNumber(order.id)}</h3>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${order.status === "prepared" ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
+          {order.status === "prepared" ? "Siap" : "Belum siap"}
+        </span>
+      </div>
+      <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {orderDate.format(order.fulfillment_at * 1000)} WIB</p>
+      {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
+      <ul className="my-2 divide-y divide-border">{order.items.map((item) => <li key={item.id} className="flex items-center gap-2 py-2">
+        <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{orderItemName(item)}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
+        <strong className="text-info">{item.quantity} pcs</strong>
+      </li>)}</ul>
+      <div className="flex flex-wrap justify-between gap-1">
+        {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
+          onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
+          {mutation.busy && target === order.id ? "Menyimpan…" : "Tandai siap"}
+        </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Sudah disiapkan</p>}
+        <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
+      </div>
+    </li>)}
+  </ul>;
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title="Siapkan barang" subtitle="Daftar ambil gudang" back="#/beranda" />
     <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Cara penerimaan">
@@ -97,29 +134,15 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
         : "Belum ada barang yang perlu disiapkan.",
       action: !channel && !hidePrepared ? { label: "Lihat pesanan", onClick: () => { window.location.hash = "/pesanan"; } } : undefined,
     }} /> :
-      groupBy === "motifs" ? <PickingByMotif orders={groups} /> : <ul className="app-list-enter grid gap-3">
-        {groups.map((order) => <li key={order.id} className={panelClass}>
-          <div className="flex items-start justify-between gap-2">
-            <h2 className="font-semibold">{order.customer_name} · {orderNumber(order.id)}</h2>
-            <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${order.status === "prepared" ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
-              {order.status === "prepared" ? "Siap" : "Belum siap"}
-            </span>
-          </div>
-          <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {orderDate.format(order.fulfillment_at * 1000)} WIB</p>
-          {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
-          <ul className="my-2 divide-y divide-border">{order.items.map((item) => <li key={item.id} className="flex items-center gap-2 py-2">
-            <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{orderItemName(item)}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
-            <strong className="text-info">{item.quantity} pcs</strong>
-          </li>)}</ul>
-          <div className="flex flex-wrap justify-between gap-1">
-            {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
-              onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
-              {mutation.busy && target === order.id ? "Menyimpan…" : "Tandai siap"}
-            </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Sudah disiapkan</p>}
-            <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
-          </div>
-        </li>)}
-      </ul>}
+      <div className="grid gap-4">
+        {dateTotals.map((item) => <section key={item.key} className="grid gap-2">
+          <h2 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold">
+            <span>{item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(item.key.slice(5))}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs{partial ? " (dimuat)" : ""}</span>
+          </h2>
+          {renderOrders(byDate.get(item.key) ?? [])}
+        </section>)}
+      </div>}
     {result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
       onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}
   </AppLayout>;

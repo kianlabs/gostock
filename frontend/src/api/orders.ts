@@ -103,7 +103,7 @@ export function fetchOrder(id: number, signal?: AbortSignal) {
 export function fetchPreparation(channel: string, before: number, signal?: AbortSignal) {
   const params = new URLSearchParams({ channel });
   if (before) params.set("before", String(before));
-  return inventoryRequest<{ orders: PreparationRow[]; next: number; server_now?: number }>(`/api/orders/preparation?${params}`, { signal }, 15_000);
+  return inventoryRequest<{ orders: PreparationRow[]; groups: OrderGroup[]; next: number; server_now?: number }>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
 export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
   return inventoryRequest<{ id: number }>(path, {

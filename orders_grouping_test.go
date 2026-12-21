@@ -90,4 +90,14 @@ func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
 			t.Fatal("completed order leaked into active groups")
 		}
 	}
+
+	preparation := decodeInventoryResponse[PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))
+	var preparedCount, preparedPieces int
+	for _, group := range preparation.Groups {
+		preparedCount += group.Count
+		preparedPieces += int(group.Quantity)
+	}
+	if preparedCount != 4 || preparedPieces != 7 {
+		t.Fatalf("preparation totals = %d orders / %d pcs, want 4 / 7: %+v", preparedCount, preparedPieces, preparation.Groups)
+	}
 }
