@@ -7,15 +7,26 @@ export const fieldClass = "min-h-11 w-full min-w-0 rounded-search bg-secondary p
 export const actionClass = "h-11 rounded-full px-4";
 export const panelClass = "rounded-motif bg-card p-4";
 
+export interface BackAction {
+  onClick: () => void;
+  label?: string;
+  disabled?: boolean;
+}
+
 export function BackLink({ href, label = "Kembali" }: { href: string; label?: string }) {
   return <Button variant="secondary" className="size-11 rounded-full" size="icon" nativeButton={false} render={<a href={href} aria-label={label} />}>
     <ArrowLeft aria-hidden="true" />
   </Button>;
 }
 
-export function ScreenHeader({ title, back, action, subtitle }: { title: string; back?: string; action?: ReactNode; subtitle?: string }) {
+export function ScreenHeader({ title, back, action, subtitle }: { title: string; back?: string | BackAction; action?: ReactNode; subtitle?: string }) {
   return <header className="mb-4 flex items-center gap-3">
-    {back && <BackLink href={back} />}
+    {typeof back === "string" ? <BackLink href={back} /> : back && (
+      <Button type="button" variant="secondary" className="size-11 rounded-full" size="icon"
+        aria-label={back.label ?? "Kembali"} disabled={back.disabled} onClick={back.onClick}>
+        <ArrowLeft aria-hidden="true" />
+      </Button>
+    )}
     <div className="min-w-0 flex-1"><h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
       {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}</div>
     {action}

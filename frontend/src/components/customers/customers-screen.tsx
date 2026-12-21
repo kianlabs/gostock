@@ -12,13 +12,13 @@ import { emitToast } from "@/lib/toast";
 import { replaceHashParams } from "@/lib/utils";
 import { CustomerForm } from "./customer-form";
 
-export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edit" }) {
+export function CustomersScreen({ id, mode, params }: { id?: number; mode?: "new" | "edit"; params?: URLSearchParams }) {
   const record = useQuery({
     queryKey: [...customerKey, id],
     queryFn: ({ signal }) => fetchCustomer(id!, signal),
     enabled: id !== undefined,
   });
-  if (!id && mode !== "new") return <CustomerList />;
+  if (!id && mode !== "new") return <CustomerList params={params} />;
   const customer = record.data;
   const back = id && mode === "edit" ? `#/pelanggan/${id}` : "#/pelanggan";
   return <AppLayout footer={null} enterFrom="right">
@@ -48,11 +48,22 @@ export function CustomersScreen({ id, mode }: { id?: number; mode?: "new" | "edi
   </AppLayout>;
 }
 
-function CustomerList() {
-  const [search, setSearch] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("q") ?? "");
+function CustomerList({ params }: { params?: URLSearchParams }) {
+  const paramKey = params?.toString() ?? "";
+  const [prevParamKey, setPrevParamKey] = useState(paramKey);
+  const [search, setSearch] = useState(() => (params ?? new URLSearchParams(window.location.hash.split("?")[1] ?? "")).get("q") ?? "");
+  if (paramKey !== prevParamKey) {
+    setPrevParamKey(paramKey);
+    const nextQ = new URLSearchParams(paramKey).get("q") ?? "";
+    if (search.trim() !== nextQ) setSearch(nextQ);
+  }
   const term = useDeferredValue(search.trim());
   useEffect(() => {
-    replaceHashParams("/pelanggan", { q: term });
+    const timer = window.setTimeout(() => {
+      const current = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("q") ?? "";
+      if (term !== current) replaceHashParams("/pelanggan", { q: term });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [term]);
   const result = useInfiniteQuery({
     queryKey: [...customerKey, "list", term],

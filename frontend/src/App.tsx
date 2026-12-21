@@ -251,12 +251,13 @@ function App() {
   const detailRoute = { ...route, kind: "detail", motifId, view: undefined } as const;
   const galleryRoute = { ...route, kind: "gallery", view: undefined } as const;
   const currentRoute = route.kind === "gallery" ? galleryRoute : detailRoute;
+  const backFromSubView = only ? galleryRoute : detailRoute;
   if (product && motif && route.view === "edit-motif") {
     return <MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
-      onClose={() => navigate(detailRoute, true)} onSaved={(message) => complete(message, detailRoute)} />;
+      onClose={() => navigate(backFromSubView, true)} onSaved={(message) => complete(message, backFromSubView)} />;
   }
   if (product && motif && route.view === "history") {
-    return <StockHistoryScreen product={product} motif={motif} backLink={linkTo(detailRoute, true)} />;
+    return <StockHistoryScreen product={product} motif={motif} backLink={linkTo(backFromSubView, true)} />;
   }
   return <>
     <MotifDetailScreen

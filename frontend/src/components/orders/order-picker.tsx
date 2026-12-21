@@ -11,17 +11,40 @@ import type { Motif, Product, Variant } from "@/types/product";
 
 export type OrderDraft = Record<number, number>;
 
-export function OrderPicker({ products, selection, onChange, initialProduct, initialMotif }: {
+export interface OrderPickerView {
+  productId?: number;
+  search: string;
+  readyOnly: boolean;
+}
+
+export function OrderPicker({ products, selection, onChange, initialProduct, initialMotif, view, onViewChange }: {
   products: Product[];
   selection: OrderDraft;
   onChange: (selection: OrderDraft) => void;
   initialProduct?: number;
   initialMotif?: number;
+  view?: OrderPickerView;
+  onViewChange?: (view: OrderPickerView) => void;
 }) {
-  const [productId, setProduct] = useState(initialProduct ?? products[0]?.id ?? 0);
-  const [search, setSearch] = useState("");
-  const [readyOnly, setReadyOnly] = useState(true);
+  const [localProductId, setLocalProduct] = useState(initialProduct ?? products[0]?.id ?? 0);
+  const [localSearch, setLocalSearch] = useState("");
+  const [localReadyOnly, setLocalReadyOnly] = useState(true);
   const [editing, setEditing] = useState<number | undefined>(initialMotif);
+  const productId = view?.productId ?? localProductId;
+  const search = view?.search ?? localSearch;
+  const readyOnly = view?.readyOnly ?? localReadyOnly;
+  const setProduct = (next: number) => {
+    setLocalProduct(next);
+    onViewChange?.({ productId: next, search: "", readyOnly });
+  };
+  const setSearch = (next: string) => {
+    setLocalSearch(next);
+    onViewChange?.({ productId: view?.productId ?? localProductId, search: next, readyOnly });
+  };
+  const setReadyOnly = (next: boolean) => {
+    setLocalReadyOnly(next);
+    onViewChange?.({ productId: view?.productId ?? localProductId, search, readyOnly: next });
+  };
   const product = products.find(({ id }) => id === productId) ?? products[0];
   const only = product?.motifs.length === 1 ? product.motifs[0] : undefined;
   const singlePhoto = only?.thumbnail_url || only?.image_url || product?.image_url;
@@ -60,7 +83,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
 
   return <>
     <Field label="Model produk"><select className={fieldClass} value={product?.id ?? ""} onChange={(event) => {
-      setProduct(Number(event.currentTarget.value)); setSearch(""); setEditing(undefined);
+      setProduct(Number(event.currentTarget.value)); setEditing(undefined);
     }}>
       {!products.length && <option value="">Belum ada model</option>}
       {products.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}

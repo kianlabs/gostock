@@ -48,7 +48,6 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
   const dirty = !!batchPrice || modelPhoto !== defaultPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
-  const releaseDraft = useDraftGuard(dirty);
   const title = bulk ? "Tambah banyak motif" : product.motifs.length ? "Tambah motif" : "Isi stok awal";
   const preview = useMutation({
     mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
@@ -67,6 +66,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     },
   });
   const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
+  const releaseDraft = useDraftGuard(dirty || uncertain, uncertain
+    ? "Penyimpanan motif belum terkonfirmasi. Jika keluar sekarang, periksa katalog sebelum menyimpan ulang. Tetap keluar?"
+    : undefined);
   const submitting = preview.isPending || save.isPending;
 
   function addPhotos(files: File[]) {
@@ -280,7 +282,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
         {save.isPending ? "Menyimpan…" : uncertain ? "Coba lagi" : "Konfirmasi simpan"}
       </Button>
       {uncertain && <Button type="button" variant="ghost" className={cn(motifActionClass, "mt-2 w-full")}
-        onClick={() => { void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
+        onClick={() => { releaseDraft(); void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
     </InventorySheet>}
   </AppLayout>;
 }

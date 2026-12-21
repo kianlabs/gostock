@@ -56,20 +56,53 @@ function useOrderList(params: URLSearchParams) {
 }
 
 export function OrdersScreen({ params }: { params: URLSearchParams }) {
+  const paramKey = params.toString();
+  const [prevParamKey, setPrevParamKey] = useState(paramKey);
   const [search, setSearch] = useState(params.get("q") ?? "");
   const [status, setStatus] = useState(params.get("status") ?? "");
   const [payment, setPayment] = useState(params.get("payment") ?? "");
   const [channel, setChannel] = useState(params.get("channel") ?? "");
   const [date, setDate] = useState(params.get("date") ?? "");
   const [filter, setFilter] = useState(false);
+
+  // Sync filters when the hash changes externally (e.g. Back/Forward or Dashboard link).
+  if (paramKey !== prevParamKey) {
+    setPrevParamKey(paramKey);
+    const nextQ = params.get("q") ?? "";
+    if (search.trim() !== nextQ) setSearch(nextQ);
+    setStatus(params.get("status") ?? "");
+    setPayment(params.get("payment") ?? "");
+    setChannel(params.get("channel") ?? "");
+    setDate(params.get("date") ?? "");
+  }
+
   const term = useDeferredValue(search.trim());
   const customer = params.get("pelanggan") ?? "";
   const query = new URLSearchParams({ q: term, status, payment, channel, date });
   if (customer) query.set("customer", customer);
 
+  function updateHash(next: Partial<{ q: string; status: string; payment: string; channel: string; date: string }>) {
+    replaceHashParams("/pesanan", {
+      q: next.q ?? term,
+      status: next.status ?? status,
+      payment: next.payment ?? payment,
+      channel: next.channel ?? channel,
+      date: next.date ?? date,
+      pelanggan: customer,
+    });
+  }
+
   useEffect(() => {
-    replaceHashParams("/pesanan", { q: term, status, payment, channel, date, pelanggan: customer });
-  }, [term, status, payment, channel, date, customer]);
+    const timer = window.setTimeout(() => {
+      const current = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("q") ?? "";
+      if (term !== current) {
+        replaceHashParams("/pesanan", { q: term, status, payment, channel, date, pelanggan: customer });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // Only sync deferred search edits; discrete filter changes call updateHash directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [term]);
 
   const result = useOrderList(query);
   const summary = useQuery({
@@ -83,6 +116,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     setPayment("");
     setChannel("");
     setDate("");
+    updateHash({ q: "", status: "", payment: "", channel: "", date: "" });
   }
 
   return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="pt-[max(28px,env(safe-area-inset-top,0px))]">
@@ -107,7 +141,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
       {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
-          className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); }}>{label}</Button>)}
+          className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
       <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>
         Filter <ChevronDown aria-hidden="true" />
       </Button>
@@ -121,17 +155,17 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     <OrderResults result={result} filtered={hasFilters || !!customer} />
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
-        <Field label="Status pesanan"><select className={fieldClass} value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
+        <Field label="Status pesanan"><select className={fieldClass} value={status} onChange={(e) => { const v = e.currentTarget.value; setStatus(v); updateHash({ status: v }); }}>
           <option value="">Semua</option><option value="active">Keep aktif dan siap</option><option value="expiring">Jatuh tempo</option>
           {Object.entries(statuses).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
-        <Field label="Pembayaran"><select className={fieldClass} value={payment} onChange={(e) => setPayment(e.currentTarget.value)}>
+        <Field label="Pembayaran"><select className={fieldClass} value={payment} onChange={(e) => { const v = e.currentTarget.value; setPayment(v); updateHash({ payment: v }); }}>
           <option value="">Semua</option>{Object.entries(payments).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
-        <Field label="Penerimaan"><select className={fieldClass} value={channel} onChange={(e) => setChannel(e.currentTarget.value)}>
+        <Field label="Penerimaan"><select className={fieldClass} value={channel} onChange={(e) => { const v = e.currentTarget.value; setChannel(v); updateHash({ channel: v }); }}>
           <option value="">Semua</option>{Object.entries(deliveries).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
-        <Field label="Tanggal pencatatan (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => setDate(e.currentTarget.value)} /></Field>
+        <Field label="Tanggal pencatatan (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => { const v = e.currentTarget.value; setDate(v); updateHash({ date: v }); }} /></Field>
         <div className={hasFilters ? "grid grid-cols-2 gap-2" : "grid"}>
           {hasFilters && <Button variant="secondary" className={actionClass} onClick={resetFilters}>Reset filter</Button>}
           <Button className={actionClass} onClick={() => setFilter(false)}>Lihat pesanan</Button>

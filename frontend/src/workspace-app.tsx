@@ -120,7 +120,7 @@ export default function WorkspaceApp() {
   switch (tab) {
     case "stok": screen = <InventoryApp />; break;
     case "pelanggan":
-      screen = <CustomersScreen key={pathname} id={validId ? id : undefined}
+      screen = <CustomersScreen key={pathname} id={validId ? id : undefined} params={params}
         mode={section === "tambah" ? "new" : validId && action === "edit" ? "edit" : undefined} />;
       break;
     case "pesanan":
@@ -132,7 +132,7 @@ export default function WorkspaceApp() {
         screen = <OrdersScreen key={`${pathname}?${params.get("pelanggan") ?? ""}`} params={params} />;
       }
       break;
-    case "siapkan": screen = <PreparationScreen />; break;
+    case "siapkan": screen = <PreparationScreen params={params} />; break;
     default: screen = <DashboardScreen admin={<AdminMenu />} />; break;
   }
 

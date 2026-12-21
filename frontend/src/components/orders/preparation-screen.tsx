@@ -1,6 +1,6 @@
 import { orderItemName } from "@/api/orders";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery } from "@/api/orders";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
@@ -17,21 +17,38 @@ function readPrepParams() {
   return new URLSearchParams(query);
 }
 
-export function PreparationScreen() {
-  const [groupBy, setGroupBy] = useState<"orders" | "motifs">(() => (readPrepParams().get("group") === "motifs" ? "motifs" : "orders"));
+export function PreparationScreen({ params }: { params?: URLSearchParams }) {
+  const paramKey = params?.toString() ?? "";
+  const [prevParamKey, setPrevParamKey] = useState(paramKey);
+  const [groupBy, setGroupBy] = useState<"orders" | "motifs">(() => ((params ?? readPrepParams()).get("group") === "motifs" ? "motifs" : "orders"));
   const [channel, setChannel] = useState<Delivery | "">(() => {
-    const raw = readPrepParams().get("channel");
+    const raw = (params ?? readPrepParams()).get("channel");
     return raw === "btc" || raw === "courier" || raw === "direct" ? raw : "";
   });
-  const [hidePrepared, setHidePrepared] = useState(() => readPrepParams().get("pending") === "1");
+  const [hidePrepared, setHidePrepared] = useState(() => (params ?? readPrepParams()).get("pending") === "1");
 
-  useEffect(() => {
+  if (paramKey !== prevParamKey) {
+    setPrevParamKey(paramKey);
+    const incoming = new URLSearchParams(paramKey);
+    const nextGroup = incoming.get("group") === "motifs" ? "motifs" : "orders";
+    const rawChannel = incoming.get("channel");
+    const nextChannel: Delivery | "" = rawChannel === "btc" || rawChannel === "courier" || rawChannel === "direct" ? rawChannel : "";
+    const nextHide = incoming.get("pending") === "1";
+    setGroupBy(nextGroup);
+    setChannel(nextChannel);
+    setHidePrepared(nextHide);
+  }
+
+  function updateHash(next: Partial<{ group: "orders" | "motifs"; channel: Delivery | ""; pending: boolean }>) {
+    const g = next.group ?? groupBy;
+    const c = next.channel ?? channel;
+    const p = next.pending ?? hidePrepared;
     replaceHashParams("/siapkan", {
-      group: groupBy === "motifs" ? "motifs" : "",
-      channel,
-      pending: hidePrepared ? "1" : "",
+      group: g === "motifs" ? "motifs" : "",
+      channel: c,
+      pending: p ? "1" : "",
     });
-  }, [groupBy, channel, hidePrepared]);
+  }
 
   const result = useInfiniteQuery({
     queryKey: [...ordersKey, "preparation", channel],
@@ -50,9 +67,9 @@ export function PreparationScreen() {
     <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Cara penerimaan">
       {([["", "Semua"], ["btc", "Ambil BTC"], ["courier", "Ekspedisi"], ["direct", "Diantar"]] as const).map(([value, label]) =>
         <Button key={value} className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
-          aria-pressed={channel === value} onClick={() => setChannel(value)}>{label}</Button>)}
+          aria-pressed={channel === value} onClick={() => { setChannel(value); updateHash({ channel: value }); }}>{label}</Button>)}
       <Button className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
-        aria-pressed={hidePrepared} onClick={() => setHidePrepared((prev) => !prev)}>Belum siap saja</Button>
+        aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
     </div>
     {total > 0 && <div className="my-5 grid gap-1 px-3 text-xs tabular-nums">
       <p className="flex flex-wrap justify-between gap-1">
@@ -62,8 +79,8 @@ export function PreparationScreen() {
       <progress aria-label="Barang siap dari daftar yang dimuat" value={ready} max={total} className="h-1.5 w-full accent-ready" />
     </div>}
     <div role="group" aria-label="Kelompokkan daftar ambil" className="mb-3 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
-      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => setGroupBy("motifs")}>Model &amp; motif</Button>
-      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "orders" ? "secondary" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => setGroupBy("orders")}>Pesanan pelanggan</Button>
+      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => { setGroupBy("motifs"); updateHash({ group: "motifs" }); }}>Model &amp; motif</Button>
+      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "orders" ? "secondary" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => { setGroupBy("orders"); updateHash({ group: "orders" }); }}>Pesanan pelanggan</Button>
     </div>
     <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
     {mutation.retryOnly && target && <Button className={actionClass} onClick={mutation.retry}>Coba lagi · {orderNumber(target)}</Button>}

@@ -1,4 +1,4 @@
-import { useDraftGuard } from "@/lib/use-draft-guard";
+import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
@@ -138,7 +138,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   const [deleting, setDeleting] = useState(false);
   const busy = useRef(false);
   const queryClient = useQueryClient();
-  useDraftGuard(size !== (variant?.size ?? "") || !!stock || price !== (variant && !variant.uses_default_price ? String(variant.price) : ""));
+  const releaseDraft = useDraftGuard(size !== (variant?.size ?? "") || !!stock || price !== (variant && !variant.uses_default_price ? String(variant.price) : ""));
   const mutation = useMutation({
     mutationFn: async () => {
       await saveMotifVariant(product.id, motif.id, {
@@ -152,6 +152,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
       if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
     onSuccess: async () => {
+      releaseDraft();
       await queryClient.invalidateQueries({ queryKey: productsQueryKey });
       onSaved("Ukuran berhasil disimpan.");
     },
@@ -183,6 +184,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   }
 
   return <InventorySheet title={variant ? "Edit ukuran" : "Tambah ukuran"}
+    beforeClose={confirmDiscardDraft}
     dismissible={!mutation.isPending} onClose={onClose}>
     <form className="space-y-3" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="space-y-3">

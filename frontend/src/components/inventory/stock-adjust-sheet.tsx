@@ -1,5 +1,5 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
@@ -35,7 +35,11 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
   const [baseline, setBaseline] = useState(motif.variants);
   const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
   const [reason, setReason] = useState<StockReason>(mode === "reduce" || mode === "correct" || initialDelta < 0 ? "koreksi" : "barang_masuk");
-  const mutation = useStockMutation(product.id, (count) => onSaved(`Stok ${count} ukuran berhasil diperbarui.`));
+  const releaseRef = useRef<() => void>(() => {});
+  const mutation = useStockMutation(product.id, (count) => {
+    releaseRef.current();
+    onSaved(`Stok ${count} ukuran berhasil diperbarui.`);
+  });
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;
   const { changes, error, total } = prepareStockAdjustment(baseline, draft, reason, mode);
 
@@ -43,7 +47,13 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
     mode === "add" ? value === "barang_masuk" : mode === "correct" ? value === "koreksi" : value !== "barang_masuk"
   ));
 
-  useDraftGuard(baseline.some((variant) => draft[variant.id] !== String(variant.stock)));
+  const releaseDraft = useDraftGuard(
+    baseline.some((variant) => draft[variant.id] !== String(variant.stock)) || mutation.uncertain,
+    mutation.uncertain
+      ? "Hasil perubahan stok belum terkonfirmasi. Jika keluar sekarang, periksa riwayat stok sebelum mengulang. Tetap keluar?"
+      : undefined,
+  );
+  useEffect(() => { releaseRef.current = releaseDraft; }, [releaseDraft]);
 
   async function reload() {
     // A conflict already triggers a catalog refresh. Only retry a failed refresh.
@@ -106,7 +116,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
         {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
         <div className="mt-6 grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={onClose}>Batal</Button>
+          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending || mutation.uncertain} onClick={() => { if (confirmDiscardDraft()) onClose(); }}>Batal</Button>
           {mutation.conflict ? (
             <Button type="button" className="h-11 rounded-full" onClick={(event) => { event.preventDefault(); void reload(); }}>Muat ulang stok</Button>
           ) : (
