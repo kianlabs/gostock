@@ -2,11 +2,11 @@ package main
 
 import (
 	"bytes"
-	"mime/multipart"
-	"net/textproto"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,15 +234,19 @@ func TestLoginLimiterOverflowConsistent(t *testing.T) {
 		auth.recordClientFailure("login:203.0.113.50", now)
 	}
 	if auth.clientBlockedUntil("login:203.0.113.50", now) <= now.Unix() {
-		t.Fatal("overflow client recorded failures but is not blocked")
+		t.Fatal("new client at capacity recorded failures but is not blocked")
+	}
+	// Eviction, not a shared bucket: another new client is not blocked
+	// by the first one's failures.
+	if auth.clientBlockedUntil("login:203.0.113.51", now) != 0 {
+		t.Fatal("unrelated new client blocked through shared overflow")
 	}
 	if len(auth.limiter) > maxLoginBuckets+1 {
 		t.Fatalf("limiter unbounded: %d buckets", len(auth.limiter))
 	}
-	// A success must not clear the shared overflow bucket for everyone.
 	auth.clearClientFailures("login:203.0.113.50")
-	if auth.clientBlockedUntil("login:203.0.113.51", now) <= now.Unix() {
-		t.Fatal("overflow block cleared by another client's success")
+	if auth.clientBlockedUntil("login:203.0.113.50", now) != 0 {
+		t.Fatal("success did not clear own bucket")
 	}
 	// Pruning removes expired buckets and frees capacity.
 	later := now.Add(31 * time.Minute)

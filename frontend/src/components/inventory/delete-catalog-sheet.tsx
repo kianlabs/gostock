@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { dashboardKey } from "@/api/dashboard";
-import { deleteCatalogEntry, generateRequestKey, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
+import { deleteCatalogEntry, generateRequestKey, InventoryRequestError, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,7 @@ export function DeleteCatalogSheet({ kind, name, label, variants, path, onClose,
     onSettled: () => { pending.current = false; },
   });
   const conflict = isInventoryConflict(mutation.error);
-  const uncertain = mutation.error instanceof InventoryRequestError &&
-    (mutation.error.status === 0 || mutation.error.status >= 500);
+  const uncertain = isUncertainMutationError(mutation.error);
 
   return <InventorySheet title={`Hapus ${kind} permanen?`} onClose={onClose} dismissible={!mutation.isPending}>
     <p className="mt-3 font-semibold wrap-anywhere">{confirmation.label}</p>

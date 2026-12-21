@@ -52,7 +52,7 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 			assets := staticDirHandler(filepath.Join(frontend[0], "assets"), true)
 			router.GET("/assets/*filepath", assets)
 			router.HEAD("/assets/*filepath", assets)
-			catalog := staticDirHandler(filepath.Join(frontend[0], "catalog"), false)
+			catalog := staticDirHandler(filepath.Join(frontend[0], "catalog"), false, "private, no-store")
 			router.GET("/catalog/*filepath", catalog)
 			router.HEAD("/catalog/*filepath", catalog)
 			router.GET("/favicon.svg", staticFileHandler(filepath.Join(frontend[0], "favicon.svg"), "image/svg+xml"))
@@ -124,7 +124,7 @@ func staticFileHandler(file, contentType string) gin.HandlerFunc {
 	}
 }
 
-func staticDirHandler(root string, immutableHashed bool) gin.HandlerFunc {
+func staticDirHandler(root string, immutableHashed bool, cacheControl ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		name := path.Clean("/" + c.Param("filepath"))
 		file := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(name, "/")))
@@ -140,7 +140,9 @@ func staticDirHandler(root string, immutableHashed bool) gin.HandlerFunc {
 		if contentType, ok := staticContentTypes[path.Ext(name)]; ok {
 			c.Header("Content-Type", contentType)
 		}
-		if immutableHashed && hashedAssetName.MatchString(path.Base(name)) {
+		if len(cacheControl) > 0 {
+			c.Header("Cache-Control", cacheControl[0])
+		} else if immutableHashed && hashedAssetName.MatchString(path.Base(name)) {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			c.Header("Cache-Control", "no-cache")

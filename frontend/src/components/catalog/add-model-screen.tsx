@@ -9,7 +9,7 @@ import { formatRupiah } from "./catalog-format";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
-import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict } from "@/api/inventory";
+import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
@@ -91,7 +91,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     onSettled: () => { submitting.current = false; },
   });
   const knownFailure = mutation.error instanceof ProductValidationError ||
-    (mutation.error instanceof InventoryRequestError && mutation.error.status >= 400 && mutation.error.status < 500 && mutation.error.status !== 408);
+    (mutation.error instanceof InventoryRequestError && !isUncertainMutationError(mutation.error));
   const uncertain = mutation.isError && !knownFailure;
   const conflict = isInventoryConflict(mutation.error);
   const locked = mutation.isPending || uncertain || conflict;

@@ -2,7 +2,7 @@ import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { generateRequestKey, InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, isUncertainMutationError } from "@/api/inventory";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
@@ -66,7 +66,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
   });
-  const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
+  const uncertain = save.isError && isUncertainMutationError(save.error);
   const releaseDraft = useDraftGuard(dirty || uncertain, uncertain
     ? "Penyimpanan motif belum terkonfirmasi. Jika keluar sekarang, periksa katalog sebelum menyimpan ulang. Tetap keluar?"
     : undefined);

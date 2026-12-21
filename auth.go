@@ -315,6 +315,25 @@ func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) s
 	if len(a.limiter) >= maxLoginBuckets {
 		a.pruneLimiter(now)
 	}
+	if len(a.limiter) >= maxLoginBuckets && create {
+		// Evict the oldest unblocked bucket rather than forcing every
+		// new client into a shared overflow bucket an attacker could
+		// block for everyone. Overflow remains only when every bucket
+		// is actively blocked.
+		oldestKey, oldestAt := "", int64(0)
+		for key, bucket := range a.limiter {
+			if bucket.blockedUntil > now.Unix() {
+				continue
+			}
+			if oldestKey == "" || bucket.firstFailure < oldestAt {
+				oldestKey, oldestAt = key, bucket.firstFailure
+			}
+		}
+		if oldestKey != "" {
+			delete(a.limiter, oldestKey)
+			return client
+		}
+	}
 	if len(a.limiter) >= maxLoginBuckets {
 		return overflowBucketKey
 	}

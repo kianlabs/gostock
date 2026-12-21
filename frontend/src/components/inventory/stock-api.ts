@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { generateRequestKey, inventoryRequest, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
+import { generateRequestKey, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -59,9 +59,7 @@ export function fetchStockHistory(productId: number, motifId: number, before: nu
   return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
 }
 
-function isAmbiguous(error: unknown) {
-  return !!error && (!(error instanceof InventoryRequestError) || error.status === 0 || error.status === 408 || error.status >= 500);
-}
+const isAmbiguous = isUncertainMutationError;
 
 type StockPendingRequest = { productId: number; body: string; key: string };
 
@@ -69,11 +67,11 @@ type StockPendingRequest = { productId: number; body: string; key: string };
 // the sheet or reloading cannot strand it: reopening restores the exact
 // body and idempotency key, and retry replays that request instead of
 // creating a duplicate. Cleared only on a definitive outcome.
-const pendingStorageKey = "gostock-stock-pending";
+const pendingStorageKey = (productId: number) => `gostock-stock-pending-${productId}`;
 
 function readPending(productId: number): StockPendingRequest | undefined {
   try {
-    const raw = sessionStorage.getItem(pendingStorageKey);
+    const raw = sessionStorage.getItem(pendingStorageKey(productId));
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as StockPendingRequest;
     return parsed.productId === productId && parsed.body && parsed.key ? parsed : undefined;
@@ -82,10 +80,10 @@ function readPending(productId: number): StockPendingRequest | undefined {
   }
 }
 
-function writePending(request: StockPendingRequest | undefined) {
+function writePending(request: StockPendingRequest | undefined, productId: number) {
   try {
-    if (request) sessionStorage.setItem(pendingStorageKey, JSON.stringify(request));
-    else sessionStorage.removeItem(pendingStorageKey);
+    if (request) sessionStorage.setItem(pendingStorageKey(productId), JSON.stringify(request));
+    else sessionStorage.removeItem(pendingStorageKey(productId));
   } catch {
     // Storage unavailable: in-memory retry still works for this mount.
   }
@@ -94,7 +92,7 @@ function writePending(request: StockPendingRequest | undefined) {
 export function useStockMutation(productId: number, onSaved: (count: number) => void) {
   const queryClient = useQueryClient();
   const active = useRef(false);
-  const [restored] = useState(() => readPending(productId));
+  const [restored, setRestored] = useState(() => readPending(productId));
   const lastRequest = useRef<StockPendingRequest | undefined>(restored);
   const mutation = useMutation({
     retry: false,
@@ -107,14 +105,16 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
       }),
     onSuccess: () => {
       lastRequest.current = undefined;
-      writePending(undefined);
+      setRestored(undefined);
+      writePending(undefined, productId);
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       void queryClient.invalidateQueries({ queryKey: stockHistoryKey });
     },
     onError: async (error) => {
       if (!isAmbiguous(error)) {
         lastRequest.current = undefined;
-        writePending(undefined);
+        setRestored(undefined);
+        writePending(undefined, productId);
       }
       if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
@@ -125,7 +125,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     if (active.current) return;
     active.current = true;
     lastRequest.current = input;
-    writePending(input);
+    writePending(input, productId);
     mutation.mutate(input, { onSuccess: ({ updated }) => onSaved(updated) });
   }
 

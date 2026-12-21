@@ -194,7 +194,7 @@ func (a *adminAuth) login(c *gin.Context) {
 	}
 	defer a.release()
 	ctx := c.Request.Context()
-	cred, err := a.verify(ctx, input.PIN, 0, "login:"+"pin:"+a.clientKey(c.Request))
+	cred, err := a.verify(ctx, input.PIN, 0, "login:"+a.clientKey(c.Request))
 	if err != nil {
 		a.respondError(c, err)
 		return
@@ -270,7 +270,7 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 	defer a.release()
 	ctx := c.Request.Context()
 	entry := c.MustGet(adminContextKey).(adminSession)
-	cred, err := a.verify(ctx, input.Current, entry.revision, a.clientKey(c.Request))
+	cred, err := a.verify(ctx, input.Current, entry.revision, "pin:"+a.clientKey(c.Request))
 	if err != nil {
 		a.respondError(c, err)
 		return
