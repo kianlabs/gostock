@@ -22,6 +22,17 @@ function entryIndex() {
   return legacyIndex;
 }
 
+// When an overlay sentinel is the active Navigation API entry, the
+// underlying logical screen lives at index - 1. On browsers without
+// window.navigation, pushSentinel copies draftHistoryIndex directly so
+// entryIndex() already equals the logical origin.
+function logicalEntryIndex() {
+  const index = entryIndex();
+  return window.navigation?.currentEntry && history.state?.gostockOverlay
+    ? Math.max(0, index - 1)
+    : index;
+}
+
 const defaultWarning = "Isian belum disimpan dan akan hilang.";
 
 function removeBeforeUnloadIfIdle() {
@@ -99,8 +110,7 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
     const id = key;
     if (!drafts.size || location.href !== previousURL) {
       previousURL = location.href;
-      const currentIndex = entryIndex();
-      draftIndex = history.state?.gostockOverlay ? Math.max(0, currentIndex - 1) : currentIndex;
+      draftIndex = logicalEntryIndex();
     }
     const unregister = registerDraft(id, warning);
     window.addEventListener("beforeunload", beforeUnload);
@@ -202,19 +212,23 @@ export function guardDraftNavigation() {
 
   function checkRoute(event: Event) {
     const index = entryIndex();
+    const logicalIndex = logicalEntryIndex();
     // A traversal can emit both popstate and hashchange before go() returns.
-    if (event.type === "hashchange" && index === rejectedIndex) {
+    // A queued hashchange may arrive after ConfirmOverlayEntry already pushed
+    // a sentinel entry, so compare against logicalIndex.
+    if (event.type === "hashchange" && logicalIndex === rejectedIndex) {
       event.stopImmediatePropagation();
       rejectedIndex = undefined;
       return;
     }
     rejectedIndex = undefined;
     if (location.href === previousURL) {
-      draftIndex = index;
+      // Never overwrite the form's logical origin with an overlay sentinel's index.
+      if (!history.state?.gostockOverlay) draftIndex = index;
       if (reversing) {
         reversing = false;
         queuedReversal = 0;
-        rejectedIndex = index;
+        rejectedIndex = logicalIndex;
         if (askAfterReversal) {
           askAfterReversal = false;
           if (!asking) startAsk();
@@ -222,11 +236,11 @@ export function guardDraftNavigation() {
       }
       return;
     }
-    if (!drafts.size) return;
     if (approvedTraversal) {
       approvedTraversal = false;
       return;
     }
+    if (!drafts.size) return;
     event.stopImmediatePropagation();
     const distance = draftIndex - index;
     if (!distance) return;
@@ -253,4 +267,9 @@ export function guardDraftNavigation() {
 
   window.addEventListener("popstate", checkRoute, true);
   window.addEventListener("hashchange", checkRoute, true);
+}
+
+export function setDraftOriginForTests(href: string, index: number) {
+  previousURL = href;
+  draftIndex = index;
 }
