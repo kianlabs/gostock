@@ -29,7 +29,7 @@ export function CatalogScreen({ models = [], search, status, navigation, enterFr
     <AppLayout navigation={navigation} enterFrom={enterFrom} mainClassName="px-5 pt-[max(54px,env(safe-area-inset-top,0px))]">
       <header className="grid grid-cols-[1fr_auto] items-center gap-2">
         <h1 className="text-[clamp(1.5rem,7.8vw,2rem)] leading-tight font-semibold tracking-[-0.025em]">Stok barang</h1>
-        <CatalogAddButton label="Model" link={addModelLink} className="w-[106px] max-[340px]:w-auto" />
+        <CatalogAddButton label="Produk" link={addModelLink} className="w-[106px] max-[340px]:w-auto" />
       </header>
       <CatalogSearch label="Cari nama model" search={search} className="mt-[15px] min-h-[50px]" />
       <div className="mt-2.5">

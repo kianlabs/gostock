@@ -14,15 +14,17 @@ export interface ProductInput {
   name: string;
   price: number;
   photo?: File;
-  initial_motif?: { name: string; variants: MotifVariantInput[] };
+  motifs?: { name: string; variants: MotifVariantInput[]; photo: File }[];
 }
 
-export function productForm({ name, price, photo, initial_motif }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
-  const data = JSON.stringify({ name, price, expected, initial_motif });
-  if (photo) {
+export function productForm({ name, price, photo, motifs }: ProductInput, expected?: Pick<Product, "name" | "price" | "image_url">): Pick<RequestInit, "body" | "headers"> {
+  const initial_motifs = motifs?.map(({ name, variants }) => ({ name, variants }));
+  const data = JSON.stringify({ name, price, expected, initial_motifs });
+  if (photo || motifs) {
     const body = new FormData();
     body.set("data", data);
-    body.set("photo_0", photo);
+    if (motifs) motifs.forEach((item, index) => body.set(`photo_${index}`, item.photo));
+    else if (photo) body.set("photo_0", photo);
     return { body };
   }
   return {
@@ -38,7 +40,7 @@ export async function createProduct(input: ProductInput, key: string): Promise<P
     product = await inventoryRequest<Product>(
       "/api/products",
       { method: "POST", ...form, headers: { ...form.headers, "Idempotency-Key": key } },
-      input.photo ? 90_000 : 15_000,
+      input.motifs || input.photo ? 90_000 : 15_000,
     );
   } catch (error) {
     if (error instanceof InventoryRequestError && (error.status === 400 || error.status === 413)) {
@@ -50,7 +52,7 @@ export async function createProduct(input: ProductInput, key: string): Promise<P
   }
   if (!Number.isSafeInteger(product?.id) || product.id <= 0 ||
     product.name !== input.name || product.price !== input.price || !Array.isArray(product.motifs) ||
-    (input.initial_motif && product.motifs.length !== 1)) {
+    (input.motifs && product.motifs.length !== input.motifs.length)) {
     throw new Error("Invalid create product response");
   }
   return product;

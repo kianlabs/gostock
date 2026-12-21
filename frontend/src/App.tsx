@@ -17,7 +17,7 @@ import { catalogHref, useCatalogNavigation, type CatalogRoute } from "@/lib/cata
 import { toCatalogModel, toMotifDetail, toMotifGallery } from "@/lib/catalog-view-data";
 
 type InventoryDialog =
-  | { kind: "select-model" | "add-motif" | "manage"; route: string }
+  | { kind: "select-model" | "add-motif" | "manage-model" | "manage"; route: string }
   | { kind: "adjust"; route: string; motifId: number; delta: number };
 
 function App() {
@@ -78,7 +78,7 @@ function App() {
   }
 
   const products = catalog.data ?? [];
-  function openDialog(kind: "select-model" | "add-motif" | "manage") {
+  function openDialog(kind: "select-model" | "add-motif" | "manage" | "manage-model") {
     if (href) setDialog({ kind, route: href });
   }
 
@@ -109,7 +109,7 @@ function App() {
 
     if (!status && !products.length) {
       status = { kind: "empty", message: "Mulai dengan nama model, harga dan stok yang sudah dihitung.",
-        action: { label: "Tambah model pertama", onClick: newModel } };
+        action: { label: "Tambah produk pertama", onClick: newModel } };
     }
     if (!status && products.length > 0 && models.length === 0) {
       status = {
@@ -155,7 +155,8 @@ function App() {
   const product = catalog.data?.find(({ id }) => id === route.productId);
   if (!status && !product) status = { kind: "empty", message: "Model tidak ditemukan." };
 
-  if (route.kind === "gallery") {
+  const only = product?.motifs.length === 1 ? product.motifs[0] : undefined;
+  if (route.kind === "gallery" && (route.view || !only)) {
     const galleryRoute = { ...route, view: undefined };
     const gallery = product && toMotifGallery(product);
     if (product && route.view === "edit-model") {
@@ -242,10 +243,13 @@ function App() {
     </>;
   }
 
-  const motif = product?.motifs.find(({ id }) => id === route.motifId);
+  const motifId = route.kind === "detail" ? route.motifId : only!.id;
+  const motif = product?.motifs.find(({ id }) => id === motifId);
   const detail = product && motif ? toMotifDetail(product, motif) : undefined;
-  const parent = product || status?.kind !== "empty" ? { ...route, kind: "gallery", view: undefined } as const : modelRoute;
-  const detailRoute = { ...route, view: undefined };
+  const parent = !only && (product || status?.kind !== "empty") ? { ...route, kind: "gallery", view: undefined } as const : modelRoute;
+  const detailRoute = { ...route, kind: "detail", motifId, view: undefined } as const;
+  const galleryRoute = { ...route, kind: "gallery", view: undefined } as const;
+  const currentRoute = route.kind === "gallery" ? galleryRoute : detailRoute;
   if (product && motif && route.view === "edit-motif") {
     return <MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
       onClose={() => navigate(detailRoute, true)} onSaved={(message) => complete(message, detailRoute)} />;
@@ -255,23 +259,31 @@ function App() {
   }
   return <>
     <MotifDetailScreen
-      key={`${route.productId}/${route.motifId}`}
+      key={`${route.productId}/${motifId}`}
       detail={detail}
       status={status ?? (detail ? undefined : { kind: "empty", message: "Motif tidak ditemukan." })}
       enterFrom={enterFrom}
       backLink={linkTo(parent, true)}
       backLabel={parent.kind === "models" ? "Kembali ke Stok barang" : undefined}
       notice={notice}
-      onStockHistory={motif ? () => navigate({ ...route, view: "history" }) : undefined}
+      onStockHistory={motif ? () => navigate({ ...detailRoute, view: "history" }) : undefined}
       onAdjustStock={motif ? () => openStock(motif.id) : undefined}
+      singleActions={only && motif ? {
+        add: () => navigate({ ...galleryRoute, view: "single" }),
+        restock: () => navigate({ ...galleryRoute, view: "restock" }),
+        manage: () => openDialog("manage-model"),
+      } : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
-      orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${route.motifId}` : undefined}
+      orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
-      onClose={closeDialog} onSaved={(message) => notify(message, detailRoute)} />}
+      onClose={closeDialog} onSaved={(message) => notify(message, currentRoute)} />}
+    {product && activeDialog?.kind === "manage-model" && <InventoryManagementSheet kind="model" name={product.name} path={`/api/products/${product.id}`}
+      onClose={closeDialog} onEdit={() => { closeDialog(); navigate({ ...galleryRoute, view: "edit-model" }); }}
+      onArchived={() => complete("Model berhasil diarsipkan.", modelRoute)} />}
     {product && motif && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="motif" name={motif.name}
       path={`/api/products/${product.id}/motifs/${motif.id}`} onClose={closeDialog}
-      onEdit={() => { closeDialog(); navigate({ ...route, view: "edit-motif" }); }}
+      onEdit={() => { closeDialog(); navigate({ ...detailRoute, view: "edit-motif" }); }}
       onArchived={() => complete("Motif berhasil diarsipkan.", parent)} />}
   </>;
 }

@@ -33,13 +33,14 @@ export interface MotifDetailScreenProps {
   backLabel?: string;
   onStockHistory?: () => void;
   onAdjustStock?: () => void;
+  singleActions?: { add: () => void; restock: () => void; manage: () => void };
   onManageMotif?: () => void;
   notice?: string;
   orderHref?: string;
 }
 
 export function MotifDetailScreen({
-  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, notice, orderHref,
+  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onManageMotif, singleActions, notice, orderHref,
 }: MotifDetailScreenProps) {
   const canAct = !status && !!detail;
   const actions = (
@@ -59,7 +60,7 @@ export function MotifDetailScreen({
     <AppLayout footer={actions} enterFrom={enterFrom} mainClassName="px-5 pt-[max(16px,env(safe-area-inset-top,0px))] pb-[calc(108px+env(safe-area-inset-bottom,0px))]">
       <header className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3.5">
         <CatalogBackButton label={backLabel} link={backLink} />
-        <h1 className="text-[clamp(1.125rem,5.8vw,1.5rem)] leading-tight font-semibold tracking-[-0.025em]">Detail motif</h1>
+        <h1 className="text-[clamp(1.125rem,5.8vw,1.5rem)] leading-tight font-semibold tracking-[-0.025em]">{singleActions ? "Detail produk" : "Detail motif"}</h1>
         <Button variant="ghost" className="h-11 px-0 font-normal text-info" onClick={onStockHistory} disabled={!canAct || !onStockHistory}>
           Riwayat stok
         </Button>
@@ -76,11 +77,11 @@ export function MotifDetailScreen({
             )}
             <div className="mt-3.5 tabular-nums">
               <div className="flex items-center justify-between gap-2">
-                <p className="leading-5 text-muted-foreground wrap-anywhere">{detail.modelName}</p>
+                <p className="leading-5 text-muted-foreground wrap-anywhere">{singleActions ? detail.motifName : detail.modelName}</p>
                 <Button className="h-11 rounded-full text-info" variant="ghost" onClick={onManageMotif}>Kelola motif</Button>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <h2 className="min-w-0 text-2xl leading-[30px] font-semibold tracking-[-0.02em] wrap-anywhere">{detail.motifName}</h2>
+                <h2 className="min-w-0 text-2xl leading-[30px] font-semibold tracking-[-0.02em] wrap-anywhere">{singleActions ? detail.modelName : detail.motifName}</h2>
                 <p className="text-xl leading-[26px] font-semibold tracking-[-0.02em]">{formatRupiah(detail.price)}</p>
               </div>
               <p className={cn("mt-2 leading-5 font-semibold", detail.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(detail.ready)} ready</p>
@@ -88,6 +89,11 @@ export function MotifDetailScreen({
             <div className="mt-[13px]">
               {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran." }} />}
             </div>
+            {singleActions && <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="secondary" className="h-11 rounded-full" onClick={singleActions.restock}>Restock</Button>
+              <Button variant="outline" className="h-11 rounded-full" onClick={singleActions.add}>Tambah motif</Button>
+              <Button variant="ghost" className="h-11 rounded-full text-info" onClick={singleActions.manage}>Kelola model</Button>
+            </div>}
           </>
         ) : <CatalogState status={{ kind: "empty", message: "Detail motif tidak tersedia." }} />}
       </div>

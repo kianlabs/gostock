@@ -1,6 +1,7 @@
 import { useDraftGuard } from "@/lib/use-draft-guard";
-import { inventoryInteger, readMotifDraft, type MotifDraft } from "@/components/inventory/motif-draft";
-import { MotifPoster } from "@/components/inventory/motif-fields";
+import { applySizes, hasRemovedInput, maxPhotosPerBatch, inventoryInteger, readMotifDraft, type MotifDraft } from "@/components/inventory/motif-draft";
+import { MotifMassFill } from "@/components/inventory/motif-mass-fill";
+import { MotifPoster, MotifSizePicker } from "@/components/inventory/motif-fields";
 import { SingleMotifFields } from "@/components/inventory/single-motif-fields";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { formatRupiah } from "./catalog-format";
@@ -33,10 +34,30 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
   const [name, setName] = useState(product?.name ?? "");
   const [price, setPrice] = useState(product ? String(product.price) : "");
   const [photo, setPhoto] = useState<File>();
-  const [includeStock, setIncludeStock] = useState(false);
-  const [motif, setMotif] = useState<MotifDraft>({ id: 0, variants: [], name: "", customSizes: false });
+  const [rows, setRows] = useState<MotifDraft[]>([]);
+  const [photoError, setPhotoError] = useState("");
+  const nextId = useRef(1);
+  const [sheet, setSheet] = useState<"sizes" | "fill">();
   const [review, setReview] = useState<ProductInput>();
-  const initial = readMotifDraft(motif, null);
+  const states = rows.map((row) => readMotifDraft(row, null));
+  const firstSizes = rows[0]?.variants.map(({ size }) => size) ?? [];
+
+  function selectPhotos(files: File[]) {
+    if (!files.length) return;
+    if (product) return setPhoto(files[0]);
+    const bytes = [...rows.map((row) => row.photo?.size ?? 0), ...files.map((file) => file.size)];
+    if (bytes.length > maxPhotosPerBatch || bytes.reduce((sum, value) => sum + value, 0) > 31 * 1024 ** 2) {
+      return setPhotoError("Maksimal 24 foto dengan total 31 MiB.");
+    }
+    if (files.some((file) => !file.size || file.size > 5 * 1024 ** 2 || !["image/jpeg", "image/png"].includes(file.type))) {
+      return setPhotoError("Pilih JPEG atau PNG hingga 5 MiB per foto.");
+    }
+    setPhotoError("");
+    setRows([...rows, ...files.map((photo) => ({
+      id: nextId.current++, photo, name: "", customSizes: false, variants: applySizes([], firstSizes),
+    }))]);
+  }
+
   const [showErrors, setShowErrors] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; price?: string }>({});
   const queryClient = useQueryClient();
@@ -64,7 +85,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
   const uncertain = mutation.isError && !knownFailure;
   const conflict = isInventoryConflict(mutation.error);
   const locked = mutation.isPending || uncertain || conflict;
-  const dirty = !!photo || includeStock || !!motif.name || motif.variants.length > 0 || name !== (baseline?.name ?? "") || price !== String(baseline?.price ?? "");
+  const dirty = !!photo || rows.length > 0 || name !== (baseline?.name ?? "") || price !== String(baseline?.price ?? "");
   const releaseDraft = useDraftGuard(dirty, locked
     ? "Penyimpanan belum terkonfirmasi. Jika keluar, periksa katalog sebelum menyimpan lagi. Tetap keluar?"
     : undefined);
@@ -101,17 +122,15 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     else if (nextErrors.price) priceRef.current?.focus();
     if (!cleanName || amount === undefined) return;
 
-    const input = { name: cleanName, price: amount, photo };
-    if (!includeStock) {
-      if ((motif.name || motif.variants.length) && !window.confirm("Simpan model tanpa isian stok awal tadi?")) return;
-      return save(input);
-    }
-    if (initial.error) {
+    if (product) return save({ name: cleanName, price: amount, photo });
+    if (!rows.length || states.some((state) => state.error)) {
       const form = event.currentTarget;
       requestAnimationFrame(() => form.querySelector('[role="alert"]')?.scrollIntoView({ block: "center" }));
       return;
     }
-    setReview({ ...input, initial_motif: { name: motif.name.trim(), variants: initial.variants } });
+    setReview({ name: cleanName, price: amount, motifs: rows.map((row, index) => ({
+      name: row.name.trim(), photo: row.photo!, variants: states[index].variants,
+    })) });
   }
 
   return (
@@ -131,7 +150,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
             </Button>
           ) : (
             <Button type="submit" form={id} disabled={mutation.isPending} className="h-[52px] w-full rounded-(--radius-action) text-base font-semibold">
-              {mutation.isPending ? "Menyimpan…" : includeStock ? "Periksa stok awal" : "Simpan model"}
+              {mutation.isPending ? "Menyimpan…" : product ? "Simpan model" : "Periksa stok awal"}
             </Button>
           )}
         </div>
@@ -139,7 +158,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     >
       <header className="-ml-1 flex items-center gap-3">
         <CatalogBackButton label="Kembali ke Stok barang" link={mutation.isPending ? undefined : backLink} />
-        <h1 className="text-2xl leading-[31px] font-semibold tracking-[-0.025em]">{product ? "Edit model" : "Tambah model"}</h1>
+        <h1 className="text-2xl leading-[31px] font-semibold tracking-[-0.025em]">{product ? "Edit model" : "Tambah produk"}</h1>
       </header>
       <form id={id} onSubmit={submit} noValidate aria-busy={mutation.isPending} className="mt-6 space-y-5">
         <div>
@@ -162,36 +181,59 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
           {errors.price && <p id={`${id}-price-error`} role="alert" className="mt-2 text-sm text-destructive">{errors.price}</p>}
         </div>
         <label className="block space-y-2 text-muted-foreground">
-          <span>{product?.image_url ? "Ganti foto promosi model" : "Foto promosi model (opsional)"}</span>
-          <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" disabled={locked}
+          <span>{product ? "Ganti foto model" : "Foto produk"}</span>
+          <input type="file" multiple={!product} accept="image/jpeg,image/png,.jpg,.jpeg,.png" disabled={locked}
             className="block min-h-11 w-full truncate text-base file:mr-2 file:min-h-11 file:rounded-full file:bg-secondary file:px-3 file:text-foreground"
-            onChange={(event) => setPhoto(event.currentTarget.files?.[0])} />
-          <span className="block text-xs">JPEG atau PNG, maksimal 5 MiB.</span>
+            onChange={(event) => {
+              selectPhotos(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }} />
+          <span className="block text-xs">{product ? "JPEG atau PNG, maksimal 5 MiB." : "Pilih satu foto per motif. Foto pertama menjadi sampul."}</span>
         </label>
-        {(photo || product?.image_url) && <MotifPoster file={photo} url={product?.image_url} className="aspect-[2/3] w-20" />}
-        {!product && <fieldset disabled={locked} className="space-y-4 border-t pt-3">
-          <label className="flex min-h-11 items-center gap-3">
-            <input type="checkbox" className="size-5 shrink-0 accent-info" checked={includeStock}
-              onChange={(event) => setIncludeStock(event.target.checked)} />
-            <span className="font-semibold">Isi stok awal satu motif</span>
-          </label>
-          {includeStock ? <>
-            <p className="text-sm text-muted-foreground">Pilih satu atau beberapa ukuran. Foto model juga dipakai untuk motif ini.</p>
-            <SingleMotifFields row={motif} onChange={setMotif} price={parsePrice(price) ?? 0}
-              error={showErrors ? initial.error : undefined} />
-          </> : <p className="text-sm text-muted-foreground">
-            Model disimpan tanpa stok. Setelah itu, tambahkan satu atau banyak motif beserta jumlahnya.
-          </p>}
+        {product && <MotifPoster file={photo} url={product.image_url} className="aspect-[2/3] w-20" />}
+        {!product && <fieldset disabled={locked} className="min-w-0 space-y-4">
+          {(photoError || (showErrors && !rows.length)) && <p role="alert" className="text-sm text-destructive">{photoError || "Pilih foto produk terlebih dahulu."}</p>}
+          {rows.length > 1 && <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" className="h-11" onClick={() => setSheet("sizes")}>Ukuran semua foto</Button>
+            <Button type="button" variant="outline" className="h-11" disabled={!rows.some((row) => row.variants.length)} onClick={() => setSheet("fill")}>Isi massal</Button>
+          </div>}
+          {rows.map((row, i) => <section key={row.id} aria-label={`Foto ${i + 1}`} className="space-y-3 border-t pt-3">
+            <div className="flex items-center gap-3">
+              <MotifPoster file={row.photo} className="aspect-[2/3] w-20" />
+              <p className="flex-1 text-sm font-medium">{i ? `Foto ${i + 1}` : "Foto 1 · Sampul"}</p>
+              <Button type="button" variant="ghost" className="h-11 text-destructive" onClick={() => {
+                if ((row.name || row.variants.length) && !window.confirm("Hapus foto beserta isian stoknya?")) return;
+                setRows(rows.filter((item) => item.id !== row.id));
+                setPhotoError("");
+              }}>Hapus</Button>
+            </div>
+            <SingleMotifFields row={row} index={i} price={parsePrice(price) ?? 0} error={showErrors ? states[i].error : undefined}
+              onChange={(next) => setRows(rows.map((item) => item.id === row.id ? next : item))} />
+          </section>)}
         </fieldset>}
       </form>
-      {review?.initial_motif && <InventorySheet title="Periksa stok awal" dismissible={!mutation.isPending} onClose={() => setReview(undefined)}>
-        <p className="wrap-anywhere font-semibold">{review.name} · {review.initial_motif.name || "Nama motif otomatis"}</p>
+      {sheet === "sizes" && <MotifSizePicker title="Ukuran semua foto" sizes={firstSizes} onClose={() => setSheet(undefined)}
+        onSave={(sizes) => {
+          if (rows.some((row) => hasRemovedInput(row, sizes)) && !window.confirm("Hapus isian ukuran yang dilepas?")) return;
+          setRows(rows.map((row) => ({ ...row, variants: applySizes(row.variants, sizes) })));
+          setSheet(undefined);
+        }} />}
+      {sheet === "fill" && <MotifMassFill rows={rows} onClose={() => setSheet(undefined)}
+        onApply={(stock, targets, sizes) => {
+          setRows(rows.map((row) => !targets.includes(row.id) ? row : {
+            ...row, variants: row.variants.map((variant) => sizes.includes(variant.size) ? { ...variant, stock } : variant),
+          }));
+          setSheet(undefined);
+        }} />}
+      {review?.motifs && <InventorySheet title="Periksa stok awal" dismissible={!mutation.isPending} onClose={() => setReview(undefined)}>
+        <p className="wrap-anywhere font-semibold">{review.name}</p>
         <ul className="my-3 divide-y rounded-search bg-background px-3 text-sm">
-          {review.initial_motif.variants.map((variant) => <li key={variant.size} className="py-3 wrap-anywhere">
-            {variant.size} · {variant.stock} pcs · {formatRupiah(variant.price ?? review.price)}
+          {review.motifs.map((item, i) => <li key={i} className="py-3 wrap-anywhere">
+            <p className="font-medium">Foto {i + 1} · {item.name || "Nama otomatis"}</p>
+            {item.variants.map((variant) => <p key={variant.size}>{variant.size} · {variant.stock} pcs · {formatRupiah(variant.price ?? review.price)}</p>)}
           </li>)}
         </ul>
-        <p className="text-sm text-muted-foreground">Pastikan {initial.stock} pcs sudah tiba dan dihitung.</p>
+        <p className="text-sm text-muted-foreground">Pastikan {states.reduce((sum, state) => sum + state.stock, 0)} pcs sudah tiba dan dihitung.</p>
         <Button className="mt-4 h-12 w-full rounded-full" disabled={mutation.isPending} onClick={() => save(review)}>
           {mutation.isPending ? "Menyimpan…" : "Simpan model dan stok"}
         </Button>

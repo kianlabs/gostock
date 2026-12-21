@@ -10,7 +10,7 @@ type RowProps = {
   error?: string;
   price: number;
   onChange: (next: MotifDraft) => void;
-} & ({ mode: "single" } | {
+} & ({ mode: "single"; index?: number } | {
   mode: "summary" | "detail";
   index: number;
   physical: number;
@@ -20,7 +20,7 @@ type RowProps = {
 
 export function MotifCreateRow(props: RowProps) {
   const { row, error, price, mode, onChange } = props;
-  const label = `Motif ${mode === "single" ? 1 : props.index + 1}`;
+  const label = `Motif ${(props.index ?? 0) + 1}`;
   const updateVariant = (variant: VariantDraft, change: Partial<VariantDraft>) => {
     onChange({ ...row, variants: row.variants.map((current) => current === variant ? { ...current, ...change } : current) });
   };

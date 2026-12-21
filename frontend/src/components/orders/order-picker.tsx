@@ -7,7 +7,7 @@ import { StockQuantity } from "@/components/inventory/stock-controls";
 import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { useDraftGuard } from "@/lib/use-draft-guard";
-import type { Motif, Product } from "@/types/product";
+import type { Motif, Product, Variant } from "@/types/product";
 
 export type OrderDraft = Record<number, number>;
 
@@ -23,6 +23,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const [readyOnly, setReadyOnly] = useState(true);
   const [editing, setEditing] = useState<number | undefined>(initialMotif);
   const product = products.find(({ id }) => id === productId) ?? products[0];
+  const only = product?.motifs.length === 1 ? product.motifs[0] : undefined;
   const motifs = product?.motifs.filter((motif) =>
     motif.name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")) &&
     (!readyOnly || motif.variants.some((variant) => variant.available > 0 || selection[variant.id] > 0))) ?? [];
@@ -30,10 +31,17 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const currentVariantIds = new Set(product?.motifs.flatMap((m) => m.variants.map((v) => v.id)) ?? []);
   const otherModelPieces = Object.entries(selection).reduce((sum, [id, qty]) => (qty > 0 && !currentVariantIds.has(Number(id)) ? sum + qty : sum), 0);
 
+  function changeQuantity(variant: Variant, raw: string) {
+    const quantity = Number(raw);
+    if (/^\d*$/.test(raw) && (quantity <= variant.available || quantity < (selection[variant.id] ?? 0))) {
+      onChange({ ...selection, [variant.id]: quantity });
+    }
+  }
+
   function emptySelection() {
     if (!product) return <CatalogState status={{
       kind: "empty", message: "Catat barang yang sudah tiba sebelum membuat pesanan.",
-      action: { label: "Tambah model", onClick: () => { window.location.hash = "/stok/tambah-model"; } },
+      action: { label: "Tambah produk", onClick: () => { window.location.hash = "/stok/tambah-model"; } },
     }} />;
     if (!product.motifs.length) return <CatalogState status={{
       kind: "empty", message: "Belum ada stok awal untuk model ini. Pilih model lain atau isi stok.",
@@ -59,13 +67,32 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     {otherModelPieces > 0 && <p role="status" className="mt-2 rounded-search bg-card px-3 py-2 text-xs text-info">
       {otherModelPieces} pcs sudah dipilih dari model lain.
     </p>}
-    {!!product?.motifs.length && <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
+    {!only && !!product?.motifs.length && <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
       <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
       <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
         {readyOnly ? "Ready saja" : "Semua stok"}
       </Button>
     </div>}
-    {motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+    {only && product ? <div className="mt-4 rounded-motif bg-card p-3">
+      <div className="flex items-center gap-3">
+        <div className="w-20 shrink-0">
+          <CatalogPhoto photo={only.image_url ? { src: only.thumbnail_url || only.image_url, alt: product.name } : undefined} placeholder="Foto produk" className="rounded-photo" />
+        </div>
+        <p className="font-semibold wrap-anywhere">{only.name}</p>
+      </div>
+      <ul className="mt-3 divide-y">
+        {only.variants.map((variant) => {
+          const chosen = selection[variant.id] ?? 0;
+          return <li key={variant.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div><p className="font-semibold">{variant.size}</p>
+              <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · {variant.available} ready</p>
+            </div>
+            <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
+              disabled={!variant.available && !chosen} value={String(chosen)} onChange={(raw) => changeQuantity(variant, raw)} />
+          </li>;
+        })}
+      </ul>
+    </div> : motifs.length ? <ul aria-label="Pilihan barang" className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {motifs.map((item) => {
         const single = item.variants.length === 1 ? item.variants[0] : undefined;
         const ready = item.variants.reduce((sum, variant) => sum + variant.available, 0);
@@ -82,10 +109,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           </div>
           {single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">
             <StockQuantity label={`Jumlah ${item.name} ${single.size}`} min={0} max={single.available} disabled={!ready && !chosen}
-              value={String(chosen)} onChange={(raw) => {
-                const quantity = Number(raw);
-                if (/^\d*$/.test(raw) && (quantity <= single.available || quantity < chosen)) onChange({ ...selection, [single.id]: quantity });
-              }} />
+              value={String(chosen)} onChange={(raw) => changeQuantity(single, raw)} />
           </div> : <Button className="mx-auto mt-1 flex h-11 w-full rounded-search text-xs min-[380px]:w-[calc(100%-24px)]"
             aria-label={`Pilih ukuran ${item.name}`} disabled={!ready && !chosen} onClick={() => setEditing(item.id)}>
             {chosen ? `${chosen} pcs dipilih` : "Pilih ukuran"}
@@ -93,7 +117,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
         </li>;
       })}
     </ul> : <div className="mt-4">{emptySelection()}</div>}
-    {product && motif && <OrderSizes key={motif.id} motif={motif} modelName={product.name} selection={selection}
+    {!only && product && motif && <OrderSizes key={motif.id} motif={motif} modelName={product.name} selection={selection}
       onClose={() => setEditing(undefined)} onSave={(values) => { onChange({ ...selection, ...values }); setEditing(undefined); }} />}
   </>;
 }

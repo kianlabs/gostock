@@ -37,7 +37,7 @@ export function ModelCard({ model, link, eager, onFirstStock }: ModelCardProps) 
             onClick={onFirstStock}>Isi stok awal</Button>
         ) : (
           <>
-            {model.motifCount !== undefined && <p className="text-muted-foreground">{catalogNumber.format(model.motifCount)} motif</p>}
+            {model.motifCount !== undefined && model.motifCount > 1 && <p className="text-muted-foreground">{catalogNumber.format(model.motifCount)} motif</p>}
             {model.ready !== undefined && (
               <p className={model.ready === 0 ? "font-medium text-destructive" : "font-medium text-ready"}>
                 {catalogNumber.format(model.ready)} pcs ready

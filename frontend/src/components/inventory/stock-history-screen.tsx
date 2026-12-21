@@ -56,7 +56,7 @@ export function StockHistoryScreen({ product, motif, backLink }: {
   return (
     <AppLayout mainClassName="pt-[max(16px,env(safe-area-inset-top,0px))]" footer={null}>
       <header className="flex items-center gap-3">
-        <CatalogBackButton label="Kembali ke detail motif" link={backLink} />
+        <CatalogBackButton label={product.motifs.length === 1 ? "Kembali ke detail produk" : "Kembali ke detail motif"} link={backLink} />
         <h1 className="text-2xl font-semibold tracking-tight">Riwayat stok</h1>
       </header>
       <div className="mt-6 px-3">
