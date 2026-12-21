@@ -81,6 +81,12 @@ export interface PreparationRow {
   items: OrderItem[];
 }
 
+export interface OrderGroup {
+  key: string;
+  count: number;
+  quantity: number;
+}
+
 export const ordersKey = ["orders"] as const;
 export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
 export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
@@ -89,7 +95,7 @@ export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium",
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return inventoryRequest<{ orders: Order[]; next: number; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
+  return inventoryRequest<{ orders: Order[]; groups: OrderGroup[]; next: number; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
   return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);

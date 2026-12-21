@@ -59,8 +59,9 @@ export function orderFormError(draft: OrderFormDraft, nowUnix?: number): string 
     return "Batas Keep harus dalam 24 jam ke depan.";
   }
   const fulfillment = wibTimestamp(draft.fulfillment);
+  if (fulfillment === undefined) return "Pilih jadwal ambil atau kirim.";
   if (fulfillment === null) return "Format jadwal penerimaan tidak valid.";
-  if (fulfillment !== undefined && !fulfillmentInRange(fulfillment, now)) {
+  if (!fulfillmentInRange(fulfillment, now)) {
     return "Pilih jadwal penerimaan antara sekarang dan satu tahun ke depan.";
   }
   return undefined;

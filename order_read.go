@@ -33,11 +33,23 @@ type OrderFilter struct {
 	Now                      int64
 }
 
-type OrderPage struct {
-	Orders    []Order `json:"orders"`
-	Next      int     `json:"next"`
-	ServerNow int64   `json:"server_now"`
+type OrderGroup struct {
+	Key      string `json:"key"`
+	Count    int    `json:"count"`
+	Quantity int64  `json:"quantity"`
 }
+
+type OrderPage struct {
+	Orders    []Order      `json:"orders"`
+	Groups    []OrderGroup `json:"groups"`
+	Next      int          `json:"next"`
+	ServerNow int64        `json:"server_now"`
+}
+
+const orderGroupKeySQL = `CASE
+	WHEN o.status IN ('keep','prepared') AND o.fulfillment_at>0 AND o.fulfillment_at<? THEN 'overdue'
+	WHEN o.fulfillment_at=0 THEN 'unscheduled'
+	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
 func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (OrderPage, error) {
 	tests := []string{"1=1"}
@@ -45,9 +57,6 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 	add := func(s string, values ...any) { tests = append(tests, s); args = append(args, values...) }
 	if f.Customer > 0 {
 		add("o.customer_id=?", f.Customer)
-	}
-	if f.Before > 0 {
-		add("o.id<?", f.Before)
 	}
 	if f.Search != "" {
 		raw := strings.TrimPrefix(strings.ToLower(f.Search), "#")
@@ -79,13 +88,46 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 	if f.DayStart > 0 {
 		add("o.created_at>=? AND o.created_at<?", f.DayStart, f.DayEnd)
 	}
-	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(tests, " AND ") + " ORDER BY o.id DESC LIMIT 31"
-	rows, err := r.db.QueryContext(ctx, query, args...)
+
+	// Group totals cover the whole filtered result, not just the current page.
+	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
+		COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id)),0)
+		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
+		` GROUP BY group_key ORDER BY CASE group_key WHEN 'overdue' THEN 0 WHEN 'unscheduled' THEN 2 ELSE 1 END, group_key`
+	groupArgs := append([]any{f.Now}, args...)
+	groupRows, err := r.db.QueryContext(ctx, groupQuery, groupArgs...)
+	if err != nil {
+		return OrderPage{}, fmt.Errorf("list order groups: %w", err)
+	}
+	groups := []OrderGroup{}
+	for groupRows.Next() {
+		var group OrderGroup
+		if err := groupRows.Scan(&group.Key, &group.Count, &group.Quantity); err != nil {
+			groupRows.Close()
+			return OrderPage{}, err
+		}
+		groups = append(groups, group)
+	}
+	if err := groupRows.Err(); err != nil {
+		groupRows.Close()
+		return OrderPage{}, err
+	}
+	if err := groupRows.Close(); err != nil {
+		return OrderPage{}, err
+	}
+
+	pageTests, pageArgs := tests, args
+	if f.Before > 0 {
+		pageTests = append(append([]string{}, tests...), "o.id<?")
+		pageArgs = append(append([]any{}, args...), f.Before)
+	}
+	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(pageTests, " AND ") + " ORDER BY o.id DESC LIMIT 31"
+	rows, err := r.db.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
 	}
 	defer rows.Close()
-	page := OrderPage{Orders: []Order{}, ServerNow: f.Now}
+	page := OrderPage{Orders: []Order{}, Groups: groups, ServerNow: f.Now}
 	for rows.Next() {
 		order, err := scanOrder(rows)
 		if err != nil {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { deliveries, type Delivery } from "@/api/orders";
+import { addWibDays, fulfillmentForDate, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { parseShippingFee, type OrderFormDraft } from "./order-form-data";
@@ -10,7 +11,10 @@ export function OrderInformation({ draft, update, locked, error }: {
   locked: boolean;
   error?: string;
 }) {
-  const [schedule, setSchedule] = useState(!!draft.keep || !!draft.fulfillment);
+  const today = wibDateValue();
+  const tomorrow = addWibDays(today, 1);
+  const selectedDate = draft.fulfillment ? draft.fulfillment.slice(0, 10) : "";
+  const [otherDate, setOtherDate] = useState(() => !!selectedDate && selectedDate !== today && selectedDate !== tomorrow);
   function set<K extends keyof OrderFormDraft>(field: K, value: OrderFormDraft[K]) {
     update({ ...draft, [field]: value });
   }
@@ -55,18 +59,31 @@ export function OrderInformation({ draft, update, locked, error }: {
     <Field label="Dicatat untuk"><select className={fieldClass} value={draft.owner} onChange={(e) => set("owner", e.currentTarget.value as OrderFormDraft["owner"])}>
       <option value="Mama">Mamah</option><option value="Kyan">Kyan</option>
     </select></Field>
-    <label className="flex min-h-11 items-center gap-2 text-sm">
-      <input className="size-4 accent-foreground" type="checkbox" checked={schedule} onChange={(e) => {
-        setSchedule(e.currentTarget.checked);
-        if (!e.currentTarget.checked) update({ ...draft, keep: "", fulfillment: "" });
-      }} /> Atur jadwal (WIB)
-    </label>
-    <div className="app-collapse" data-open={schedule ? "true" : "false"} aria-hidden={!schedule}>
-      <div className="grid gap-2">
-        <Field label="Batas Keep (maks. 24 jam)"><input type="datetime-local" tabIndex={schedule ? 0 : -1} className={fieldClass} value={draft.keep} onChange={(e) => set("keep", e.currentTarget.value)} /></Field>
-        <Field label="Jadwal penerimaan"><input type="datetime-local" tabIndex={schedule ? 0 : -1} className={fieldClass} value={draft.fulfillment} onChange={(e) => set("fulfillment", e.currentTarget.value)} /></Field>
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-xl font-semibold tracking-tight">Jadwal ambil / kirim (WIB)</legend>
+      <p className="text-xs text-muted-foreground">Pilih tanggal secara manual. Batas Keep dihitung terpisah oleh sistem.</p>
+      {[{ date: today, label: "Hari ini" }, { date: tomorrow, label: "Besok" }].map(({ date, label }) =>
+        <label key={date} className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
+          <input type="radio" name="schedule" className="size-4 accent-foreground"
+            checked={!otherDate && selectedDate === date}
+            onChange={() => { setOtherDate(false); set("fulfillment", fulfillmentForDate(date)); }} />
+          <span className="flex flex-wrap gap-x-2"><span className="font-medium">{label}</span><span className="text-muted-foreground">{scheduleDateLabel(date)}</span></span>
+        </label>)}
+      <label className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
+        <input type="radio" name="schedule" className="size-4 accent-foreground" checked={otherDate}
+          onChange={() => { setOtherDate(true); if (!selectedDate) set("fulfillment", ""); }} />
+        Pilih tanggal lain
+      </label>
+      <div className="app-collapse" data-open={otherDate ? "true" : "false"} aria-hidden={!otherDate}>
+        <Field label="Tanggal pengambilan atau pengiriman">
+          <input type="date" min={today} tabIndex={otherDate ? 0 : -1} className={fieldClass} value={otherDate ? selectedDate : ""}
+            onChange={(e) => { const value = e.currentTarget.value; if (value) set("fulfillment", fulfillmentForDate(value)); }} />
+        </Field>
       </div>
-    </div>
+      {selectedDate && <Field label="Batas Keep khusus (opsional, maks. 24 jam)">
+        <input type="datetime-local" className={fieldClass} value={draft.keep} onChange={(e) => set("keep", e.currentTarget.value)} />
+      </Field>}
+    </fieldset>
     <Field label="Catatan pesanan (opsional)"><textarea rows={2} maxLength={500} placeholder="Contoh: titip plastik terpisah" className={fieldClass} value={draft.note} onChange={(e) => set("note", e.currentTarget.value)} /></Field>
     {error && <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">{error}</p>}
   </fieldset>;
