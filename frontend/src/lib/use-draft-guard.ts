@@ -2,7 +2,20 @@ import { useLayoutEffect, useRef } from "react";
 
 const drafts = new Map<symbol, string>();
 let previousURL = "";
-let previousState: unknown;
+let draftIndex = 0;
+let legacyIndex = 0;
+
+// Older browsers lack Navigation API indices. Mark only the active entry,
+// preserving router state, so Back and Forward can be reversed by distance.
+function entryIndex() {
+  const entry = window.navigation?.currentEntry;
+  if (entry) return entry.index;
+  const index = history.state?.draftHistoryIndex;
+  if (typeof index === "number") legacyIndex = index;
+  else history.replaceState({ ...history.state, draftHistoryIndex: ++legacyIndex }, "");
+  return legacyIndex;
+}
+
 const defaultWarning = "Isian belum disimpan. Tinggalkan halaman dan buang isian?";
 
 export function confirmDiscardDraft() {
@@ -24,7 +37,7 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
     if (!dirty) return;
     const id = key.current;
     previousURL = location.href;
-    previousState = history.state;
+    draftIndex = entryIndex();
     drafts.set(id, defaultWarning);
     window.addEventListener("beforeunload", beforeUnload);
     return () => {
@@ -47,15 +60,39 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
 // Install before React subscribes. With reduced motion a router may synchronously
 // unmount the form as soon as it receives the navigation event.
 export function guardDraftNavigation() {
-  function checkRoute(event: Event) {
-    if (!drafts.size || location.href === previousURL) return;
-    if (!confirmDiscardDraft()) {
-      event.stopImmediatePropagation();
-      history.replaceState(previousState, "", previousURL);
-      return;
-    }
+  entryIndex();
+  function allowNavigation() {
+    if (!confirmDiscardDraft()) return false;
     drafts.clear();
     window.removeEventListener("beforeunload", beforeUnload);
+    return true;
+  }
+
+  // Cancel before a new hash can truncate the forward history.
+  window.navigation?.addEventListener("navigate", (event) => {
+    if (!drafts.size || !event.cancelable || !event.destination.sameDocument ||
+        !event.hashChange || event.navigationType === "traverse" ||
+        event.destination.url === previousURL) return;
+    if (!allowNavigation()) event.preventDefault();
+  });
+
+  let rejectedIndex: number | undefined;
+  function checkRoute(event: Event) {
+    const index = entryIndex();
+    // A traversal can emit both popstate and hashchange before go() returns.
+    if (event.type === "hashchange" && index === rejectedIndex) {
+      event.stopImmediatePropagation();
+      rejectedIndex = undefined;
+      return;
+    }
+    rejectedIndex = undefined;
+    if (!drafts.size || location.href === previousURL || allowNavigation()) return;
+    event.stopImmediatePropagation();
+    const distance = draftIndex - index;
+    if (distance) {
+      rejectedIndex = index;
+      history.go(distance);
+    }
   }
 
   window.addEventListener("popstate", checkRoute, true);

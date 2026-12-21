@@ -167,12 +167,16 @@ function OrderSummary({ order }: { order: OrderDetail }) {
   </div>;
 }
 
+function discardAndRun(action: () => void) {
+  if (confirmDiscardDraft()) action();
+}
+
 function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderView & {
   onReview?: () => void;
   onClose: () => void;
   children?: ReactNode;
 }) {
-  return <InventorySheet title="Pesanan berubah" onClose={onClose}>
+  return <InventorySheet title="Pesanan berubah" beforeClose={confirmDiscardDraft} onClose={onClose}>
     <div className="mt-3 grid gap-3">
       {retryLoad ? <CatalogState status={{ kind: "error", message: "Pesanan terbaru gagal dimuat.", onRetry: retryLoad }} /> : <>
         <p role="alert" className="text-sm text-keep">
@@ -189,7 +193,7 @@ function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderVie
         {children}
         {onReview && <Button className={actionClass} onClick={onReview}>Tinjau ulang</Button>}
       </>}
-      <Button className={actionClass} variant="secondary" onClick={onClose}>Kembali ke pesanan</Button>
+      <Button className={actionClass} variant="secondary" onClick={() => discardAndRun(onClose)}>Kembali ke pesanan</Button>
     </div>
   </InventorySheet>;
 }
@@ -232,7 +236,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
         {isPaid ? (
           <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
             <p>Pesanan sudah lunas. Pengurangan barang sebagian belum didukung karena pencatatan pengembalian dana sebagian belum tersedia.</p>
-            <Button type="button" variant="destructive" className={actionClass} onClick={onCancelOrder}>
+            <Button type="button" variant="destructive" className={actionClass} onClick={() => discardAndRun(onCancelOrder)}>
               Batalkan pesanan (dengan refund)
             </Button>
           </div>
@@ -253,7 +257,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
             {emptiesOrder && (
               <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
                 <p>Tidak dapat menghapus seluruh barang dari pesanan. Gunakan Batalkan keep untuk membatalkan pesanan.</p>
-                <Button type="button" variant="destructive" className={actionClass} onClick={onCancelOrder}>
+                <Button type="button" variant="destructive" className={actionClass} onClick={() => discardAndRun(onCancelOrder)}>
                   Batalkan keep pesanan
                 </Button>
               </div>
@@ -271,7 +275,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
         )}
         <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
+          <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
           {!isPaid && (
             <Button type="button" variant="destructive" className={actionClass}
               disabled={mutation.busy || (!mutation.retryOnly && (qtyInvalid || emptiesOrder))}
@@ -370,7 +374,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
         {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
+          <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
           <Button type="button" className={actionClass}
             disabled={mutation.busy || (!mutation.retryOnly && (!!validationError || !changed))}
             onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
@@ -445,7 +449,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         blockedUnpaidComplete ? (
           <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
             <p><strong>Pesanan belum lunas.</strong> Serah terima hanya dapat diselesaikan setelah pembayaran dicatat.</p>
-            <Button type="button" className={actionClass} onClick={() => onSwitchAction("pay")}>
+            <Button type="button" className={actionClass} onClick={() => discardAndRun(() => onSwitchAction("pay"))}>
               Catat pembayaran
             </Button>
           </div>
@@ -459,7 +463,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
       </label>}
       <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" className={actionClass} onClick={onClose} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
+        <Button variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
         {!blockedUnpaidComplete && (
           <Button variant={action === "cancel" ? "destructive" : "default"} className={actionClass}
             disabled={mutation.busy || (needsRefund && !refunded && !mutation.retryOnly)}
