@@ -43,7 +43,11 @@ async function handlePopState() {
     if (!stack.length) history.back();
     return;
   }
-  if (!stack.length) return;
+  if (!stack.length) {
+    // Reconcile a stale flag so the next overlay still gets a sentinel.
+    sentinelActive = false;
+    return;
+  }
   sentinelActive = false;
   const top = stack[stack.length - 1];
   if (top.closing) {
@@ -53,15 +57,25 @@ async function handlePopState() {
     return;
   }
   top.closing = true;
-  let closed: boolean;
+  let closed = false;
   try {
     closed = await top.attemptClose();
+  } catch {
+    // A failed close attempt keeps the overlay and its Back protection.
   } finally {
     top.closing = false;
   }
   if (closed) {
     const index = stack.indexOf(top);
     if (index >= 0) stack.splice(index, 1);
+  }
+  if (!stack.length && history.state?.gostockOverlay && !consuming) {
+    // An interim overlay pushed a sentinel while this close was pending
+    // and has since gone: consume the dead entry instead of leaving
+    // sentinelActive set with an empty stack.
+    consuming = true;
+    history.back();
+    return;
   }
   // Remaining overlays (or a rejected close) still need Back protection.
   ensureSentinel();
@@ -110,7 +124,10 @@ export function useOverlayBack(attemptClose: () => Promise<boolean>, enabled = t
 }
 
 function consumeSentinelIfIdle() {
-  if (stack.length || !sentinelActive) return;
+  // A consume traversal may already be queued while the current entry is
+  // still the sentinel; a second history.back() here would traverse one
+  // entry too far.
+  if (stack.length || !sentinelActive || consuming) return;
   if (history.state?.gostockOverlay) {
     consuming = true;
     history.back();

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { confirmAction } from "./confirm";
+import { confirmAction } from "./confirm.ts";
 
 // Draft registry with ownership: each form owns its entry. Discarding a
 // child sheet's draft must never clear a parent form's protection, so
@@ -27,18 +27,31 @@ function removeBeforeUnloadIfIdle() {
   if (!drafts.size) window.removeEventListener("beforeunload", beforeUnload);
 }
 
-let discardInFlight: Promise<boolean> | undefined;
+let discardInFlight: { targets: Set<symbol>; promise: Promise<boolean> } | undefined;
 
 // Ask once about the given draft entries (all of them when keys is
-// omitted). Concurrent calls share the same confirmation; only entries
-// present when the question was asked are cleared on approval, so a draft
+// omitted). A concurrent call may share the open confirmation only when
+// every draft it targets is already part of that question, so approving
+// a child sheet can never approve discarding a parent draft that was not
+// asked about. Wider or disjoint requests wait for the open dialog, then
+// re-evaluate and ask about whatever targets remain. Only entries present
+// when a question was asked are cleared on approval, so a draft
 // registered while the dialog is open stays protected.
 export function confirmDiscardDraft(keys?: symbol[]): Promise<boolean> {
   const targets = keys ? keys.filter((key) => drafts.has(key)) : [...drafts.keys()];
   if (!targets.length) return Promise.resolve(true);
-  if (discardInFlight) return discardInFlight;
+  if (discardInFlight) {
+    if (targets.every((key) => discardInFlight!.targets.has(key))) {
+      return discardInFlight.promise;
+    }
+    return discardInFlight.promise.then(() => confirmDiscardDraft(keys));
+  }
   const warnings = [...new Set(targets.map((key) => drafts.get(key)!))];
-  discardInFlight = (async () => {
+  const entry: { targets: Set<symbol>; promise: Promise<boolean> } = {
+    targets: new Set(targets),
+    promise: Promise.resolve(false),
+  };
+  entry.promise = (async () => {
     try {
       const approved = await confirmAction(warnings.join("\n"), {
         title: "Buang perubahan?",
@@ -50,10 +63,19 @@ export function confirmDiscardDraft(keys?: symbol[]): Promise<boolean> {
       removeBeforeUnloadIfIdle();
       return true;
     } finally {
-      discardInFlight = undefined;
+      if (discardInFlight === entry) discardInFlight = undefined;
     }
   })();
-  return discardInFlight;
+  discardInFlight = entry;
+  return entry.promise;
+}
+
+export function registerDraft(key: symbol, warning = defaultWarning) {
+  drafts.set(key, warning);
+  return () => {
+    drafts.delete(key);
+    removeBeforeUnloadIfIdle();
+  };
 }
 
 export function hasUnsavedDraft() {
@@ -76,12 +98,9 @@ export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
     const id = key;
     previousURL = location.href;
     draftIndex = entryIndex();
-    drafts.set(id, warning);
+    const unregister = registerDraft(id, warning);
     window.addEventListener("beforeunload", beforeUnload);
-    return () => {
-      drafts.delete(id);
-      removeBeforeUnloadIfIdle();
-    };
+    return unregister;
   }, [dirty, warning, key]);
 
   const release = Object.assign(
@@ -150,6 +169,25 @@ export function guardDraftNavigation() {
   });
 
   let rejectedIndex: number | undefined;
+  // While a rejected traversal is being reversed, the confirmation must
+  // not open yet: its overlay sentinel would be pushed at the traversed
+  // URL and truncate the forward entry the reversal still needs, trapping
+  // Back in a loop. Ask only once the reversal has landed back on the
+  // form entry.
+  let reversing = false;
+  let queuedReversal = 0;
+  let askAfterReversal = false;
+
+  function startAsk() {
+    void askDiscard().then((approved) => {
+      const replay = pendingDistance;
+      pendingDistance = 0;
+      if (!approved || !replay) return;
+      approvedTraversal = true;
+      history.go(-replay);
+    });
+  }
+
   function checkRoute(event: Event) {
     const index = entryIndex();
     // A traversal can emit both popstate and hashchange before go() returns.
@@ -161,6 +199,15 @@ export function guardDraftNavigation() {
     rejectedIndex = undefined;
     if (location.href === previousURL) {
       draftIndex = index;
+      if (reversing) {
+        reversing = false;
+        queuedReversal = 0;
+        rejectedIndex = index;
+        if (askAfterReversal) {
+          askAfterReversal = false;
+          if (!asking) startAsk();
+        }
+      }
       return;
     }
     if (!drafts.size) return;
@@ -172,19 +219,23 @@ export function guardDraftNavigation() {
     const distance = draftIndex - index;
     if (!distance) return;
     // Reverse first so the form stays mounted while the dialog is open.
-    // A second traversal during the confirmation is reversed the same way
-    // and only the latest distance is replayed on approval.
+    // A second traversal before the reversal lands queues only the extra
+    // distance still needed, and only the latest distance is replayed on
+    // approval.
     rejectedIndex = index;
     pendingDistance = distance;
+    if (reversing) {
+      const extra = distance - queuedReversal;
+      if (extra > 0) {
+        queuedReversal = distance;
+        history.go(extra);
+      }
+      return;
+    }
+    reversing = true;
+    queuedReversal = distance;
     history.go(distance);
-    if (asking) return;
-    void askDiscard().then((approved) => {
-      const replay = pendingDistance;
-      pendingDistance = 0;
-      if (!approved || !replay) return;
-      approvedTraversal = true;
-      history.go(-replay);
-    });
+    if (!asking) askAfterReversal = true;
   }
 
   window.addEventListener("popstate", checkRoute, true);

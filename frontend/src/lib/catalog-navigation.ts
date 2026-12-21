@@ -114,7 +114,10 @@ export function useCatalogNavigation() {
   }, [sync]);
 
   function replaceRoute(route: CatalogRoute) {
-    window.history.replaceState(window.history.state, "", catalogHref(route));
+    // Never carry the overlay sentinel marker onto a real route entry.
+    const state = { ...window.history.state };
+    delete state.gostockOverlay;
+    window.history.replaceState(state, "", catalogHref(route));
     sync();
   }
 
@@ -129,6 +132,13 @@ export function useCatalogNavigation() {
     if (!await confirmDiscardDraft()) return;
     if (back) {
       window.history.replaceState(null, "", href);
+    } else if (window.history.state?.gostockOverlay) {
+      // Navigating away while an overlay sentinel is the current entry:
+      // convert the sentinel into the destination entry instead of
+      // pushing past it, which would orphan it mid-history and trap
+      // Forward on the dead sentinel.
+      window.history.replaceState(
+        { catalogParent: current && catalogHref(current) }, "", href);
     } else {
       window.history.pushState({ catalogParent: current && catalogHref(current) }, "", href);
     }

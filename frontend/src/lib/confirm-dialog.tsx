@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { confirmQueue, registerConfirmProvider, settleConfirm } from "./confirm";
+import {
+  confirmQueue, registerConfirmProvider, settleConfirm, type ConfirmRequest,
+} from "./confirm";
 import { useOverlayBack } from "./use-overlay-back";
 
 export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
@@ -27,11 +29,9 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
   }, [current]);
 
   // Browser Back cancels the confirmation (topmost overlay) instead of
-  // closing the sheet underneath it.
-  useOverlayBack(async () => {
-    if (current) settleConfirm(current, false);
-    return true;
-  }, !!current);
+  // closing the sheet underneath it. Registration is per request: when a
+  // queued confirmation becomes current, it must register its own overlay
+  // entry, or Back would target the sheet underneath it.
 
   function answer(value: boolean) {
     if (!current) return;
@@ -42,6 +42,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
 
   return <>
     {children}
+    {current && <ConfirmOverlayEntry key={current.id} request={current} />}
     {current && <dialog ref={dialog} role="alertdialog"
       aria-labelledby={titleId} aria-describedby={descriptionId}
       onCancel={(event) => { event.preventDefault(); answer(false); }}
@@ -59,4 +60,12 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
       </div>
     </dialog>}
   </>;
+}
+
+function ConfirmOverlayEntry({ request }: { request: ConfirmRequest }) {
+  useOverlayBack(async () => {
+    settleConfirm(request, false);
+    return true;
+  });
+  return null;
 }
