@@ -35,10 +35,19 @@ type Motif struct {
 }
 
 type CreateProductRequest struct {
-	Expected     *catalogSnapshot `json:"expected,omitempty"`
-	Name         string           `json:"name"`
-	Price        int              `json:"price"`
-	InitialMotif *MotifInput      `json:"initial_motif,omitempty"`
+	Expected      *catalogSnapshot `json:"expected,omitempty"`
+	Name          string           `json:"name"`
+	Price         int              `json:"price"`
+	InitialMotifs []MotifInput     `json:"initial_motifs,omitempty"`
+	InitialMotif  *MotifInput      `json:"initial_motif,omitempty"`
+}
+
+// Preserve the original single-motif request and its idempotency fingerprint.
+func (input CreateProductRequest) motifs() []MotifInput {
+	if input.InitialMotif != nil {
+		return []MotifInput{*input.InitialMotif}
+	}
+	return input.InitialMotifs
 }
 
 func productHandler(repo *ProductRepository) gin.HandlerFunc {
@@ -71,7 +80,7 @@ func createProductHandler(repo *ProductRepository) gin.HandlerFunc {
 			inventoryError(c, err)
 			return
 		}
-		product, err := repo.CreateProduct(c.Request.Context(), req, photos[0], op)
+		product, err := repo.CreateProduct(c.Request.Context(), req, photos, op)
 		if err != nil {
 			inventoryError(c, err)
 			return

@@ -103,3 +103,52 @@ func TestInventoryModelPosterReuseRequiresCurrentSelection(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM inventory_photos", 2)
 	f.count("SELECT COUNT(*) FROM stock_movements", 2)
 }
+
+func TestInventoryInitialMotifsAtomicBatch(t *testing.T) {
+	f := newInventoryFixture(t)
+	const data = `{"name":"Batch","price":70000,"initial_motifs":[{"variants":[{"size":"M","stock":2}]},{"variants":[{"size":"L","stock":3,"price":82000}]}]}`
+	a, b := testInventoryPoster(t, 55), testInventoryPoster(t, 160)
+	submit := func(status int, files ...[]byte) string {
+		result := f.multipart(http.MethodPost, "/api/products", data, "batch", files...)
+		requireInventoryStatus(t, result, status)
+		return result.Body.String()
+	}
+	submit(400, a)
+	if _, err := f.db.Exec(`CREATE TRIGGER reject_last BEFORE INSERT ON stock_movements WHEN NEW.size='L' BEGIN SELECT RAISE(ABORT,'fail'); END`); err != nil {
+		t.Fatal(err)
+	}
+	submit(500, a, b)
+	for _, table := range []string{"products", "motifs", "inventory_photos", "variants", "stock_movements", "inventory_requests"} {
+		f.count("SELECT COUNT(*) FROM "+table, 0)
+	}
+	if _, err := f.db.Exec("DROP TRIGGER reject_last"); err != nil {
+		t.Fatal(err)
+	}
+	first := submit(201, a, b)
+	if submit(201, a, b) != first {
+		t.Fatal("different retry")
+	}
+	submit(409, b, a)
+	f.count("SELECT COUNT(*) FROM inventory_photos", 2)
+	f.count("SELECT COUNT(*) FROM stock_movements", 2)
+	f.count("SELECT COUNT(*) FROM products p JOIN motifs m ON p.id=m.product_id WHERE p.photo_id=m.photo_id AND m.id=1", 1)
+	f.count("SELECT COUNT(*) FROM variants WHERE size='L' AND stock=3 AND price=82000", 1)
+}
+
+func TestInventoryLegacySoleMotifKeepsCoverWhenAddingSecond(t *testing.T) {
+	f := newInventoryFixture(t)
+	first := f.multipart(http.MethodPost, "/api/products", `{"name":"Legacy","price":70000}`, "cover", testInventoryPoster(t, 75))
+	requireInventoryStatus(t, first, http.StatusCreated)
+	product := decodeInventoryResponse[Product](t, first)
+	path := fmt.Sprintf("/api/products/%d", product.ID)
+	f.createMotif(path, `[{"size":"M","stock":2}]`)
+	original := f.model(path).Motifs[0]
+	if original.ImageURL != "" {
+		t.Fatal("expected a cover-only model")
+	}
+	f.createMotif(path, `[{"size":"XL","stock":1}]`)
+	current := f.model(path).Motifs
+	if len(current) != 2 || current[0].ID != original.ID || current[0].ThumbnailURL != product.ImageURL || current[0].Variants[0] != original.Variants[0] || current[1].ImageURL != "" {
+		t.Fatalf("incorrect transition: %+v", current)
+	}
+}

@@ -90,14 +90,14 @@ func activeMotifPrice(ctx context.Context, tx *sql.Tx, productID, motifID int) (
 	return price, err
 }
 
-func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProductRequest, photo *inventoryPhoto, op inventoryOperation) (Product, error) {
+func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProductRequest, photos map[int]*inventoryPhoto, op inventoryOperation) (Product, error) {
 	product := Product{Name: input.Name, Price: input.Price, Motifs: []Motif{}}
 	err := r.transact(ctx, func(tx *sql.Tx) error {
 		replayed, err := op.replay(ctx, tx, &product)
 		if err != nil || replayed {
 			return err
 		}
-		photoID, err := storePhoto(ctx, tx, photo)
+		photoID, err := storePhoto(ctx, tx, photos[0])
 		if err != nil {
 			return err
 		}
@@ -107,8 +107,14 @@ func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProdu
 		if err != nil {
 			return fmt.Errorf("insert product: %w", err)
 		}
-		if input.InitialMotif != nil {
-			motif, err := createMotif(ctx, tx, product.ID, product.Price, *input.InitialMotif, photoID)
+		for i, initial := range input.motifs() {
+			if i > 0 {
+				photoID, err = storePhoto(ctx, tx, photos[i])
+				if err != nil {
+					return fmt.Errorf("store initial photo %d: %w", i+1, err)
+				}
+			}
+			motif, err := createMotif(ctx, tx, product.ID, product.Price, initial, photoID)
 			if err != nil {
 				return fmt.Errorf("create initial motif: %w", err)
 			}

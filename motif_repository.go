@@ -39,6 +39,17 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 		if err != nil {
 			return err
 		}
+		// A legacy single motif may only have a model cover. Keep that photo
+		// on the original row when it becomes part of a gallery.
+		if modelPhotoID.Valid {
+			_, err = tx.ExecContext(ctx, `UPDATE motifs SET photo_id = ?
+				WHERE product_id = ? AND archived_at IS NULL AND photo_id IS NULL AND image_url = ''
+				AND (SELECT COUNT(*) FROM motifs WHERE product_id = ? AND archived_at IS NULL) = 1`,
+				modelPhotoID, productID, productID)
+			if err != nil {
+				return fmt.Errorf("retain first motif cover: %w", err)
+			}
+		}
 		motifs = make([]Motif, 0, len(inputs))
 		for index, input := range inputs {
 			photoID := modelPhotoID

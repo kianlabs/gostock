@@ -199,7 +199,11 @@ func registerInventoryRoutes(router *gin.Engine, repo *ProductRepository) {
 
 func readProductForm(c *gin.Context) (CreateProductRequest, map[int]*inventoryPhoto, error) {
 	var input CreateProductRequest
-	photos, err := readInventoryForm(c, &input, 1)
+	limit := 1
+	if c.Request.Method == http.MethodPost {
+		limit = maxMotifsPerBatch
+	}
+	photos, err := readInventoryForm(c, &input, limit)
 	if err != nil {
 		return input, nil, err
 	}
@@ -216,18 +220,31 @@ func readProductForm(c *gin.Context) (CreateProductRequest, map[int]*inventoryPh
 	if input.Price > maxInventoryValue {
 		return input, nil, inventoryInputError("Harga dasar melebihi batas.")
 	}
-	if input.InitialMotif != nil {
-		if c.Request.Method != http.MethodPost {
-			return input, nil, inventoryInputError("Motif awal hanya dapat diisi saat membuat model.")
+	if input.InitialMotifs != nil {
+		if input.InitialMotif != nil || len(input.InitialMotifs) == 0 || len(input.InitialMotifs) > maxMotifsPerBatch || len(input.InitialMotifs) != len(photos) {
+			return input, nil, inventoryInputError("Pilih satu foto untuk setiap motif.")
 		}
-		if input.InitialMotif.ModelPhotoURL != "" {
+		for i := range input.InitialMotifs {
+			if photos[i] == nil {
+				return input, nil, inventoryInputError("Urutan foto motif tidak valid.")
+			}
+		}
+	} else if len(photos) > 1 || len(photos) == 1 && photos[0] == nil {
+		return input, nil, inventoryInputError("Foto model tidak valid.")
+	}
+	for i, raw := range input.motifs() {
+		if c.Request.Method != http.MethodPost || raw.ModelPhotoURL != "" {
 			return input, nil, inventoryInputError("Gunakan foto unggahan model baru untuk motif awal.")
 		}
-		motif, err := validateMotif(*input.InitialMotif)
+		motif, err := validateMotif(raw)
 		if err != nil {
-			return input, nil, err
+			return input, nil, fmt.Errorf("Motif %d: %w", i+1, err)
 		}
-		input.InitialMotif = &motif
+		if input.InitialMotif != nil {
+			input.InitialMotif = &motif
+		} else {
+			input.InitialMotifs[i] = motif
+		}
 	}
 	return input, photos, nil
 }
