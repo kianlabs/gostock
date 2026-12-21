@@ -1,4 +1,4 @@
-import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
@@ -184,7 +184,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   }
 
   return <InventorySheet title={variant ? "Edit ukuran" : "Tambah ukuran"}
-    beforeClose={confirmDiscardDraft}
+    beforeClose={releaseDraft.confirmDiscard}
     dismissible={!mutation.isPending} onClose={onClose}>
     <form className="space-y-3" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="space-y-3">

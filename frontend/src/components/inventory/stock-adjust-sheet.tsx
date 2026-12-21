@@ -1,4 +1,4 @@
-import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { productsQueryKey } from "@/api/products";
@@ -74,7 +74,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
   }
 
   return (
-    <InventorySheet title={mode ? modeLabels[mode] : "Atur stok"} onClose={onClose} beforeClose={confirmDiscardDraft} dismissible={!mutation.pending && !mutation.uncertain}>
+    <InventorySheet title={mode ? modeLabels[mode] : "Atur stok"} onClose={onClose} beforeClose={releaseDraft.confirmDiscard} dismissible={!mutation.pending}>
       <form className="mt-7" aria-busy={mutation.pending} onSubmit={(event) => {
         event.preventDefault();
         if (mutation.uncertain) mutation.retry();
@@ -116,7 +116,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
         {reloadError && <p role="alert" className="mt-2 text-sm text-destructive">Stok terbaru gagal dimuat. Coba lagi.</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
         <div className="mt-6 grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending || mutation.uncertain} onClick={() => { void confirmDiscardDraft().then((approved) => { if (approved) onClose(); }); }}>Batal</Button>
+          <Button type="button" variant="secondary" className="h-11 rounded-full" disabled={mutation.pending} onClick={() => { void releaseDraft.confirmDiscard().then((approved) => { if (approved) onClose(); }); }}>Batal</Button>
           {mutation.conflict ? (
             <Button type="button" className="h-11 rounded-full" onClick={(event) => { event.preventDefault(); void reload(); }}>Muat ulang stok</Button>
           ) : (

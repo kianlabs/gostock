@@ -5,7 +5,8 @@ import { isInventoryConflict } from "@/api/inventory";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
 import { ActionBar, actionClass, Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
-import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useDraftGuard } from "@/lib/use-draft-guard";
+import { normalizePhoneInput } from "@/lib/phone";
 
 const emptyCustomer: CustomerInput = { name: "", phone: "", address: "", notes: "" };
 
@@ -54,12 +55,8 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
   const form = <form className="grid gap-4" noValidate onSubmit={(event) => {
     event.preventDefault();
     if (sending.current || changed) return;
-    const digits = draft.phone.replace(/[^0-9]/g, "");
-    const normalized = digits.startsWith("00") ? digits.slice(2)
-      : digits.startsWith("0") ? `62${digits.slice(1)}`
-      : digits.startsWith("8") && !draft.phone.trim().startsWith("+") ? `62${digits}` : digits;
     if (!draft.name.trim()) { setValidationError("Nama pelanggan wajib diisi."); return; }
-    if (!/^[+0-9][0-9 .()-]*$/.test(draft.phone.trim()) || normalized.length < 10 || normalized.length > 15 || normalized.startsWith("620")) {
+    if (!normalizePhoneInput(draft.phone)) {
       setValidationError("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…");
       return;
     }
@@ -86,7 +83,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
   </form>;
   if (!onCancel) return form;
   return <InventorySheet title="Tambah pelanggan" dismissible={!mutation.isPending} onClose={onCancel}
-    beforeClose={confirmDiscardDraft}>
+    beforeClose={releaseDraft.confirmDiscard}>
     <div className="mt-3">{form}</div>
   </InventorySheet>;
 }

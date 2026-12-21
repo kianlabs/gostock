@@ -102,7 +102,9 @@ func withSecurityHeaders(next http.Handler, securePublic bool) http.Handler {
 		headers.Set("X-Content-Type-Options", "nosniff")
 		headers.Set("Referrer-Policy", "no-referrer")
 		if r.TLS != nil || securePublic {
-			headers.Set("Strict-Transport-Security", "max-age=31536000")
+			// Conservative rollout: one day first; raise only after HTTPS
+			// and redirects are verified in production with owner approval.
+			headers.Set("Strict-Transport-Security", "max-age=86400")
 		}
 		next.ServeHTTP(w, r)
 	})

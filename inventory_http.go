@@ -101,7 +101,11 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 			return nil, requestReadError(err)
 		}
 		name := part.FormName()
-		if name == "data" && !hasData && part.FileName() == "" {
+		// Browsers send a Blob part with the default filename "blob"
+		// (FormData.set with a Blob and no filename); an explicit empty
+		// filename is the other shape our frontend may produce. Any
+		// other filename is not the JSON data contract.
+		if name == "data" && !hasData && (part.FileName() == "" || part.FileName() == "blob") {
 			media, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {
 				return nil, unsupportedMediaTypeError{}

@@ -67,7 +67,7 @@ func (f inventoryFixture) multipart(method, path, data, key string, photos ...[]
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreatePart(textproto.MIMEHeader{
-		"Content-Disposition": {`form-data; name="data"`},
+		"Content-Disposition": {`form-data; name="data"; filename="blob"`},
 		"Content-Type":        {"application/json"},
 	})
 	if err != nil {

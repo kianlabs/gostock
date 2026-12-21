@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,6 +211,13 @@ func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredenti
 		// Per-client buckets stop a single source at maxFailures; the
 		// persistent global lock is only a backstop against rotating
 		// sources, so one stranger cannot lock the owner out as easily.
+		// Trade-off: distributed guessing gets 4x attempts per window
+		// before the global lock, in exchange for much weaker lockout
+		// DoS against the owner. The global counter persists in the DB
+		// (survives restart); per-client buckets are in-memory and reset
+		// on restart, which is why the persistent backstop must remain.
+		// This policy only takes effect when the owner explicitly
+		// enables GOSTOCK_TRUST_CLOUDFLARE_IP in production.
 		threshold = a.maxFailures * 4
 	}
 	var blocked int64
@@ -261,21 +269,61 @@ type loginBucket struct {
 
 const maxLoginBuckets = 1024
 
+// overflowBucketKey is shared by new clients when the limiter map is full
+// of still-active buckets. Record, blocked-check, and clear must all
+// resolve through bucketKey so an overflow client is actually throttled.
+const overflowBucketKey = "overflow"
+
 // clientKey identifies the login source for per-client throttling. The
-// Cloudflare header is honored only when explicitly trusted; otherwise the
-// direct peer (the loopback tunnel) is one shared bucket, preserving the
-// previous global behavior.
+// Cloudflare header is honored only when explicitly trusted AND the direct
+// peer is loopback (the Cloudflare Tunnel origin binding): a direct
+// request from any other peer can never spoof its identity through the
+// header. Otherwise the direct peer is the bucket, preserving the
+// previous shared behavior behind the tunnel.
 func (a *adminAuth) clientKey(r *http.Request) string {
-	if a.trustCloudflareIP {
-		if ip, err := netip.ParseAddr(r.Header.Get("CF-Connecting-IP")); err == nil {
-			return ip.String()
+	peer := peerIP(r.RemoteAddr)
+	if a.trustCloudflareIP && peer != nil && peer.IsLoopback() {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil && ip.Zone() == "" {
+			return ip.Unmap().String()
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	if peer != nil {
+		return peer.Unmap().String()
 	}
-	return host
+	return r.RemoteAddr
+}
+
+func peerIP(remoteAddr string) *netip.Addr {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" {
+		return nil
+	}
+	return &ip
+}
+
+// bucketKeyLocked resolves the bucket a client actually uses. Callers hold
+// limiterMu. An existing bucket always wins; a new client joins the shared
+// overflow bucket only when the map is at capacity after pruning.
+func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) string {
+	if _, ok := a.limiter[client]; ok {
+		return client
+	}
+	if len(a.limiter) >= maxLoginBuckets {
+		a.pruneLimiter(now)
+	}
+	if len(a.limiter) >= maxLoginBuckets {
+		return overflowBucketKey
+	}
+	if create {
+		return client
+	}
+	// Not full and no bucket yet: the client is not blocked, but an
+	// overflow block from a previously full map must not leak onto it.
+	return client
 }
 
 func (a *adminAuth) clientBlockedUntil(client string, now time.Time) int64 {
@@ -284,7 +332,8 @@ func (a *adminAuth) clientBlockedUntil(client string, now time.Time) int64 {
 	}
 	a.limiterMu.Lock()
 	defer a.limiterMu.Unlock()
-	if bucket := a.limiter[client]; bucket != nil {
+	key := a.bucketKeyLocked(client, now, false)
+	if bucket := a.limiter[key]; bucket != nil {
 		return bucket.blockedUntil
 	}
 	return 0
@@ -299,19 +348,11 @@ func (a *adminAuth) recordClientFailure(client string, now time.Time) int64 {
 	if a.limiter == nil {
 		a.limiter = make(map[string]*loginBucket)
 	}
-	bucket := a.limiter[client]
+	key := a.bucketKeyLocked(client, now, true)
+	bucket := a.limiter[key]
 	if bucket == nil {
-		if len(a.limiter) >= maxLoginBuckets {
-			a.pruneLimiter(now)
-		}
-		if len(a.limiter) >= maxLoginBuckets {
-			client = "overflow"
-			bucket = a.limiter[client]
-		}
-		if bucket == nil {
-			bucket = &loginBucket{}
-			a.limiter[client] = bucket
-		}
+		bucket = &loginBucket{}
+		a.limiter[key] = bucket
 	}
 	if bucket.firstFailure <= now.Add(-adminFailureWindow).Unix() {
 		bucket.failures = 0
@@ -342,5 +383,8 @@ func (a *adminAuth) clearClientFailures(client string) {
 	}
 	a.limiterMu.Lock()
 	defer a.limiterMu.Unlock()
-	delete(a.limiter, client)
+	// A success must not clear the shared overflow bucket for everyone.
+	if client != overflowBucketKey {
+		delete(a.limiter, client)
+	}
 }

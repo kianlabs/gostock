@@ -6,7 +6,7 @@ import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { StockQuantity } from "@/components/inventory/stock-controls";
 import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
-import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import type { Motif, Product, Variant } from "@/types/product";
 
 export type OrderDraft = Record<number, number>;
@@ -158,12 +158,12 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
 }) {
   const [draft, setDraft] = useState<Record<number, string>>(Object.fromEntries(motif.variants.map(({ id }) => [id, String(selection[id] ?? 0)])));
   const dirty = Object.entries(draft).some(([id, quantity]) => quantity !== String(selection[Number(id)] ?? 0));
-  useDraftGuard(dirty);
+  const draftGuard = useDraftGuard(dirty);
   const quantityFor = (id: number) => draft[id] ?? "0";
   const invalidVariant = motif.variants.find(({ id, available }) => !/^\d+$/.test(quantityFor(id)) || Number(quantityFor(id)) > available);
   const invalid = !!invalidVariant;
   return <InventorySheet title={`${modelName} · ${motif.name}`} onClose={onClose}
-    beforeClose={confirmDiscardDraft}>
+    beforeClose={draftGuard.confirmDiscard}>
     <ul className="mt-4 divide-y divide-border rounded-search bg-secondary px-3">
       {motif.variants.map((variant) => <li key={variant.id} className="flex min-h-[68px] flex-wrap items-center justify-between gap-2 py-2">
         <div>

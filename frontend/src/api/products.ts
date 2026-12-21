@@ -22,7 +22,7 @@ export function productForm({ name, price, photo, motifs }: ProductInput, expect
   const data = JSON.stringify({ name, price, expected, initial_motifs });
   if (photo || motifs) {
     const body = new FormData();
-    body.set("data", new Blob([data], { type: "application/json" }));
+    body.set("data", new Blob([data], { type: "application/json" }), "");
     if (motifs) motifs.forEach((item, index) => body.set(`photo_${index}`, item.photo));
     else if (photo) body.set("photo_0", photo);
     return { body };

@@ -66,7 +66,7 @@ Konfigurasi dibaca dari environment variable:
 | `GOSTOCK_SECURE_COOKIES` | Isi `1` bila diakses lewat HTTPS |
 | `GOSTOCK_TLS_CERT_FILE` | Berkas sertifikat TLS (opsional) |
 | `GOSTOCK_TLS_KEY_FILE` | Berkas kunci TLS (opsional) |
-| `GOSTOCK_TRUST_CLOUDFLARE_IP` | Isi `1` hanya di belakang Cloudflare Tunnel (origin loopback) agar batas percobaan PIN berlaku per alamat IP pengunjung |
+| `GOSTOCK_TRUST_CLOUDFLARE_IP` | Isi `1` hanya di belakang Cloudflare Tunnel (origin loopback) agar batas percobaan PIN berlaku per alamat IP pengunjung. Header IP hanya dipercaya dari peer loopback; permintaan langsung dari peer lain tidak dapat memalsukan identitas. Mengaktifkan opsi ini juga menaikkan ambang kunci global persisten menjadi 4× batas per-IP: tebakan terdistribusi mendapat lebih banyak percobaan per jendela, sebagai gantinya orang asing jauh lebih sulit mengunci pemilik. Aktifkan hanya dengan persetujuan pemilik |
 
 ## Backup
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"mime/multipart"
+	"net/textproto"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -128,8 +130,8 @@ func TestHSTSWhenPublicHTTPS(t *testing.T) {
 	handler := withSecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), true)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
-	if response.Header().Get("Strict-Transport-Security") == "" {
-		t.Fatal("HSTS missing behind HTTPS tunnel")
+	if got := response.Header().Get("Strict-Transport-Security"); got != "max-age=86400" {
+		t.Fatalf("HSTS = %q, want conservative one-day rollout without includeSubDomains/preload", got)
 	}
 }
 
@@ -218,4 +220,84 @@ func TestPerClientLoginBucket(t *testing.T) {
 	if auth.clientKey(request) != "203.0.113.9" {
 		t.Fatal("trusted CF header ignored")
 	}
+}
+
+// CR-03: when the limiter map is full, a new client shares the overflow
+// bucket for recording AND blocked checks, so it is actually throttled.
+func TestLoginLimiterOverflowConsistent(t *testing.T) {
+	auth := &adminAuth{maxFailures: 5, lockout: 15 * time.Minute, limiter: map[string]*loginBucket{}}
+	now := time.Now()
+	for i := 0; i < maxLoginBuckets; i++ {
+		auth.limiter[fmt.Sprintf("login:10.0.%d.%d", i/256, i%256)] = &loginBucket{failures: 1, firstFailure: now.Unix()}
+	}
+	for i := 0; i < 5; i++ {
+		auth.recordClientFailure("login:203.0.113.50", now)
+	}
+	if auth.clientBlockedUntil("login:203.0.113.50", now) <= now.Unix() {
+		t.Fatal("overflow client recorded failures but is not blocked")
+	}
+	if len(auth.limiter) > maxLoginBuckets+1 {
+		t.Fatalf("limiter unbounded: %d buckets", len(auth.limiter))
+	}
+	// A success must not clear the shared overflow bucket for everyone.
+	auth.clearClientFailures("login:203.0.113.50")
+	if auth.clientBlockedUntil("login:203.0.113.51", now) <= now.Unix() {
+		t.Fatal("overflow block cleared by another client's success")
+	}
+	// Pruning removes expired buckets and frees capacity.
+	later := now.Add(31 * time.Minute)
+	auth.recordClientFailure("login:198.51.100.7", later)
+	if _, ok := auth.limiter["login:198.51.100.7"]; !ok {
+		t.Fatal("expired buckets were not pruned for a new client")
+	}
+}
+
+// CR-07: the Cloudflare header is trusted only from a loopback peer.
+func TestClientKeyTrustedProxyBoundary(t *testing.T) {
+	auth := &adminAuth{trustCloudflareIP: true}
+	cases := []struct{ remote, header, want string }{
+		{"127.0.0.1:1234", "203.0.113.9", "203.0.113.9"},
+		{"[::1]:1234", "2001:db8::1", "2001:db8::1"},
+		{"127.0.0.1:1234", "::ffff:203.0.113.9", "203.0.113.9"},
+		{"192.168.1.20:1234", "203.0.113.9", "192.168.1.20"},
+		{"203.0.113.1:1234", "198.51.100.2", "203.0.113.1"},
+		{"127.0.0.1:1234", "", "127.0.0.1"},
+		{"127.0.0.1:1234", "bukan-ip", "127.0.0.1"},
+		{"127.0.0.1:1234", "fe80::1%eth0", "127.0.0.1"},
+	}
+	for _, tc := range cases {
+		request := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+		request.RemoteAddr = tc.remote
+		if tc.header != "" {
+			request.Header.Set("CF-Connecting-IP", tc.header)
+		}
+		if got := auth.clientKey(request); got != tc.want {
+			t.Errorf("clientKey(%s, %q) = %q, want %q", tc.remote, tc.header, got, tc.want)
+		}
+	}
+}
+
+// CR-09: a data part with an unexpected filename is not the JSON contract.
+func TestMultipartDataFilenameContract(t *testing.T) {
+	f := newInventoryFixture(t)
+	// Browser Blob shape (filename="blob") is exercised by every fixture
+	// multipart call; here an arbitrary filename must be rejected.
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="data"; filename="data.json"`},
+		"Content-Type":        {"application/json"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte(`{"name":"X","price":1000}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := sendInventoryRequest(f.router, http.MethodPost, "/api/products", writer.FormDataContentType(), "bad-name", &body)
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+	f.count("SELECT COUNT(*) FROM products", 0)
 }

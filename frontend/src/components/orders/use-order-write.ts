@@ -57,5 +57,5 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
     // The first request may already have committed. Never rebuild it from a refreshed form.
     if (retryOnly && variables) submit(variables);
   }
-  return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: conflict(error), reset: mutation.reset };
+  return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: conflict(error), reset: mutation.reset, confirmDiscard: releaseDraft.confirmDiscard };
 }

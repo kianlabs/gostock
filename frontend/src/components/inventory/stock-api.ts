@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { generateRequestKey, inventoryRequest, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
@@ -63,10 +63,39 @@ function isAmbiguous(error: unknown) {
   return !!error && (!(error instanceof InventoryRequestError) || error.status === 0 || error.status === 408 || error.status >= 500);
 }
 
+type StockPendingRequest = { productId: number; body: string; key: string };
+
+// An ambiguous stock request is persisted (same tab session) so leaving
+// the sheet or reloading cannot strand it: reopening restores the exact
+// body and idempotency key, and retry replays that request instead of
+// creating a duplicate. Cleared only on a definitive outcome.
+const pendingStorageKey = "gostock-stock-pending";
+
+function readPending(productId: number): StockPendingRequest | undefined {
+  try {
+    const raw = sessionStorage.getItem(pendingStorageKey);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as StockPendingRequest;
+    return parsed.productId === productId && parsed.body && parsed.key ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePending(request: StockPendingRequest | undefined) {
+  try {
+    if (request) sessionStorage.setItem(pendingStorageKey, JSON.stringify(request));
+    else sessionStorage.removeItem(pendingStorageKey);
+  } catch {
+    // Storage unavailable: in-memory retry still works for this mount.
+  }
+}
+
 export function useStockMutation(productId: number, onSaved: (count: number) => void) {
   const queryClient = useQueryClient();
   const active = useRef(false);
-  const lastRequest = useRef<{ productId: number; body: string; key: string }>(undefined);
+  const [restored] = useState(() => readPending(productId));
+  const lastRequest = useRef<StockPendingRequest | undefined>(restored);
   const mutation = useMutation({
     retry: false,
     networkMode: "always",
@@ -78,11 +107,15 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
       }),
     onSuccess: () => {
       lastRequest.current = undefined;
+      writePending(undefined);
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       void queryClient.invalidateQueries({ queryKey: stockHistoryKey });
     },
     onError: async (error) => {
-      if (!isAmbiguous(error)) lastRequest.current = undefined;
+      if (!isAmbiguous(error)) {
+        lastRequest.current = undefined;
+        writePending(undefined);
+      }
       if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
     onSettled: () => { active.current = false; },
@@ -92,16 +125,19 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     if (active.current) return;
     active.current = true;
     lastRequest.current = input;
+    writePending(input);
     mutation.mutate(input, { onSuccess: ({ updated }) => onSaved(updated) });
   }
 
   function save(request: StockRequest) {
-    if (!request.changes.length || isAmbiguous(mutation.error)) return;
+    if (!request.changes.length || isAmbiguous(mutation.error) || lastRequest.current) return;
     send({ productId, body: JSON.stringify(request), key: generateRequestKey() });
   }
 
   function retry() {
-    if (lastRequest.current && isAmbiguous(mutation.error)) send(lastRequest.current);
+    // Also covers a request restored after reload, where no mutation
+    // error exists yet in this mount.
+    if (lastRequest.current && (isAmbiguous(mutation.error) || restored)) send(lastRequest.current);
   }
 
   return {
@@ -109,8 +145,10 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     retry,
     pending: mutation.isPending,
     conflict: isInventoryConflict(mutation.error),
-    uncertain: isAmbiguous(mutation.error),
-    error: mutation.error,
+    uncertain: isAmbiguous(mutation.error) || (!!restored && !mutation.isSuccess && !mutation.error),
+    error: mutation.error ?? (restored
+      ? new Error("Hasil penyimpanan sebelumnya belum terkonfirmasi.")
+      : null),
     // Never clear an unconfirmed result: reset would let a fresh key
     // duplicate a request that may already have committed.
     reset: () => { if (!isAmbiguous(mutation.error)) mutation.reset(); },
