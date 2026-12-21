@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,7 +66,14 @@ func (f inventoryFixture) multipart(method, path, data, key string, photos ...[]
 	f.t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	if err := writer.WriteField("data", data); err != nil {
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="data"; filename="blob"`},
+		"Content-Type":        {"application/json"},
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := part.Write([]byte(data)); err != nil {
 		f.t.Fatal(err)
 	}
 	for i, photo := range photos {
@@ -532,7 +540,14 @@ func TestInventoryIncompleteUploadRejectsTheForm(t *testing.T) {
 	f := newInventoryFixture(t)
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	if err := form.WriteField("data", `{"name":"Dahlia","price":71000}`); err != nil {
+	dataPart, err := form.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="data"`},
+		"Content-Type":        {"application/json"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dataPart.Write([]byte(`{"name":"Dahlia","price":71000}`)); err != nil {
 		t.Fatal(err)
 	}
 	file, err := form.CreateFormFile("photo_0", "poster.jpg")

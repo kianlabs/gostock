@@ -61,3 +61,13 @@ export function deleteCatalogEntry(path: string, confirmation: {
     body: JSON.stringify(confirmation),
   }, 15_000);
 }
+
+// A mutation result is uncertain unless the server definitively rejected
+// it. 401/403 can happen on retry after the first attempt already
+// committed (session expired in between), so they must never clear the
+// idempotency key.
+export function isUncertainMutationError(error: unknown): boolean {
+  if (!error) return false;
+  if (!(error instanceof InventoryRequestError)) return true;
+  return ![400, 404, 409, 413, 415].includes(error.status);
+}

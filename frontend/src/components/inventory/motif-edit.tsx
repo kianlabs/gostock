@@ -1,4 +1,4 @@
-import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
@@ -7,6 +7,7 @@ import { isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Motif, Product, Variant } from "@/types/product";
@@ -96,6 +97,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
           disabled={save.isPending} onChange={(event) => setName(event.target.value)} />
       </label>
     </form>
+    <PendingNotice pending={save.isPending} label="Menyimpan perubahan motif…" className="mt-3" />
     {save.isError && <p role="alert" className="mt-3 text-sm text-destructive">{save.error.message}</p>}
 
     <section className="mt-6" aria-labelledby={`${formId}-sizes`}>
@@ -144,7 +146,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
       await saveMotifVariant(product.id, motif.id, {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,
-        ...(variant ? { expected: variant } : { stock: inventoryInteger(stock) }),
+        ...(variant ? { expected: { size: variant.size, price: variant.price, uses_default_price: variant.uses_default_price, stock: variant.stock } } : { stock: inventoryInteger(stock) }),
       }, variant?.id);
     },
     networkMode: "always",
@@ -167,7 +169,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     else if (others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
     else if (others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
       setValidation("All Size harus menjadi satu-satunya ukuran pada motif.");
-    } else if (price.trim() && inventoryInteger(price) === undefined) setValidation("Masukkan harga berupa Rupiah bulat.");
+    } else if (price.trim() && !inventoryInteger(price)) setValidation("Harga jual harus lebih dari Rp0.");
     else if (!variant && inventoryInteger(stock) === undefined) setValidation("Isi stok fisik. Gunakan 0 bila ukuran belum tersedia.");
     else {
       setValidation("");
@@ -184,7 +186,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   }
 
   return <InventorySheet title={variant ? "Edit ukuran" : "Tambah ukuran"}
-    beforeClose={confirmDiscardDraft}
+    beforeClose={releaseDraft.confirmDiscard}
     dismissible={!mutation.isPending} onClose={onClose}>
     <form className="space-y-3" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="space-y-3">
@@ -218,6 +220,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
         <Trash2 aria-hidden="true" />Hapus ukuran
       </Button>}
     </form>
+    <PendingNotice pending={mutation.isPending} label="Menyimpan ukuran…" className="mt-3" />
     {(validation || mutation.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{validation || mutation.error?.message}</p>}
   </InventorySheet>;
 }

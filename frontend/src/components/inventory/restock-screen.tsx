@@ -1,5 +1,5 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -42,7 +42,7 @@ export function RestockScreen({ products, initialProductId, onCreate, onFirstSto
       </header>
       <label className="mt-1 grid gap-0.5 text-sm text-muted-foreground">
         Model produk
-        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => { if (confirmDiscardDraft()) setProductId(Number(event.currentTarget.value)); }} disabled={products.length === 0}>
+        <select className="h-11 w-full rounded-search bg-secondary px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-45" value={product?.id ?? ""} onChange={(event) => { const value = Number(event.currentTarget.value); void confirmDiscardDraft().then((approved) => { if (approved) setProductId(value); }); }} disabled={products.length === 0}>
           {products.length === 0 && <option value="">Belum ada model</option>}
           {products.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
         </select>
@@ -65,12 +65,22 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const [unfilled, setUnfilled] = useState<Set<number>>();
   const [sheet, setSheet] = useState<"fill" | "confirm">();
   const [counted, setCounted] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const formId = useId();
-  const releaseDraft = useDraftGuard(Object.values(draft).some((entry) => entry.value !== "0"));
+  const releaseRef = useRef(() => {});
   const mutation = useStockMutation(product.id, (count) => {
-    releaseDraft();
+    setCompleted(true);
+    setSheet(undefined);
+    releaseRef.current();
     onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
   });
+  const releaseDraft = useDraftGuard(
+    Object.values(draft).some((entry) => entry.value !== "0") || mutation.uncertain,
+    mutation.uncertain
+      ? "Hasil restock belum terkonfirmasi. Jika keluar sekarang, periksa riwayat stok sebelum mengulang. Tetap keluar?"
+      : undefined,
+  );
+  useEffect(() => { releaseRef.current = releaseDraft; }, [releaseDraft]);
   const entries = product.motifs.map((motif) => ({
     motif,
     summary: summarizeStock(motif),
@@ -181,12 +191,13 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
       {sheet === "confirm" && (
         <InventorySheet title="Konfirmasi restock" onClose={closeSheet} dismissible={!mutation.pending} footer={
           mutation.conflict ? <Button type="button" className="h-11 w-full rounded-full" onClick={closeSheet}>Periksa stok terbaru</Button> :
-          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || (!mutation.uncertain && (!counted || invalid || maxReached))}>
+          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || completed || (!mutation.uncertain && (!counted || invalid || maxReached))}>
             {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Terapkan restock"}
           </Button>
         }>
           <form id={formId} className="mt-2 space-y-3" aria-busy={mutation.pending} onSubmit={(event) => {
             event.preventDefault();
+            if (completed) return;
             if (mutation.uncertain) mutation.retry();
             else if (!mutation.conflict && counted && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
           }}>
@@ -203,7 +214,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
               <input type="checkbox" className="size-5 shrink-0 accent-info" checked={counted} onChange={(event) => setCounted(event.currentTarget.checked)} disabled={mutation.pending} />
               Barang masuk sudah saya hitung
             </label>
-            <StockMutationError error={mutation.error} uncertain={mutation.uncertain} />
+            <StockMutationError error={mutation.error} uncertain={mutation.uncertain} pending={mutation.pending} pendingLabel="Menyimpan restock…" />
           </form>
         </InventorySheet>
       )}

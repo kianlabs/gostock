@@ -1,4 +1,4 @@
-import { inventoryRequest } from "./inventory";
+import { inventoryRequest } from "./inventory.ts";
 
 export interface CustomerInput {
   name: string;
@@ -19,14 +19,30 @@ interface CustomerSummary extends Customer {
 
 export const customerKey = ["customers"] as const;
 
+export function toCustomerInput(input: CustomerInput): CustomerInput {
+  return {
+    name: input.name,
+    phone: input.phone,
+    address: input.address,
+    notes: input.notes,
+  };
+}
+
+export function toCustomerPayload(input: CustomerInput, expected?: Customer) {
+  return {
+    ...toCustomerInput(input),
+    ...(expected ? { expected: toCustomerInput(expected) } : {}),
+  };
+}
+
 export function fetchCustomers(q: string, after = 0, signal?: AbortSignal) {
   const params = new URLSearchParams({ q });
   if (after) params.set("after", String(after));
-  return inventoryRequest<{ customers: CustomerSummary[]; next: number }>(`/api/customers?${params}`, { signal });
+  return inventoryRequest<{ customers: CustomerSummary[]; next: number }>(`/api/customers?${params}`, { signal }, 15_000);
 }
 
 export function fetchCustomer(id: number, signal?: AbortSignal) {
-  return inventoryRequest<Customer>(`/api/customers/${id}`, { signal });
+  return inventoryRequest<Customer>(`/api/customers/${id}`, { signal }, 15_000);
 }
 
 export function saveCustomer(input: CustomerInput, expected?: Customer) {
@@ -34,6 +50,6 @@ export function saveCustomer(input: CustomerInput, expected?: Customer) {
   return inventoryRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
     method: id ? "PATCH" : "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...input, expected }),
+    body: JSON.stringify(toCustomerPayload(input, expected)),
   });
 }

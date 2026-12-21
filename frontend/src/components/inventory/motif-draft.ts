@@ -51,7 +51,7 @@ export function readMotifDraft(draft: MotifDraft, batchPrice: number | null) {
     const quantity = inventoryInteger(variant.stock);
     const ownPrice = variant.price.trim() ? inventoryInteger(variant.price) : batchPrice;
     if (quantity === undefined) error ??= `Isi stok fisik ${variant.size}. Gunakan 0 jika ukuran tersebut habis.`;
-    if (ownPrice === undefined) error ??= `Harga ukuran ${variant.size} harus berupa Rupiah bulat.`;
+    if (ownPrice === undefined || (ownPrice !== null && ownPrice <= 0)) error ??= `Harga jual ukuran ${variant.size} harus lebih dari Rp0.`;
     stock += quantity ?? 0;
     variants.push({ size: variant.size, price: ownPrice ?? null, stock: quantity ?? 0 });
   }

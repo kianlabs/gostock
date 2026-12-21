@@ -1,13 +1,15 @@
+import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { generateRequestKey, InventoryRequestError } from "@/api/inventory";
+import { generateRequestKey, isUncertainMutationError } from "@/api/inventory";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { SingleMotifFields } from "./single-motif-fields";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types/product";
@@ -65,7 +67,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
   });
-  const uncertain = save.isError && (!(save.error instanceof InventoryRequestError) || save.error.status === 0 || save.error.status === 408 || save.error.status >= 500);
+  const uncertain = save.isError && isUncertainMutationError(save.error);
   const releaseDraft = useDraftGuard(dirty || uncertain, uncertain
     ? "Penyimpanan motif belum terkonfirmasi. Jika keluar sekarang, periksa katalog sebelum menyimpan ulang. Tetap keluar?"
     : undefined);
@@ -94,9 +96,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     setRows((current) => [...current, ...added]);
   }
 
-  function updateDefaults(selected: string[]) {
+  async function updateDefaults(selected: string[]) {
     if (rows.some((row) => !row.customSizes && hasRemovedInput(row, selected)) &&
-      !window.confirm("Hapus stok dan harga yang sudah diisi untuk ukuran yang dilepas?")) return;
+      !await confirmAction("Hapus stok dan harga yang sudah diisi untuk ukuran yang dilepas?", "Hapus isian")) return;
     setSizes(selected);
     setRows((current) => current.map((row) => row.customSizes ? row : { ...row, variants: applySizes(row.variants, selected) }));
     setSheet(undefined);
@@ -233,28 +235,29 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
             error={state.error} mode={view} onSizes={() => setSheet(row.id)}
             onChange={(next) => setRows((current) => current.map((item) => item.id === row.id ? next : item))}
             onRemove={() => {
-              if (window.confirm(`Hapus foto dan isian motif ${index + 1} dari batch?`)) {
-                setRows((current) => current.filter((item) => item.id !== row.id));
-              }
+              void confirmAction(`Hapus foto dan isian motif ${index + 1} dari batch?`, "Hapus motif").then((approved) => {
+                if (approved) setRows((current) => current.filter((item) => item.id !== row.id));
+              });
             }} />;
         })}
         {bulk && incompleteOnly && complete === rows.length && <p className="text-sm text-muted-foreground">Semua motif sudah lengkap.</p>}
       </div>}
       {showErrors && price === undefined && <p role="alert" className="mt-3 text-sm text-destructive">Masukkan harga berupa Rupiah bulat.</p>}
+      <PendingNotice pending={preview.isPending || save.isPending} label={preview.isPending ? "Memeriksa stok awal…" : "Menyimpan motif…"} className="mt-3" />
       {preview.isError && <p role="alert" className="mt-3 text-sm text-destructive">{preview.error.message}</p>}
 
     </fieldset>
     {sheet === "defaults" && <MotifSizePicker title="Ukuran bawaan" sizes={sizes}
       onClose={() => setSheet(undefined)} onSave={updateDefaults} />}
     {activeRow && <MotifSizePicker title="Atur ukuran" sizes={activeRow.variants.map(({ size }) => size)} onClose={() => setSheet(undefined)}
-      onSave={(selected) => {
-        if (hasRemovedInput(activeRow, selected) && !window.confirm("Hapus isian untuk ukuran yang dilepas?")) return;
+      onSave={async (selected) => {
+        if (hasRemovedInput(activeRow, selected) && !await confirmAction("Hapus isian untuk ukuran yang dilepas?", "Hapus isian")) return;
         setRows((current) => current.map((row) => row.id === activeRow.id
           ? { ...row, customSizes: true, variants: applySizes(row.variants, selected) } : row));
         setSheet(undefined);
       }}
-      onDefaults={activeRow.customSizes && sizes.length ? () => {
-        if (hasRemovedInput(activeRow, sizes) && !window.confirm("Hapus isian untuk ukuran yang dilepas?")) return;
+      onDefaults={activeRow.customSizes && sizes.length ? async () => {
+        if (hasRemovedInput(activeRow, sizes) && !await confirmAction("Hapus isian untuk ukuran yang dilepas?", "Hapus isian")) return;
         setRows((current) => current.map((row) => row.id === activeRow.id
           ? { ...row, customSizes: false, variants: applySizes(row.variants, sizes) } : row));
         setSheet(undefined);
@@ -275,6 +278,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           <p className="text-muted-foreground">{motif.variants.map(({ size, stock, price }) => `${size} · ${stock} pcs · ${formatRupiah(price ?? product.price)}`).join(" / ")}</p>
         </li>)}
       </ul>
+      <PendingNotice pending={save.isPending} label="Menyimpan motif…" className="mt-3" />
       {save.isError && <p className="mt-3 text-sm text-destructive" role="alert">
         {uncertain ? "Penyimpanan belum terkonfirmasi. Coba lagi untuk memeriksa hasil permintaan yang sama." : save.error.message}
       </p>}

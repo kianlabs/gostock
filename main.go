@@ -76,7 +76,7 @@ func healthHandler(db *sql.DB) http.HandlerFunc {
 		var ready bool
 		err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='products')").Scan(&ready)
 		if err != nil || !ready {
-			http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+			http.Error(w, "Basis data belum tersedia.", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -91,15 +91,20 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "web/index.html")
 }
 
-func withSecurityHeaders(next http.Handler) http.Handler {
+// securePublic means browsers reach us over HTTPS (direct TLS or the
+// Cloudflare Tunnel with secure cookies), so HSTS is safe to send even
+// though the loopback origin itself is plain HTTP.
+func withSecurityHeaders(next http.Handler, securePublic bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := w.Header()
 		headers.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		headers.Set("X-Frame-Options", "DENY")
 		headers.Set("X-Content-Type-Options", "nosniff")
 		headers.Set("Referrer-Policy", "no-referrer")
-		if r.TLS != nil {
-			headers.Set("Strict-Transport-Security", "max-age=31536000")
+		if r.TLS != nil || securePublic {
+			// Conservative rollout: one day first; raise only after HTTPS
+			// and redirects are verified in production with owner approval.
+			headers.Set("Strict-Transport-Security", "max-age=86400")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -110,7 +115,7 @@ func serve(ctx context.Context, settings serverSettings, handler http.Handler) e
 	protocols.SetHTTP1(true)
 	server := &http.Server{
 		Addr:              settings.addr,
-		Handler:           withSecurityHeaders(handler),
+		Handler:           withSecurityHeaders(handler, settings.secureCookies),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       75 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -171,6 +176,19 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 	if len(args) == 0 {
 		return runServer(ctx, dataDir)
 	}
+	if len(args) == 3 && args[0] == "pepper" && (args[1] == "backup" || args[1] == "restore") {
+		var err error
+		if args[1] == "backup" {
+			err = backupPepper(dataDir, args[2], input)
+		} else {
+			err = restorePepper(dataDir, args[2], input)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println("Cadangan pepper terenkripsi selesai diproses.")
+		return nil
+	}
 	if len(args) == 2 {
 		switch args[0] {
 		case "backup":
@@ -191,7 +209,7 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 			}
 			if tty, ok := input.(*os.File); ok {
 				if info, err := tty.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-					return errors.New("read PIN privately using the stdin setup procedure in README.md")
+					return errors.New("masukkan PIN melalui stdin sesuai prosedur di README.md")
 				}
 			}
 			db, err := openDatabase(filepath.Join(dataDir, "gostock.db"))
@@ -209,7 +227,7 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 			return nil
 		}
 	}
-	return errors.New("usage: gostock [pin init | pin reset | backup <file> | verify-backup <file>]")
+	return errors.New("penggunaan: gostock [pin init | pin reset | backup <file> | verify-backup <file> | pepper backup <file> | pepper restore <file>]")
 }
 
 func main() {

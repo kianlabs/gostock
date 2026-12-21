@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/confirm";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { applySizes, hasRemovedInput, maxPhotosPerBatch, inventoryInteger, readMotifDraft, type MotifDraft } from "@/components/inventory/motif-draft";
 import { MotifMassFill } from "@/components/inventory/motif-mass-fill";
@@ -8,8 +9,9 @@ import { formatRupiah } from "./catalog-format";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
-import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict } from "@/api/inventory";
+import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import type { Product } from "@/types/product";
@@ -90,7 +92,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
     onSettled: () => { submitting.current = false; },
   });
   const knownFailure = mutation.error instanceof ProductValidationError ||
-    (mutation.error instanceof InventoryRequestError && mutation.error.status >= 400 && mutation.error.status < 500 && mutation.error.status !== 408);
+    (mutation.error instanceof InventoryRequestError && !isUncertainMutationError(mutation.error));
   const uncertain = mutation.isError && !knownFailure;
   const conflict = isInventoryConflict(mutation.error);
   const locked = mutation.isPending || uncertain || conflict;
@@ -216,8 +218,8 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
             <div className="flex items-center gap-3">
               <MotifPoster file={row.photo} className="aspect-[2/3] w-20" />
               <p className="flex-1 text-sm font-medium">{i ? `Foto ${i + 1}` : "Foto 1 · Sampul"}</p>
-              <Button type="button" variant="ghost" className="h-11 text-destructive" onClick={() => {
-                if ((row.name || row.variants.length) && !window.confirm("Hapus foto beserta isian stoknya?")) return;
+              <Button type="button" variant="ghost" className="h-11 text-destructive" onClick={async () => {
+                if ((row.name || row.variants.length) && !await confirmAction("Hapus foto beserta isian stoknya?", "Hapus foto")) return;
                 setRows(rows.filter((item) => item.id !== row.id));
                 setPhotoError("");
               }}>Hapus</Button>
@@ -228,8 +230,8 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
         </fieldset>}
       </form>
       {sheet === "sizes" && <MotifSizePicker title="Ukuran semua foto" sizes={firstSizes} onClose={() => setSheet(undefined)}
-        onSave={(sizes) => {
-          if (rows.some((row) => hasRemovedInput(row, sizes)) && !window.confirm("Hapus isian ukuran yang dilepas?")) return;
+        onSave={async (sizes) => {
+          if (rows.some((row) => hasRemovedInput(row, sizes)) && !await confirmAction("Hapus isian ukuran yang dilepas?", "Hapus isian")) return;
           setRows(rows.map((row) => ({ ...row, variants: applySizes(row.variants, sizes) })));
           setSheet(undefined);
         }} />}
@@ -253,7 +255,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
           {mutation.isPending ? "Menyimpan…" : "Simpan model dan stok"}
         </Button>
       </InventorySheet>}
-      {mutation.isPending && <p role="status" className="sr-only">Menyimpan model…</p>}
+      <PendingNotice pending={mutation.isPending} label="Menyimpan model…" className="mt-4" />
       {mutation.isError && <p role="alert" className="mt-4 rounded-search bg-card p-3 text-sm text-destructive">
         {uncertain ? "Galat server atau koneksi. Penyimpanan belum terkonfirmasi. Periksa katalog atau ulangi permintaan yang sama." : mutation.error.message}
       </p>}

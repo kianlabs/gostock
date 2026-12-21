@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
-import { generateRequestKey, inventoryRequest, InventoryRequestError, isInventoryConflict } from "@/api/inventory";
+import { useRef, useState } from "react";
+import { dashboardKey } from "@/api/dashboard";
+import { generateRequestKey, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -56,17 +57,44 @@ export function fetchStockHistory(productId: number, motifId: number, before: nu
   if (type && type !== "all") params.set("type", type);
   const query = params.toString();
   const path = `/api/products/${productId}/motifs/${motifId}/history`;
-  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal });
+  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal }, 15_000);
 }
 
-function isAmbiguous(error: unknown) {
-  return !!error && (!(error instanceof InventoryRequestError) || error.status === 0 || error.status === 408 || error.status >= 500);
+const isAmbiguous = isUncertainMutationError;
+
+type StockPendingRequest = { productId: number; body: string; key: string };
+
+// An ambiguous stock request is persisted (same tab session) so leaving
+// the sheet or reloading cannot strand it: reopening restores the exact
+// body and idempotency key, and retry replays that request instead of
+// creating a duplicate. Cleared only on a definitive outcome.
+const pendingStorageKey = (productId: number) => `gostock-stock-pending-${productId}`;
+
+function readPending(productId: number): StockPendingRequest | undefined {
+  try {
+    const raw = sessionStorage.getItem(pendingStorageKey(productId));
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as StockPendingRequest;
+    return parsed.productId === productId && parsed.body && parsed.key ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePending(request: StockPendingRequest | undefined, productId: number) {
+  try {
+    if (request) sessionStorage.setItem(pendingStorageKey(productId), JSON.stringify(request));
+    else sessionStorage.removeItem(pendingStorageKey(productId));
+  } catch {
+    // Storage unavailable: in-memory retry still works for this mount.
+  }
 }
 
 export function useStockMutation(productId: number, onSaved: (count: number) => void) {
   const queryClient = useQueryClient();
   const active = useRef(false);
-  const lastRequest = useRef<{ productId: number; body: string; key: string }>(undefined);
+  const [restored, setRestored] = useState(() => readPending(productId));
+  const lastRequest = useRef<StockPendingRequest | undefined>(restored);
   const mutation = useMutation({
     retry: false,
     networkMode: "always",
@@ -78,11 +106,18 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
       }),
     onSuccess: () => {
       lastRequest.current = undefined;
+      setRestored(undefined);
+      writePending(undefined, productId);
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
       void queryClient.invalidateQueries({ queryKey: stockHistoryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
     },
     onError: async (error) => {
-      if (!isAmbiguous(error)) lastRequest.current = undefined;
+      if (!isAmbiguous(error)) {
+        lastRequest.current = undefined;
+        setRestored(undefined);
+        writePending(undefined, productId);
+      }
       if (isInventoryConflict(error)) await queryClient.invalidateQueries({ queryKey: productsQueryKey });
     },
     onSettled: () => { active.current = false; },
@@ -92,16 +127,19 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     if (active.current) return;
     active.current = true;
     lastRequest.current = input;
+    writePending(input, productId);
     mutation.mutate(input, { onSuccess: ({ updated }) => onSaved(updated) });
   }
 
   function save(request: StockRequest) {
-    if (!request.changes.length || isAmbiguous(mutation.error)) return;
+    if (!request.changes.length || isAmbiguous(mutation.error) || lastRequest.current) return;
     send({ productId, body: JSON.stringify(request), key: generateRequestKey() });
   }
 
   function retry() {
-    if (lastRequest.current && isAmbiguous(mutation.error)) send(lastRequest.current);
+    // Also covers a request restored after reload, where no mutation
+    // error exists yet in this mount.
+    if (lastRequest.current && (isAmbiguous(mutation.error) || restored)) send(lastRequest.current);
   }
 
   return {
@@ -109,8 +147,12 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     retry,
     pending: mutation.isPending,
     conflict: isInventoryConflict(mutation.error),
-    uncertain: isAmbiguous(mutation.error),
-    error: mutation.error,
-    reset: mutation.reset,
+    uncertain: isAmbiguous(mutation.error) || (!!restored && !mutation.isSuccess && !mutation.error),
+    error: mutation.error ?? (restored
+      ? new Error("Hasil penyimpanan sebelumnya belum terkonfirmasi.")
+      : null),
+    // Never clear an unconfirmed result: reset would let a fresh key
+    // duplicate a request that may already have committed.
+    reset: () => { if (!isAmbiguous(mutation.error)) mutation.reset(); },
   };
 }

@@ -169,7 +169,7 @@ function OrderSummary({ order }: { order: OrderDetail }) {
 }
 
 function discardAndRun(action: () => void) {
-  if (confirmDiscardDraft()) action();
+  void confirmDiscardDraft().then((approved) => { if (approved) action(); });
 }
 
 function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderView & {
@@ -229,7 +229,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
   const qtyInvalid = parsed === undefined || parsed < 1 || parsed > item.quantity;
   const emptiesOrder = !qtyInvalid && order.quantity - parsed <= 0;
   return (
-    <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
+    <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <p className="text-sm text-muted-foreground">
           {orderItemName(item)} (Ukuran {item.size}) — saat ini {item.quantity} pcs
@@ -274,7 +274,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
             )}
           </>
         )}
-        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan perubahan pesanan…" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
           {!isPaid && (
@@ -334,7 +334,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
   </ReviewOrder>;
 
   return (
-    <InventorySheet title="Edit informasi pesanan" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
+    <InventorySheet title="Edit informasi pesanan" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <fieldset className="grid gap-1.5" disabled={mutation.busy || mutation.retryOnly}>
           <legend className="mb-1 text-sm text-muted-foreground">Pengambilan / Pengiriman</legend>
@@ -373,7 +373,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
           </p>
         )}
         {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
-        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+        <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan informasi pesanan…" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Batal</Button>
           <Button type="button" className={actionClass}
@@ -436,7 +436,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
     cancel: "Batalkan keep pesanan?", add_items: "Tambah barang",
   };
-  return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={confirmDiscardDraft} onClose={onClose}>
+  return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
     <div className="mt-3 grid gap-3">
       <OrderSummary order={order} />
       {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.busy || mutation.retryOnly}
@@ -462,7 +462,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
         Dana {formatRupiah(total)} sudah dikembalikan seluruhnya
       </label>}
-      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Memproses tindakan pesanan…" />
       <div className="grid grid-cols-2 gap-2">
         <Button variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
         {!blockedUnpaidComplete && (

@@ -1,6 +1,7 @@
 import { ArrowLeft, Images, PackagePlus, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
+import { useSlowPending } from "@/lib/use-slow-pending";
 import { cn } from "@/lib/utils";
 
 export interface CatalogSearchProps {
@@ -94,10 +95,12 @@ export function CatalogBatchActions({ onAddMany, onRestockMany, compact }: {
 }
 
 export function CatalogState({ status }: { status: CatalogStatus }) {
+  const slow = useSlowPending(status.kind === "loading");
   if (status.kind === "loading") {
     return (
-      <div role="status" className="space-y-2 rounded-search bg-secondary p-3 text-sm font-medium text-muted-foreground">
+      <div role="status" aria-live="polite" className="space-y-2 rounded-search bg-secondary p-3 text-sm font-medium text-muted-foreground">
         <p>Memuat…</p>
+        {slow && <p className="text-xs font-normal text-keep">Koneksi agak lambat, masih memuat data…</p>}
         <div aria-hidden="true" className="space-y-2 motion-safe:animate-pulse">
           <div className="h-2 w-3/5 rounded-full bg-muted-foreground/25" />
           <div className="h-2 w-2/5 rounded-full bg-muted-foreground/25" />

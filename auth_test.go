@@ -61,6 +61,9 @@ func (f *adminFixture) configure(t *testing.T, pin string, reset bool) {
 
 func authTestRequest(router http.Handler, method, path, body string, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	if cookie != nil {
 		request.AddCookie(cookie)
 	}

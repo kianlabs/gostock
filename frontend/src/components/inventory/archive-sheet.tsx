@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { inventoryRequest } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
+import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import type { Variant } from "@/types/product";
 import { DeleteCatalogSheet } from "./delete-catalog-sheet";
@@ -47,6 +48,7 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
       <p className="mt-2 text-sm text-muted-foreground">
         {kind === "produk" ? "Semua motif harus sudah diarsipkan." : "Stok fisik harus nol. Riwayat stok akan tetap tersimpan."}
       </p>
+      <PendingNotice pending={archive.isPending} label={`Mengarsipkan ${kind}…`} className="mt-3" />
       {archive.error && <p role="alert" className="mt-3 text-sm text-destructive">{archive.error.message}</p>}
       <div className="mt-5 grid grid-cols-2 gap-2">
         <Button variant="secondary" className="h-11 rounded-full" disabled={archive.isPending} onClick={onClose}>Batal</Button>

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { notifyOverlayUrlReplaced } from "./use-overlay-back";
 
 export { cn } from "cn"
 
@@ -11,6 +12,7 @@ export function replaceHashParams(path: string, values: Record<string, string>) 
   const next = `#${path}${query ? `?${query}` : ""}`;
   if (window.location.hash !== next) {
     window.history.replaceState(window.history.state, "", next);
+    notifyOverlayUrlReplaced(window.location.href);
   }
 }
 
@@ -22,7 +24,13 @@ export function useDialogExit(dialog: RefObject<HTMLDialogElement | null>) {
     if (!finish) return;
     const animations = dialog.current?.getAnimations() ?? [];
     let active = true;
-    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+    // Bounded: a paused or never-finishing animation must not trap the
+    // overlay; exit animations here are at most 250ms.
+    const bounded = Promise.race([
+      Promise.allSettled(animations.map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 350)),
+    ]);
+    void bounded.then(() => {
       if (!active) return;
       setFinish(undefined);
       finish();

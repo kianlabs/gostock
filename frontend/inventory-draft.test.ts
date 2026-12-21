@@ -35,3 +35,17 @@ test("All Size is exclusive and dropping a counted size requires a warning", () 
   assert.equal(hasRemovedInput(row, ["jumbo", "S"]), false);
   assert.deepEqual(toggleSize(selected, "XL"), ["XL"]);
 });
+
+test("explicit zero selling price is rejected, empty inherits model price", () => {
+  const zero: MotifDraft = {
+    id: 2, name: "", customSizes: false,
+    variants: [{ size: "M", stock: "1", price: "0" }],
+  };
+  assert.match(readMotifDraft(zero, 71000).error ?? "", /lebih dari Rp0/);
+  const inherited: MotifDraft = {
+    id: 3, name: "", customSizes: false,
+    variants: [{ size: "M", stock: "1", price: "" }],
+  };
+  assert.equal(readMotifDraft(inherited, null).error, undefined);
+  assert.equal(readMotifDraft(inherited, 0).error !== undefined, true);
+});

@@ -33,7 +33,7 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
   });
 
   const { error, variables } = mutation;
-  const rejected = error instanceof InventoryRequestError && [400, 404, 409, 413].includes(error.status);
+  const rejected = error instanceof InventoryRequestError && [400, 404, 409, 413, 415].includes(error.status);
   const retryOnly = !!error && !rejected;
   const uncertain = mutation.isPending || retryOnly;
   const releaseDraft = useDraftGuard(hasDraft || uncertain, uncertain
@@ -57,5 +57,5 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
     // The first request may already have committed. Never rebuild it from a refreshed form.
     if (retryOnly && variables) submit(variables);
   }
-  return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: conflict(error), reset: mutation.reset };
+  return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: conflict(error), reset: () => { if (!retryOnly) mutation.reset(); }, confirmDiscard: releaseDraft.confirmDiscard };
 }

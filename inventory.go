@@ -91,8 +91,8 @@ func normalizeVariant(input VariantInput) (VariantInput, error) {
 	if input.Size == "" || utf8.RuneCountInString(input.Size) > 40 {
 		return input, inventoryInputError("Ukuran wajib diisi, maksimal 40 karakter.")
 	}
-	if input.Price != nil && (*input.Price < 0 || *input.Price > maxInventoryValue) {
-		return input, inventoryInputError("Harga ukuran harus berupa Rupiah bulat yang valid.")
+	if input.Price != nil && (*input.Price <= 0 || *input.Price > maxInventoryValue) {
+		return input, inventoryInputError("Harga jual ukuran harus lebih dari Rp0.")
 	}
 	if input.Stock != nil && (*input.Stock < 0 || *input.Stock > maxInventoryValue) {
 		return input, inventoryInputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
