@@ -1,4 +1,4 @@
-package main
+package database
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 )
 
 // Gunakan tx yang sama untuk mutasi, histori, dan bukti idempotensi lintas domain.
-func (r *ProductRepository) transact(ctx context.Context, work func(*sql.Tx) error) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+func Transact(ctx context.Context, db *sql.DB, work func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inventory transaction: %w", err)
 	}
@@ -24,26 +24,26 @@ func (r *ProductRepository) transact(ctx context.Context, work func(*sql.Tx) err
 	return nil
 }
 
-type inventoryOperation struct {
-	scope       string
-	key         string
-	fingerprint string
+type Operation struct {
+	Scope       string
+	Key         string
+	Fingerprint string
 }
 
-func (op inventoryOperation) replay(ctx context.Context, tx *sql.Tx, result any) (bool, error) {
-	if op.key == "" {
+func (op Operation) Replay(ctx context.Context, tx *sql.Tx, result any) (bool, error) {
+	if op.Key == "" {
 		return false, nil
 	}
 	var fingerprint, response string
 	err := tx.QueryRowContext(ctx, `SELECT fingerprint, response FROM inventory_requests
-		WHERE scope = ? AND key = ?`, op.scope, op.key).Scan(&fingerprint, &response)
+		WHERE scope = ? AND key = ?`, op.Scope, op.Key).Scan(&fingerprint, &response)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("lookup inventory request: %w", err)
-	case fingerprint != op.fingerprint:
-		return false, fmt.Errorf("%w: kunci pengiriman sudah dipakai untuk isian lain", errInventoryConflict)
+	case fingerprint != op.Fingerprint:
+		return false, fmt.Errorf("%w: kunci pengiriman sudah dipakai untuk isian lain", ErrConflict)
 	}
 	if err := json.Unmarshal([]byte(response), result); err != nil {
 		return false, fmt.Errorf("decode inventory response: %w", err)
@@ -51,8 +51,8 @@ func (op inventoryOperation) replay(ctx context.Context, tx *sql.Tx, result any)
 	return true, nil
 }
 
-func (op inventoryOperation) save(ctx context.Context, tx *sql.Tx, result any) error {
-	if op.key == "" {
+func (op Operation) Save(ctx context.Context, tx *sql.Tx, result any) error {
+	if op.Key == "" {
 		return nil
 	}
 	body, err := json.Marshal(result)
@@ -60,9 +60,11 @@ func (op inventoryOperation) save(ctx context.Context, tx *sql.Tx, result any) e
 		return fmt.Errorf("encode inventory response: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO inventory_requests (scope, key, fingerprint, response)
-		VALUES (?, ?, ?, ?)`, op.scope, op.key, op.fingerprint, string(body))
+		VALUES (?, ?, ?, ?)`, op.Scope, op.Key, op.Fingerprint, string(body))
 	if err != nil {
 		return fmt.Errorf("save inventory response: %w", err)
 	}
 	return nil
 }
+
+var ErrConflict = errors.New("stok atau katalog telah berubah")

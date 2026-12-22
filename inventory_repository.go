@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func (r *ProductRepository) FindProduct(ctx context.Context, id int) (Product, error) {
@@ -30,10 +32,10 @@ func activeMotifPrice(ctx context.Context, tx *sql.Tx, productID, motifID int) (
 	return price, err
 }
 
-func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProductRequest, photos map[int]*inventoryPhoto, op inventoryOperation) (Product, error) {
+func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProductRequest, photos map[int]*inventoryPhoto, op database.Operation) (Product, error) {
 	product := Product{Name: input.Name, Price: input.Price, Motifs: []Motif{}}
-	err := r.transact(ctx, func(tx *sql.Tx) error {
-		replayed, err := op.replay(ctx, tx, &product)
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &product)
 		if err != nil {
 			return err
 		}
@@ -69,13 +71,13 @@ func (r *ProductRepository) CreateProduct(ctx context.Context, input CreateProdu
 			}
 			product.Motifs = append(product.Motifs, motif)
 		}
-		return op.save(ctx, tx, product)
+		return op.Save(ctx, tx, product)
 	})
 	return product, err
 }
 
 func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input CreateProductRequest, photo *inventoryPhoto) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		var previous sql.NullString
 		var current catalogSnapshot
 		err := tx.QueryRowContext(ctx, "SELECT name, price, photo_id FROM products WHERE id = ? AND archived_at IS NULL", id).
@@ -85,7 +87,7 @@ func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input Cre
 		}
 		current.ImageURL = thumbnailURL(previous)
 		if input.Expected != nil && *input.Expected != current {
-			return fmt.Errorf("%w: periksa kembali nama, harga dan foto model", errInventoryConflict)
+			return fmt.Errorf("%w: periksa kembali nama, harga dan foto model", database.ErrConflict)
 		}
 		photoID, err := storePhoto(ctx, tx, photo)
 		if err != nil {
@@ -101,7 +103,7 @@ func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input Cre
 }
 
 func (r *ProductRepository) ArchiveProduct(ctx context.Context, id int) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		if _, err := activeProductPrice(ctx, tx, id); err != nil {
 			return err
 		}
@@ -111,7 +113,7 @@ func (r *ProductRepository) ArchiveProduct(ctx context.Context, id int) error {
 			return err
 		}
 		if hasMotifs {
-			return fmt.Errorf("%w: arsipkan motif aktif terlebih dahulu", errInventoryConflict)
+			return fmt.Errorf("%w: arsipkan motif aktif terlebih dahulu", database.ErrConflict)
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE products SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", id)
 		return err

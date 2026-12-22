@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 type deletionTarget struct {
@@ -61,10 +62,10 @@ func (h inventoryHTTP) deletePermanently(c *gin.Context) {
 	sendInventoryNoContent(c, err)
 }
 
-func (r *ProductRepository) deleteCatalogEntry(ctx context.Context, target deletionTarget, expected deletionConfirmation, op inventoryOperation) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+func (r *ProductRepository) deleteCatalogEntry(ctx context.Context, target deletionTarget, expected deletionConfirmation, op database.Operation) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		var receipt struct{}
-		replayed, err := op.replay(ctx, tx, &receipt)
+		replayed, err := op.Replay(ctx, tx, &receipt)
 		if err != nil || replayed {
 			return err
 		}
@@ -96,12 +97,12 @@ func (r *ProductRepository) deleteCatalogEntry(ctx context.Context, target delet
 
 		slices.SortFunc(expected.Variants, func(a, b deletionVariant) int { return cmp.Compare(a.ID, b.ID) })
 		if expected.Name != name || !slices.Equal(expected.Variants, current) {
-			return fmt.Errorf("%w: nama, ukuran, atau stok berubah. Tutup dan tinjau data terbaru sebelum menghapus", errInventoryConflict)
+			return fmt.Errorf("%w: nama, ukuran, atau stok berubah. Tutup dan tinjau data terbaru sebelum menghapus", database.ErrConflict)
 		}
 		if err := removeCatalogRows(ctx, tx, target, where, args, modelPhoto); err != nil {
 			return err
 		}
-		return op.save(ctx, tx, receipt)
+		return op.Save(ctx, tx, receipt)
 	})
 }
 
@@ -136,10 +137,10 @@ func readDeletionVariants(ctx context.Context, tx *sql.Tx, where string, args []
 			return nil, err
 		}
 		if reserved != 0 || ordered {
-			return nil, fmt.Errorf("%w: barang memiliki Keep atau riwayat pesanan. Gunakan arsip sesuai aturan stok", errInventoryConflict)
+			return nil, fmt.Errorf("%w: barang memiliki Keep atau riwayat pesanan. Gunakan arsip sesuai aturan stok", database.ErrConflict)
 		}
 		if !active && v.Stock != 0 {
-			return nil, fmt.Errorf("%w: periksa stok pada motif arsip sebelum menghapus produk", errInventoryConflict)
+			return nil, fmt.Errorf("%w: periksa stok pada motif arsip sebelum menghapus produk", database.ErrConflict)
 		}
 		if active {
 			variants = append(variants, v)
@@ -244,7 +245,7 @@ func requireReplayTargets(ctx context.Context, tx *sql.Tx, table string, ids []i
 		return err
 	}
 	if present != len(ids) {
-		return fmt.Errorf("%w: barang pada permintaan sebelumnya telah dihapus. Muat ulang katalog", errInventoryConflict)
+		return fmt.Errorf("%w: barang pada permintaan sebelumnya telah dihapus. Muat ulang katalog", database.ErrConflict)
 	}
 	return nil
 }

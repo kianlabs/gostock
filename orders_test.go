@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func mvpOrderInput(customer int, selections ...OrderSelection) OrderInput {
@@ -502,19 +504,19 @@ func TestOrderSameSecondEdits(t *testing.T) {
 	c := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
 	repo := NewProductRepository(f.db)
 	now := time.Date(2026, 12, 20, 14, 59, 42, 0, warehouseTime)
-	order, err := repo.createOrder(t.Context(), mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), inventoryOperation{}, now)
+	order, err := repo.createOrder(t.Context(), mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}), database.Operation{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	snapshot := mvpOrderDetail(t, f, order.ID)
 	edit := func(note string) error {
-		_, err := repo.changeOrder(t.Context(), order.ID, OrderAction{Action: "edit_info", Notes: &note, ExpectedRevision: snapshot.Revision}, inventoryOperation{}, now)
+		_, err := repo.changeOrder(t.Context(), order.ID, OrderAction{Action: "edit_info", Notes: &note, ExpectedRevision: snapshot.Revision}, database.Operation{}, now)
 		return err
 	}
 	if err := edit("pertama"); err != nil {
 		t.Fatal(err)
 	}
-	if err := edit("kedua"); !errors.Is(err, errInventoryConflict) {
+	if err := edit("kedua"); !errors.Is(err, database.ErrConflict) {
 		t.Fatalf("stale same-second edit: got %v, want conflict", err)
 	}
 	saved := mvpOrderDetail(t, f, order.ID)
@@ -664,12 +666,12 @@ func TestOrderConfirmedTotalsRollback(t *testing.T) {
 }
 
 func TestOrderRevisionMigrationAndPastSchedule(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "v5.db"))
+	db, err := database.Open(filepath.Join(t.TempDir(), "v5.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, s := range []string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema} {
+	for _, s := range database.Migrations[:5] {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatal(err)
 		}
@@ -686,7 +688,7 @@ func TestOrderRevisionMigrationAndPastSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := migrateDatabase(db); err != nil {
+		if err := database.Migrate(db); err != nil {
 			t.Fatal(err)
 		}
 	}

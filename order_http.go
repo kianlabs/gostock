@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func registerOrderRoutes(router *gin.Engine, repo *ProductRepository) {
@@ -68,9 +69,9 @@ func (h orderHTTP) detail(c *gin.Context) {
 	orderJSON(c, http.StatusOK, detail, err)
 }
 
-func orderOperation(c *gin.Context, scope string, data any) (inventoryOperation, error) {
+func orderOperation(c *gin.Context, scope string, data any) (database.Operation, error) {
 	if c.GetHeader("Idempotency-Key") == "" {
-		return inventoryOperation{}, inventoryInputError("Kunci pengiriman pesanan wajib diisi.")
+		return database.Operation{}, inventoryInputError("Kunci pengiriman pesanan wajib diisi.")
 	}
 	return requestOperation(c, scope, data, nil)
 }

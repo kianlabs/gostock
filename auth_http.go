@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 type adminSession struct {
@@ -216,7 +217,7 @@ func (a *adminAuth) login(c *gin.Context) {
 }
 
 func (a *adminAuth) createSession(ctx context.Context, revision int64, digest, previous [sha256.Size]byte, now, expires time.Time) error {
-	return a.repo.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
 		var stored int64
 		err := tx.QueryRowContext(ctx, `UPDATE admin_auth SET failures=0,first_failure_at=0,blocked_until=0
 			WHERE id=1 AND revision=? AND blocked_until<=? RETURNING revision`, revision, now.Unix()).Scan(&stored)
@@ -276,7 +277,7 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 		return
 	}
 	salt, hash := newPINHash(input.Next, a.pepper)
-	err = a.repo.transact(ctx, func(tx *sql.Tx) error {
+	err = database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
 		var valid bool
 		now := a.now()
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_sessions

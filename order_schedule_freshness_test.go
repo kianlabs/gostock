@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func TestOrderScheduleRejectsExpiredWIBDateWithControlledClock(t *testing.T) {
@@ -108,7 +110,7 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	input.KeepUntil = beforeMidnight.Add(time.Hour).Unix()
 	input.FulfillmentAt = time.Date(2026, 12, 31, 23, 59, 0, 0, warehouseTime).Unix()
 	repo := NewProductRepository(f.db)
-	op := inventoryOperation{scope: "orders:create", key: "retry-after-midnight", fingerprint: "same-body"}
+	op := database.Operation{Scope: "orders:create", Key: "retry-after-midnight", Fingerprint: "same-body"}
 	first, err := repo.createOrder(t.Context(), input, op, beforeMidnight)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +131,7 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 		t.Fatalf("orders=%d reserved=%d, want 1 and 2 (no duplicate, no oversell)", orders, reserved)
 	}
 	// Jika belum tersimpan, jadwal kedaluwarsa ditolak agar formulir terbuka kembali.
-	fresh := inventoryOperation{scope: "orders:create", key: "never-committed", fingerprint: "same-body"}
+	fresh := database.Operation{Scope: "orders:create", Key: "never-committed", Fingerprint: "same-body"}
 	if _, err := repo.createOrder(t.Context(), input, fresh, afterMidnight); err == nil {
 		t.Fatal("uncommitted expired schedule was accepted")
 	}

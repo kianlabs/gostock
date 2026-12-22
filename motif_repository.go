@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const motifDefaultsQuery = "SELECT price, photo_id FROM products WHERE id = ? AND archived_at IS NULL"
@@ -25,16 +27,16 @@ func readMotifDefaults(row *sql.Row, inputs []MotifInput) (int, sql.NullString, 
 	}
 	for i, input := range inputs {
 		if input.ModelPhotoURL != "" && input.ModelPhotoURL != thumbnailURL(photoID) {
-			return 0, sql.NullString{}, fmt.Errorf("%w: periksa kembali foto model untuk motif %d", errInventoryConflict, i+1)
+			return 0, sql.NullString{}, fmt.Errorf("%w: periksa kembali foto model untuk motif %d", database.ErrConflict, i+1)
 		}
 	}
 	return price, photoID, nil
 }
 
-func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inputs []MotifInput, photos map[int]*inventoryPhoto, op inventoryOperation) ([]Motif, error) {
+func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inputs []MotifInput, photos map[int]*inventoryPhoto, op database.Operation) ([]Motif, error) {
 	var motifs []Motif
-	err := r.transact(ctx, func(tx *sql.Tx) error {
-		replayed, err := op.replay(ctx, tx, &motifs)
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &motifs)
 		if err != nil {
 			return err
 		}
@@ -73,7 +75,7 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 			}
 			motifs = append(motifs, motif)
 		}
-		return op.save(ctx, tx, motifs)
+		return op.Save(ctx, tx, motifs)
 	})
 	return motifs, err
 }
@@ -130,7 +132,7 @@ func requireAvailableMotifName(ctx context.Context, tx *sql.Tx, productID, motif
 		return err
 	}
 	if used != 0 {
-		return fmt.Errorf("%w: nama motif otomatis sudah digunakan pada model ini", errInventoryConflict)
+		return fmt.Errorf("%w: nama motif otomatis sudah digunakan pada model ini", database.ErrConflict)
 	}
 	if motifID != 0 {
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM motifs WHERE id=? AND name=?)", motifID, name).Scan(&unchanged); err != nil {
@@ -149,14 +151,14 @@ func requireAvailableMotifName(ctx context.Context, tx *sql.Tx, productID, motif
 		return err
 	}
 	if allocated != 0 {
-		return fmt.Errorf("%w: nomor motif sudah dialokasikan pada model ini", errInventoryConflict)
+		return fmt.Errorf("%w: nomor motif sudah dialokasikan pada model ini", database.ErrConflict)
 	}
 	var last sql.NullInt64
 	if err := tx.QueryRowContext(ctx, "SELECT last_number FROM product_motif_sequences WHERE product_id=?", productID).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if last.Valid && last.Int64 >= int64(number) {
-		return fmt.Errorf("%w: nomor motif sudah dialokasikan pada model ini", errInventoryConflict)
+		return fmt.Errorf("%w: nomor motif sudah dialokasikan pada model ini", database.ErrConflict)
 	}
 	return nil
 }
@@ -197,7 +199,7 @@ func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, i
 }
 
 func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID int, name string, photo *inventoryPhoto, expected *catalogSnapshot) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
 			return err
 		}
@@ -209,7 +211,7 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 			return err
 		}
 		if expected != nil && *expected != current {
-			return fmt.Errorf("%w: periksa kembali nama dan foto motif", errInventoryConflict)
+			return fmt.Errorf("%w: periksa kembali nama dan foto motif", database.ErrConflict)
 		}
 		photoID, err := storePhoto(ctx, tx, photo)
 		if err != nil {
@@ -239,7 +241,7 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 }
 
 func (r *ProductRepository) ArchiveMotif(ctx context.Context, productID, motifID int) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
 			return err
 		}
@@ -249,7 +251,7 @@ func (r *ProductRepository) ArchiveMotif(ctx context.Context, productID, motifID
 			return err
 		}
 		if hasStock {
-			return fmt.Errorf("%w: arsip hanya untuk motif dengan stok fisik nol", errInventoryConflict)
+			return fmt.Errorf("%w: arsip hanya untuk motif dengan stok fisik nol", database.ErrConflict)
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE motifs SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", motifID)
 		return err
@@ -300,7 +302,7 @@ func siblingSizes(ctx context.Context, tx *sql.Tx, motifID, exceptID int) ([]str
 
 func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID, variantID int, input VariantInput) (Variant, error) {
 	var variant Variant
-	err := r.transact(ctx, func(tx *sql.Tx) error {
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		defaultPrice, err := activeMotifPrice(ctx, tx, productID, motifID)
 		if err != nil {
 			return err
@@ -324,15 +326,15 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 		}
 		if expected := input.Expected; expected != nil && (current.Size != expected.Size ||
 			current.Price != expected.Price || current.UsesDefaultPrice != expected.UsesDefaultPrice) {
-			return fmt.Errorf("%w: periksa kembali ukuran dan harga", errInventoryConflict)
+			return fmt.Errorf("%w: periksa kembali ukuran dan harga", database.ErrConflict)
 		}
 		if current.Size != input.Size {
 			if current.Reserved > 0 {
-				return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", errInventoryConflict)
+				return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", database.ErrConflict)
 			}
 			// Penggantian nama juga mengubah label stok yang baru dihitung admin lain.
 			if expected := input.Expected; expected != nil && expected.Stock != nil && *expected.Stock != current.Stock {
-				return fmt.Errorf("%w: periksa stok fisik sebelum mengganti ukuran", errInventoryConflict)
+				return fmt.Errorf("%w: periksa stok fisik sebelum mengganti ukuran", database.ErrConflict)
 			}
 		}
 		variant.ID, variant.Size, variant.Price = variantID, input.Size, defaultPrice
@@ -350,7 +352,7 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 }
 
 func (r *ProductRepository) DeleteVariant(ctx context.Context, productID, motifID, variantID int, expectedSize string) error {
-	return r.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
 			return err
 		}
@@ -363,17 +365,17 @@ func (r *ProductRepository) DeleteVariant(ctx context.Context, productID, motifI
 			return err
 		}
 		if expectedSize != "" && expectedSize != size {
-			return fmt.Errorf("%w: periksa kembali ukuran sebelum menghapus", errInventoryConflict)
+			return fmt.Errorf("%w: periksa kembali ukuran sebelum menghapus", database.ErrConflict)
 		}
 		if stock != 0 || hasHistory {
-			return fmt.Errorf("%w: ukuran dengan stok atau riwayat tidak dapat dihapus", errInventoryConflict)
+			return fmt.Errorf("%w: ukuran dengan stok atau riwayat tidak dapat dihapus", database.ErrConflict)
 		}
 		sizes, err := siblingSizes(ctx, tx, motifID, variantID)
 		if err != nil {
 			return err
 		}
 		if len(sizes) == 0 {
-			return fmt.Errorf("%w: motif harus memiliki minimal satu ukuran", errInventoryConflict)
+			return fmt.Errorf("%w: motif harus memiliki minimal satu ukuran", database.ErrConflict)
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM variants WHERE id = ?", variantID)
 		return err

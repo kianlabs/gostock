@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
-func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, op inventoryOperation, now time.Time) (OrderReceipt, error) {
+func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
-	err := r.transact(ctx, func(tx *sql.Tx) error {
-		replayed, err := op.replay(ctx, tx, &receipt)
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &receipt)
 		if err != nil || replayed {
 			return err
 		}
@@ -51,7 +53,7 @@ func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, o
 				return err
 			}
 		}
-		return op.save(ctx, tx, receipt)
+		return op.Save(ctx, tx, receipt)
 	})
 	return receipt, err
 }
@@ -124,10 +126,10 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 	return err
 }
 
-func (r *ProductRepository) changeOrder(ctx context.Context, id int, action OrderAction, op inventoryOperation, now time.Time) (OrderReceipt, error) {
+func (r *ProductRepository) changeOrder(ctx context.Context, id int, action OrderAction, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
-	err := r.transact(ctx, func(tx *sql.Tx) error {
-		replayed, err := op.replay(ctx, tx, &receipt)
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &receipt)
 		if err != nil || replayed {
 			return err
 		}
@@ -248,7 +250,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			id, action.Action, eventDetail, now.Unix()); err != nil {
 			return err
 		}
-		return op.save(ctx, tx, receipt)
+		return op.Save(ctx, tx, receipt)
 	})
 	return receipt, err
 }

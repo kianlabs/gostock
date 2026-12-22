@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func (f inventoryFixture) get(path string) *httptest.ResponseRecorder {
@@ -160,7 +162,7 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 6; i++ {
-		if _, err := db.Exec(migrations[i]); err != nil {
+		if _, err := db.Exec(database.Migrations[i]); err != nil {
 			t.Fatalf("apply migration %d: %v", i+1, err)
 		}
 	}
@@ -171,7 +173,7 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 		INSERT INTO motifs (id, product_id, name, image_url) VALUES (1, 1, 'Motif 001', ''), (2, 2, 'Motif 002', '');`); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateDatabase(db); err != nil {
+	if err := database.Migrate(db); err != nil {
 		t.Fatalf("migrate v6->v7: %v", err)
 	}
 	var version int

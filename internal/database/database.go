@@ -1,4 +1,4 @@
-package main
+package database
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func openDatabase(path string) (*sql.DB, error) {
+func Open(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
@@ -25,14 +25,14 @@ func openDatabase(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("create database file: %w", err)
 	}
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		if err := privateDatabaseFile(path + suffix); err != nil && (suffix == "" || !os.IsNotExist(err)) {
+		if err := SecureFile(path + suffix); err != nil && (suffix == "" || !os.IsNotExist(err)) {
 			return nil, fmt.Errorf("secure database files: %w", err)
 		}
 	}
-	return connectSQLite(context.Background(), path, "rw", true)
+	return Connect(context.Background(), path, "rw", true)
 }
 
-func privateDatabaseFile(path string) error {
+func SecureFile(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -46,7 +46,7 @@ func privateDatabaseFile(path string) error {
 	return nil
 }
 
-func connectSQLite(ctx context.Context, path, mode string, wal bool) (*sql.DB, error) {
+func Connect(ctx context.Context, path, mode string, wal bool) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve database path: %w", err)

@@ -1,4 +1,4 @@
-package main
+package backup
 
 import (
 	"context"
@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/privatefile"
 )
 
-func backupDatabase(ctx context.Context, source, destination string) error {
+func Create(ctx context.Context, source, destination string) error {
 	directory, err := filepath.EvalSymlinks(filepath.Dir(destination))
 	if err != nil {
 		return err
@@ -48,13 +51,13 @@ func backupDatabase(ctx context.Context, source, destination string) error {
 	if err := snapshotDatabase(ctx, sourcePath, snapshot); err != nil {
 		return err
 	}
-	if err := verifyBackup(ctx, snapshot); err != nil {
+	if err := Verify(ctx, snapshot); err != nil {
 		return err
 	}
 	if err := syncFile(snapshot); err != nil {
 		return fmt.Errorf("sync validated snapshot: %w", err)
 	}
-	if err := publishNewFile(snapshot, final); err != nil {
+	if err := privatefile.Publish(snapshot, final); err != nil {
 		return fmt.Errorf("publish snapshot without overwriting destination: %w", err)
 	}
 	if err := syncFile(directory); err != nil {
@@ -67,7 +70,7 @@ func snapshotDatabase(ctx context.Context, source, snapshot string) error {
 	if info, err := os.Stat(source); err != nil || !info.Mode().IsRegular() {
 		return errors.New("source SQLite file unavailable")
 	}
-	db, err := connectSQLite(ctx, source, "ro", false)
+	db, err := database.Connect(ctx, source, "ro", false)
 	if err != nil {
 		return err
 	}
@@ -75,14 +78,14 @@ func snapshotDatabase(ctx context.Context, source, snapshot string) error {
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", snapshot); err != nil {
 		return fmt.Errorf("create SQLite snapshot from live database: %w", err)
 	}
-	if err := privateDatabaseFile(snapshot); err != nil {
+	if err := database.SecureFile(snapshot); err != nil {
 		return fmt.Errorf("secure SQLite snapshot: %w", err)
 	}
 	return clearBackupSessions(ctx, snapshot)
 }
 
 func clearBackupSessions(ctx context.Context, snapshot string) error {
-	db, err := connectSQLite(ctx, snapshot, "rw", false)
+	db, err := database.Connect(ctx, snapshot, "rw", false)
 	if err != nil {
 		return err
 	}
@@ -99,7 +102,7 @@ func clearBackupSessions(ctx context.Context, snapshot string) error {
 	return nil
 }
 
-func verifyBackup(ctx context.Context, path string) error {
+func Verify(ctx context.Context, path string) error {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return errors.New("snapshot SQLite file unavailable")
@@ -109,7 +112,7 @@ func verifyBackup(ctx context.Context, path string) error {
 			return errors.New("snapshot must be a standalone SQLite file")
 		}
 	}
-	db, err := connectSQLite(ctx, path, "ro", false)
+	db, err := database.Connect(ctx, path, "ro", false)
 	if err != nil {
 		return err
 	}
@@ -120,7 +123,7 @@ func verifyBackup(ctx context.Context, path string) error {
 	}
 	var version int
 	var hasCatalog bool
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 1 || version > len(migrations) {
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 1 || version > len(database.Migrations) {
 		return errors.New("snapshot GoStock schema version is unsupported")
 	}
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='products')").Scan(&hasCatalog); err != nil || !hasCatalog {
@@ -171,7 +174,7 @@ func verifyMotifSchema(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer reference.Close()
-	for _, migration := range migrations[:7] {
+	for _, migration := range database.Migrations[:7] {
 		if _, err := reference.ExecContext(ctx, migration); err != nil {
 			return fmt.Errorf("build schema 007 reference: %w", err)
 		}

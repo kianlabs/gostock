@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const authFixturePIN = "670219"
@@ -31,12 +32,12 @@ func newAdminFixture(t *testing.T) *adminFixture {
 		t.Setenv(name, "")
 	}
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, "auth-test.db"))
+	db, err := database.Open(filepath.Join(dir, "auth-test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := migrateDatabase(db); err != nil {
+	if err := database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	return &adminFixture{db: db, dir: dir, now: time.Now().Truncate(time.Second)}

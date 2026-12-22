@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/privatefile"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -65,7 +67,7 @@ func createOrReadAdminPepper(dataDir string) ([]byte, error) {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return nil, err
 	}
-	if err := publishNewFile(file.Name(), filepath.Join(dataDir, adminPepperName)); err != nil {
+	if err := privatefile.Publish(file.Name(), filepath.Join(dataDir, adminPepperName)); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return readAdminPepper(dataDir)
 		}
@@ -126,7 +128,7 @@ func configureAdminPIN(ctx context.Context, db *sql.DB, dataDir string, input io
 		return fmt.Errorf("siapkan pepper PIN: %w", err)
 	}
 	salt, hash := newPINHash(pin, pepper)
-	return a.repo.transact(ctx, func(tx *sql.Tx) error {
+	return database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
 		if reset {
 			return rotateAdminPIN(ctx, tx, salt, hash, 0, "pin_recovered", time.Now().Unix())
 		}
@@ -289,7 +291,7 @@ func publishPrivateFile(destination string, payload []byte) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := publishNewFile(file.Name(), destination); err != nil {
+	if err := privatefile.Publish(file.Name(), destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return errors.New("berkas tujuan sudah ada; tidak ditimpa")
 		}

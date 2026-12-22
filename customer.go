@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 type CustomerInput struct {
@@ -126,7 +127,7 @@ func (r *ProductRepository) customer(ctx context.Context, id int) (Customer, err
 
 func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput) (Customer, error) {
 	var result Customer
-	err := r.transact(ctx, func(tx *sql.Tx) error {
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		if id != 0 {
 			var current CustomerInput
 			if err := tx.QueryRowContext(ctx, "SELECT name, phone, address, notes FROM customers WHERE id=?", id).
@@ -134,7 +135,7 @@ func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input Cust
 				return err
 			}
 			if expected != nil && current != *expected {
-				return fmt.Errorf("%w: data pelanggan berubah. Muat ulang sebelum mengedit.", errInventoryConflict)
+				return fmt.Errorf("%w: data pelanggan berubah. Muat ulang sebelum mengedit.", database.ErrConflict)
 			}
 			// Nomor tersimpan sudah mencakup kode negara, termasuk 81 dan 82.
 			if input.Phone == current.Phone {
@@ -150,7 +151,7 @@ func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input Cust
 			return err
 		}
 		if exists {
-			return fmt.Errorf("%w: nomor WhatsApp sudah terdaftar", errInventoryConflict)
+			return fmt.Errorf("%w: nomor WhatsApp sudah terdaftar", database.ErrConflict)
 		}
 		if id == 0 {
 			err := tx.QueryRowContext(ctx, `INSERT INTO customers(name, phone, address, notes) VALUES (?, ?, ?, ?) RETURNING id`,

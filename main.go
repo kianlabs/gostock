@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/kianlabs/gostock/internal/backup"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 type serverSettings struct {
@@ -152,12 +155,12 @@ func runServer(ctx context.Context, dataDir string) error {
 	if err != nil {
 		return err
 	}
-	db, err := openDatabase(filepath.Join(dataDir, "gostock.db"))
+	db, err := database.Open(filepath.Join(dataDir, "gostock.db"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := migrateDatabase(db); err != nil {
+	if err := database.Migrate(db); err != nil {
 		return err
 	}
 	auth, err := newAdminAuth(db, dataDir, settings.secureCookies)
@@ -189,13 +192,13 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 	if len(args) == 2 {
 		switch args[0] {
 		case "backup":
-			if err := backupDatabase(ctx, filepath.Join(dataDir, "gostock.db"), args[1]); err != nil {
+			if err := backup.Create(ctx, filepath.Join(dataDir, "gostock.db"), args[1]); err != nil {
 				return err
 			}
 			fmt.Println("Snapshot SQLite tersimpan dan lolos verifikasi.")
 			return nil
 		case "verify-backup":
-			if err := verifyBackup(ctx, args[1]); err != nil {
+			if err := backup.Verify(ctx, args[1]); err != nil {
 				return err
 			}
 			fmt.Println("Snapshot SQLite lolos verifikasi.")
@@ -209,12 +212,12 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 					return errors.New("masukkan PIN melalui stdin sesuai prosedur di README.md")
 				}
 			}
-			db, err := openDatabase(filepath.Join(dataDir, "gostock.db"))
+			db, err := database.Open(filepath.Join(dataDir, "gostock.db"))
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			if err := migrateDatabase(db); err != nil {
+			if err := database.Migrate(db); err != nil {
 				return err
 			}
 			if err := configureAdminPIN(ctx, db, dataDir, input, args[1] == "reset"); err != nil {

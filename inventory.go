@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -10,8 +9,6 @@ import (
 type inventoryInputError string
 
 func (e inventoryInputError) Error() string { return string(e) }
-
-var errInventoryConflict = errors.New("stok atau katalog telah berubah")
 
 const (
 	maxInventoryValue   = 2_000_000_000

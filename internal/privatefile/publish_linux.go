@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package privatefile
 
 import (
 	"errors"
@@ -11,7 +11,7 @@ import (
 
 // Publikasikan tanpa menimpa berkas lama. Jika SELinux Android menolak hard link dengan EACCES,
 // gunakan renameat2 dengan RENAME_NOREPLACE agar berkas parsial tidak terlihat.
-func publishNewFile(src, dst string) error {
+func Publish(src, dst string) error {
 	err := os.Link(src, dst)
 	if err == nil || !errors.Is(err, os.ErrPermission) {
 		return err

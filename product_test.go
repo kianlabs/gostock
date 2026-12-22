@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func TestCalculateAvailableStock(t *testing.T) {
@@ -39,12 +41,12 @@ func TestCalculateAvailableStock(t *testing.T) {
 }
 
 func TestProductHandler(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "test.db"))
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = migrateDatabase(db); err != nil {
+	if err = database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,13 +174,13 @@ func TestPrepareProductsDoesNotMutateSource(t *testing.T) {
 }
 
 func TestCreateProductHandler(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "test.db"))
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 
-	if err = migrateDatabase(db); err != nil {
+	if err = database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -243,13 +245,13 @@ func TestCreateProductHandler(t *testing.T) {
 }
 
 func TestCreateProductHandlerRejectsMultipleJSONDocuments(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "test.db"))
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 
-	if err = migrateDatabase(db); err != nil {
+	if err = database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,12 +285,12 @@ func TestCreateProductHandlerRejectsMultipleJSONDocuments(t *testing.T) {
 
 // Beban katalog mencakup sepuluh model dengan 50 motif dan empat ukuran per motif.
 func BenchmarkProductCatalog(b *testing.B) {
-	db, err := openDatabase(filepath.Join(b.TempDir(), "catalog.db"))
+	db, err := database.Open(filepath.Join(b.TempDir(), "catalog.db"))
 	if err != nil {
 		b.Fatal(err)
 	}
 	defer db.Close()
-	if err := migrateDatabase(db); err != nil {
+	if err := database.Migrate(db); err != nil {
 		b.Fatal(err)
 	}
 	_, err = db.Exec(`

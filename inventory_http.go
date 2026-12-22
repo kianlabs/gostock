@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const maxInventoryJSON = 128 << 10
@@ -168,7 +169,7 @@ func inventoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": notFound.Error()})
 	case errors.Is(err, sql.ErrNoRows):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan."})
-	case errors.Is(err, errInventoryConflict):
+	case errors.Is(err, database.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	default:
 		log.Printf("inventory request failed: %v", err)
@@ -189,12 +190,12 @@ func routeInventoryID(c *gin.Context, name string) (int, bool) {
 	return routeEntityID(c, name, "barang")
 }
 
-func requestOperation(c *gin.Context, scope string, data any, photos map[int]*inventoryPhoto) (inventoryOperation, error) {
+func requestOperation(c *gin.Context, scope string, data any, photos map[int]*inventoryPhoto) (database.Operation, error) {
 	key := c.GetHeader("Idempotency-Key")
 	if len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
-		return inventoryOperation{}, inventoryInputError("Kunci pengiriman tidak valid.")
+		return database.Operation{}, inventoryInputError("Kunci pengiriman tidak valid.")
 	}
-	op := inventoryOperation{scope: scope, key: key}
+	op := database.Operation{Scope: scope, Key: key}
 	if key == "" {
 		return op, nil
 	}
@@ -210,7 +211,7 @@ func requestOperation(c *gin.Context, scope string, data any, photos map[int]*in
 		return op, err
 	}
 	hash := sha256.Sum256(body)
-	op.fingerprint = hex.EncodeToString(hash[:])
+	op.Fingerprint = hex.EncodeToString(hash[:])
 	return op, nil
 }
 

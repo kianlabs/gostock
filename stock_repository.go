@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const stockHistoryPageSize = 30
@@ -46,10 +48,10 @@ func validateStockRequest(request StockRequest) error {
 	return nil
 }
 
-func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, request StockRequest, op inventoryOperation) (StockResult, error) {
+func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, request StockRequest, op database.Operation) (StockResult, error) {
 	var result StockResult
-	err := r.transact(ctx, func(tx *sql.Tx) error {
-		replayed, err := op.replay(ctx, tx, &result)
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &result)
 		if err != nil {
 			return err
 		}
@@ -75,7 +77,7 @@ func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, requ
 				result.Updated++
 			}
 		}
-		return op.save(ctx, tx, result)
+		return op.Save(ctx, tx, result)
 	})
 	return result, err
 }
@@ -86,17 +88,17 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 		JOIN motifs m ON m.id = v.motif_id WHERE v.id = ? AND m.product_id = ? AND m.archived_at IS NULL`,
 		change.VariantID, productID).Scan(&before.Size, &before.Stock, &before.Reserved)
 	if errors.Is(err, sql.ErrNoRows) && change.ExpectedSize != "" {
-		return false, fmt.Errorf("%w: ukuran tidak lagi tersedia", errInventoryConflict)
+		return false, fmt.Errorf("%w: ukuran tidak lagi tersedia", database.ErrConflict)
 	}
 	if err != nil {
 		return false, err
 	}
 	if change.ExpectedSize != "" && change.ExpectedSize != before.Size {
-		return false, fmt.Errorf("%w: periksa kembali ukuran", errInventoryConflict)
+		return false, fmt.Errorf("%w: periksa kembali ukuran", database.ErrConflict)
 	}
 	// Koreksi menetapkan jumlah fisik akhir. Restock mengirim selisih saja.
 	if change.Expected != nil && *change.Expected != before.Stock {
-		return false, fmt.Errorf("%w: muat ulang stok fisik", errInventoryConflict)
+		return false, fmt.Errorf("%w: muat ulang stok fisik", database.ErrConflict)
 	}
 	after := *change.Quantity
 	if reason == "barang_masuk" {
@@ -106,7 +108,7 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 		after += before.Stock
 	}
 	if after < before.Reserved {
-		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", errInventoryConflict, before.Size)
+		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", database.ErrConflict, before.Size)
 	}
 	if (reason == "rusak" || reason == "retur_supplier") && after > before.Stock {
 		return false, inventoryInputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")

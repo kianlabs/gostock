@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
@@ -261,7 +263,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 
 func (r *ProductRepository) orderDetail(ctx context.Context, id int) (OrderDetail, error) {
 	detail := OrderDetail{Items: []OrderItem{}, Events: []OrderEvent{}, ServerNow: time.Now().Unix()}
-	err := r.transact(ctx, func(tx *sql.Tx) error {
+	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		var err error
 		detail.Order, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderColumns+" FROM orders o WHERE o.id=?", id))
 		if err != nil {

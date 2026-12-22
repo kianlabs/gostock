@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 const (
@@ -197,7 +199,7 @@ func checkOrderTotal(confirmed *int64, actual int64, required bool) error {
 }
 
 func orderConflict(message string) error {
-	return fmt.Errorf("%w: %s", errInventoryConflict, message)
+	return fmt.Errorf("%w: %s", database.ErrConflict, message)
 }
 
 // Validasi seluruh perubahan sebelum memperbarui pesanan dan menyusun rincian histori.

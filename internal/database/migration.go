@@ -1,4 +1,4 @@
-package main
+package database
 
 import (
 	"database/sql"
@@ -27,9 +27,9 @@ var orderRevisionSchema string
 //go:embed migrations/007_motif_sequence.sql
 var motifSequenceSchema string
 
-var migrations = [...]string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema, orderRevisionSchema, motifSequenceSchema}
+var Migrations = [...]string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema, orderRevisionSchema, motifSequenceSchema}
 
-func migrateDatabase(db *sql.DB) error {
+func Migrate(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to begin migration: %w", err)
@@ -42,11 +42,11 @@ func migrateDatabase(db *sql.DB) error {
 		return fmt.Errorf("failed to read schema version: %w", err)
 	}
 
-	if version < 0 || version > len(migrations) {
+	if version < 0 || version > len(Migrations) {
 		return fmt.Errorf("unsupported schema version: %d", version)
 	}
-	for i := version; i < len(migrations); i++ {
-		if _, err := tx.Exec(migrations[i]); err != nil {
+	for i := version; i < len(Migrations); i++ {
+		if _, err := tx.Exec(Migrations[i]); err != nil {
 			return fmt.Errorf("failed to apply migration %d: %w", i+1, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 type inventoryFixture struct {
@@ -28,12 +30,12 @@ type inventoryFixture struct {
 
 func openInventoryFixture(t *testing.T, path string) inventoryFixture {
 	t.Helper()
-	db, err := openDatabase(path)
+	db, err := database.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := migrateDatabase(db); err != nil {
+	if err := database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	return inventoryFixture{t: t, db: db, router: newRouter(NewProductRepository(db))}
@@ -598,12 +600,12 @@ func TestInventoryThumbnailOrientationFallsBackForInvalidMetadata(t *testing.T) 
 
 func TestInventoryMigrationPreservesExistingData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := openDatabase(path)
+	db, err := database.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(initialSchema); err != nil {
+	if _, err := db.Exec(database.Migrations[0]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
