@@ -1,3 +1,4 @@
+import type { Product } from "@/types/product";
 import { transitionPage } from "@/lib/motion";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
@@ -18,6 +19,16 @@ import { OrderInformation } from "./order-information";
 import { buildOrderInput, freshOrderInput, initialOrderForm, maxOrderTotal, orderFormError, parseShippingFee, type OrderFormDraft } from "./order-form-data";
 import { useOrderWrite } from "./use-order-write";
 import { useWibClock } from "./use-wib-day";
+
+function selectedLines(products: Product[], selection: OrderDraft) {
+  return products.flatMap((product) => product.motifs.flatMap((motif) => {
+    const name = product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}`;
+    return motif.variants.flatMap((variant) => {
+      const quantity = selection[variant.id] ?? 0;
+      return quantity > 0 ? [{ variant, quantity, name }] : [];
+    });
+  }));
+}
 
 export function QuickOrder({ params, existing }: { params: URLSearchParams; existing?: number }) {
   const rawId = useId();
@@ -48,8 +59,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     window.location.hash = `/pesanan/${id}`;
   }, hasDraft);
   const products = catalog.data ?? [];
-  const lines = products.flatMap((product) => product.motifs.flatMap((motif) => motif.variants
-    .filter((variant) => selection[variant.id] > 0).map((variant) => ({ variant, quantity: selection[variant.id], name: product.motifs.length === 1 ? product.name : `${product.name} · ${motif.name}` }))));
+  const lines = selectedLines(products, selection);
   const items = lines.map(({ variant, quantity }) => ({
     variant_id: variant.id, quantity, expected_size: variant.size, expected_unit_price: variant.price,
   }));
