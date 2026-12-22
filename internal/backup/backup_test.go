@@ -110,6 +110,12 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 
 func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
 	for _, tc := range []struct{ name, sql string }{
+		{"older label", "PRAGMA user_version=6"},
+		{"missing order lines", "DROP TABLE order_items"},
+		{"missing receipts", "DROP TABLE inventory_requests"},
+		{"missing customer index", "DROP INDEX idx_customers_name"},
+		{"missing column", "ALTER TABLE customers DROP COLUMN notes"},
+		{"extra column", "ALTER TABLE products ADD COLUMN extra TEXT"},
 		{"future", "PRAGMA user_version=999"},
 		{"session", "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES(zeroblob(32),1,9000000000,1)"},
 		{"missing revision", "ALTER TABLE orders DROP COLUMN revision"},
@@ -157,8 +163,33 @@ func TestBackupSchemaVersions(t *testing.T) {
 		if err := db.Close(); err != nil {
 			t.Fatal(err)
 		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := Verify(t.Context(), path); err != nil {
 			t.Fatalf("schema %d: %v", i+1, err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("verification changed schema %d snapshot: %v", i+1, err)
+		}
+		restored := filepath.Join(t.TempDir(), "restore.db")
+		if err := os.WriteFile(restored, before, 0600); err != nil {
+			t.Fatal(err)
+		}
+		copyDB, err := database.Open(restored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Migrate(copyDB); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := Verify(t.Context(), restored); err != nil {
+			t.Fatalf("upgraded schema %d: %v", i+1, err)
 		}
 		if i+1 == 6 {
 			db, err := database.Open(path)

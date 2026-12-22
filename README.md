@@ -124,8 +124,10 @@ motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 Sebelum upgrade dari 006, hentikan penulisan, buat dan verifikasi snapshot,
 serta amankan pepper secara terpisah. Simpan binary dan frontend versi lama
 bersama snapshot 006. Setelah migrasi, periksa nomor motif dan verifikasi
-snapshot baru. Verifier membandingkan definisi tabel motif, tabel urutan
-dan indeks nomor dengan migrasi resmi, lalu memeriksa batas urutan.
+snapshot baru. Verifier membandingkan seluruh definisi objek SQLite aplikasi
+dengan hasil migrasi resmi sesuai versi snapshot (001–007). Objek tambahan
+atau definisi SQL manual yang berbeda dapat ditolak. Pada skema 007,
+verifier juga memeriksa batas urutan motif.
 Untuk rollback gunakan pasangan aplikasi dan snapshot 006 di lokasi bersih.
 Jika ada transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
 

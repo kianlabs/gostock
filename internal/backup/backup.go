@@ -122,12 +122,11 @@ func Verify(ctx context.Context, path string) error {
 		return errors.New("snapshot SQLite integrity check failed")
 	}
 	var version int
-	var hasCatalog bool
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 1 || version > len(database.Migrations) {
 		return errors.New("snapshot GoStock schema version is unsupported")
 	}
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='products')").Scan(&hasCatalog); err != nil || !hasCatalog {
-		return errors.New("snapshot GoStock catalog schema is unavailable")
+	if err := verifySchema(ctx, db, version); err != nil {
+		return err
 	}
 	if version >= 5 {
 		var sessions bool
@@ -142,7 +141,7 @@ func Verify(ctx context.Context, path string) error {
 		}
 	}
 	if version >= 7 {
-		if err := verifyMotifSchema(ctx, db); err != nil {
+		if err := verifyMotifSequence(ctx, db); err != nil {
 			return err
 		}
 	}
@@ -168,27 +167,60 @@ func syncFile(path string) error {
 
 // SQLite tidak menampilkan ekspresi CHECK dan predikat indeks lewat PRAGMA.
 // Gunakan migrasi asli sebagai acuan tanpa menulis ke snapshot.
-func verifyMotifSchema(ctx context.Context, db *sql.DB) error {
+func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return err
 	}
 	defer reference.Close()
-	for _, migration := range database.Migrations[:7] {
+	for _, migration := range database.Migrations[:version] {
 		if _, err := reference.ExecContext(ctx, migration); err != nil {
-			return fmt.Errorf("build schema 007 reference: %w", err)
+			return fmt.Errorf("build schema %03d reference: %w", version, err)
 		}
 	}
-	const definition = "SELECT sql FROM sqlite_schema WHERE name=? AND type IN ('table','index')"
-	for _, name := range []string{"product_motif_sequences", "motifs", "idx_motifs_product_number"} {
-		var want, got string
-		if err := reference.QueryRowContext(ctx, definition, name).Scan(&want); err != nil {
+	// Periksa kedua arah agar objek dari migrasi berikutnya tidak lolos dengan label lama.
+	const definitions = `SELECT type, name, sql FROM sqlite_schema
+		WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`
+	expected, err := reference.QueryContext(ctx, definitions)
+	if err != nil {
+		return err
+	}
+	defer expected.Close()
+	actual, err := db.QueryContext(ctx, definitions)
+	if err != nil {
+		return err
+	}
+	defer actual.Close()
+	for expected.Next() {
+		var kind, name, want string
+		if err := expected.Scan(&kind, &name, &want); err != nil {
 			return err
 		}
-		if err := db.QueryRowContext(ctx, definition, name).Scan(&got); err != nil || strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(want), " ") {
-			return fmt.Errorf("snapshot schema 007 mismatch: %s", name)
+		var gotKind, gotName, got string
+		if !actual.Next() {
+			if err := actual.Err(); err != nil {
+				return err
+			}
+			return fmt.Errorf("snapshot schema %03d missing %s %s", version, kind, name)
+		}
+		if err := actual.Scan(&gotKind, &gotName, &got); err != nil {
+			return err
+		}
+		if kind != gotKind || name != gotName ||
+			strings.ReplaceAll(got, "\r\n", "\n") != strings.ReplaceAll(want, "\r\n", "\n") {
+			return fmt.Errorf("snapshot schema %03d mismatch at %s %s", version, kind, name)
 		}
 	}
+	if err := expected.Err(); err != nil {
+		return err
+	}
+	if actual.Next() {
+		return fmt.Errorf("unexpected object in snapshot schema %03d", version)
+	}
+	return actual.Err()
+}
+
+func verifyMotifSequence(ctx context.Context, db *sql.DB) error {
 	// Model tanpa nomor otomatis boleh belum memiliki baris urutan.
 	var invalid bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(
