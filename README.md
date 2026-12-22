@@ -28,7 +28,7 @@ menyajikan API sekaligus file frontend hasil build.
 
 ## Menjalankan secara lokal
 
-Prasyarat: Go 1.27+ dan Node.js.
+Versi yang diuji adalah Go 1.27.5 dan Node.js 26.15.1. Node.js hanya diperlukan untuk pengembangan dan build.
 
 Build frontend:
 
@@ -94,7 +94,41 @@ Snapshot berisi database dan foto unggahan. Sesi aktif dihapus dari salinan.
 Uji pemulihan dalam direktori privat terpisah dengan salinan snapshot bernama
 `gostock.db` dan pepper yang cocok. Jangan menimpa database yang sedang aktif.
 
-## Kompatibilitas pesanan
+## Pengujian
+
+Jalankan dari root setelah memasang dependensi frontend sesuai lockfile.
+Tes Go memakai fixture sintetis. Gunakan package `.` agar pemeriksaan tidak
+menjangkau kode Go pihak ketiga di `frontend/node_modules`.
+
+```sh
+go mod verify
+go vet .
+go test -count=1 -cover .
+go test -count=1 -race .
+(cd frontend && npm test && npm run typecheck && npm run lint && npm run build)
+```
+
+Tes browser bersifat opsional dan memerlukan hasil build terbaru, Playwright
+serta Chromium dan WebKit yang sesuai. Atur `PLAYWRIGHT_MODULE` ke path absolut
+`playwright/index.mjs` yang sudah tersedia, lalu jalankan
+`go test -count=1 -run TestOrderRetryBrowser -v .`. Periksa kedua subtes
+berjalan. Tanpa variabel tersebut, tes dilewati. Tes membangun server lokal
+dan memeriksa efek retry langsung di database sementara.
+
+## Kompatibilitas skema dan pesanan
+
+Skema 007 menyimpan urutan nomor motif per model di
+`product_motif_sequences`. Kolom `motifs.motif_number` boleh kosong untuk
+motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
+
+Sebelum upgrade dari 006, hentikan penulisan, buat dan verifikasi snapshot,
+serta amankan pepper secara terpisah. Simpan binary dan frontend versi lama
+bersama snapshot 006. Setelah migrasi, periksa nomor motif dan verifikasi
+snapshot baru. Verifier membandingkan definisi tabel motif, tabel urutan
+dan indeks nomor dengan migrasi resmi, lalu memeriksa batas urutan.
+Untuk rollback gunakan pasangan aplikasi dan snapshot 006 di lokasi bersih.
+Jika ada transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
+
 
 Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
 Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.
