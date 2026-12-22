@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func backupDatabase(ctx context.Context, source, destination string) error {
@@ -136,6 +138,11 @@ func verifyBackup(ctx context.Context, path string) error {
 			return errors.New("snapshot order revision check failed")
 		}
 	}
+	if version >= 7 {
+		if err := verifyMotifSchema(ctx, db); err != nil {
+			return err
+		}
+	}
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
 		return fmt.Errorf("check snapshot foreign keys: %w", err)
@@ -154,4 +161,38 @@ func syncFile(path string) error {
 	}
 	defer file.Close()
 	return file.Sync()
+}
+
+// SQLite tidak menampilkan ekspresi CHECK dan predikat indeks lewat PRAGMA.
+// Gunakan migrasi asli sebagai acuan tanpa menulis ke snapshot.
+func verifyMotifSchema(ctx context.Context, db *sql.DB) error {
+	reference, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return err
+	}
+	defer reference.Close()
+	for _, migration := range migrations[:7] {
+		if _, err := reference.ExecContext(ctx, migration); err != nil {
+			return fmt.Errorf("build schema 007 reference: %w", err)
+		}
+	}
+	const definition = "SELECT sql FROM sqlite_schema WHERE name=? AND type IN ('table','index')"
+	for _, name := range []string{"product_motif_sequences", "motifs", "idx_motifs_product_number"} {
+		var want, got string
+		if err := reference.QueryRowContext(ctx, definition, name).Scan(&want); err != nil {
+			return err
+		}
+		if err := db.QueryRowContext(ctx, definition, name).Scan(&got); err != nil || strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(want), " ") {
+			return fmt.Errorf("snapshot schema 007 mismatch: %s", name)
+		}
+	}
+	// Model tanpa nomor otomatis boleh belum memiliki baris urutan.
+	var invalid bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM motifs m LEFT JOIN product_motif_sequences s ON s.product_id=m.product_id
+ WHERE m.motif_number IS NOT NULL AND (s.last_number IS NULL OR s.last_number < m.motif_number)
+ )`).Scan(&invalid); err != nil || invalid {
+		return errors.New("snapshot motif sequence check failed")
+	}
+	return nil
 }

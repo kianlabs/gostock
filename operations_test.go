@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -325,6 +326,10 @@ func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
 		{"future", "PRAGMA user_version=999"},
 		{"session", "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES(zeroblob(32),1,9000000000,1)"},
 		{"missing revision", "ALTER TABLE orders DROP COLUMN revision"},
+		{"missing index", "DROP INDEX idx_motifs_product_number"},
+		{"weak index", "DROP INDEX idx_motifs_product_number; CREATE INDEX idx_motifs_product_number ON motifs(product_id,motif_number)"},
+		{"missing constraints", "DROP TABLE product_motif_sequences; CREATE TABLE product_motif_sequences(product_id INTEGER PRIMARY KEY, last_number INTEGER)"},
+		{"sequence behind", "INSERT INTO products(id,name,price) VALUES(1,'A',1); INSERT INTO motifs(id,product_id,name,image_url,motif_number) VALUES(1,1,'B','',2); INSERT INTO product_motif_sequences VALUES(1,1)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "snapshot.db")
@@ -346,5 +351,42 @@ func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
 				t.Fatal("accepted unsafe snapshot")
 			}
 		})
+	}
+}
+
+func TestBackupSchemaVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.db")
+	for i, migration := range migrations {
+		db, err := openDatabase(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(migration); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyBackup(t.Context(), path); err != nil {
+			t.Fatalf("schema %d: %v", i+1, err)
+		}
+		if i+1 == 6 {
+			db, err := openDatabase(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("PRAGMA user_version=7"); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyBackup(t.Context(), path); err == nil {
+				t.Error("accepted schema 6 labeled 7")
+			}
+		}
 	}
 }
