@@ -126,23 +126,47 @@ func validateOrderItems(selections []OrderSelection) error {
 
 func validPaymentMethod(method string) bool { return method == "cash" || method == "transfer" }
 
+func validShippingFee(fee int64) bool {
+	return fee >= 0 && fee <= inventory.MaxValue
+}
+
+func validOrderText(address, notes string) bool {
+	return utf8.RuneCountInString(address) <= 500 && utf8.RuneCountInString(notes) <= 500
+}
+
+// Saat edit, validasi ongkir yang dikirim sebelum mengosongkannya untuk ambil di toko.
+// Saat membuat pesanan, ongkir awal divalidasi setelah cara penerimaan ditentukan.
+func deliveryValues(channel, address string, fee int64, feeUpdate *int) (string, int64, error) {
+	if channel != "btc" && channel != "courier" && channel != "direct" {
+		return "", 0, httpapi.InputError("Pilih cara penerimaan.")
+	}
+	if feeUpdate != nil {
+		fee = int64(*feeUpdate)
+		if !validShippingFee(fee) {
+			return "", 0, httpapi.InputError("Ongkir tidak valid.")
+		}
+	}
+	if channel == "btc" {
+		return "", 0, nil
+	}
+	if address == "" {
+		return "", 0, httpapi.InputError("Alamat penerimaan wajib diisi.")
+	}
+	return address, fee, nil
+}
+
 func validateOrder(input *OrderInput) error {
 	input.Address = strings.TrimSpace(input.Address)
 	input.Notes = strings.TrimSpace(input.Notes)
 	if input.CustomerID <= 0 || (input.Owner != "Kyan" && input.Owner != "Mama") {
 		return httpapi.InputError("Pilih pelanggan dan pencatat pesanan.")
 	}
-	switch input.Channel {
-	case "btc":
-		input.Address, input.ShippingFee = "", 0
-	case "courier", "direct":
-		if input.Address == "" {
-			return httpapi.InputError("Alamat penerimaan wajib diisi.")
-		}
-	default:
-		return httpapi.InputError("Pilih cara penerimaan.")
+	address, fee, err := deliveryValues(input.Channel, input.Address, int64(input.ShippingFee), nil)
+	if err != nil {
+		return err
 	}
-	if input.ShippingFee < 0 || input.ShippingFee > inventory.MaxValue || utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
+	input.Address, input.ShippingFee = address, int(fee)
+	if !validShippingFee(fee) || !validOrderText(input.Address, input.Notes) {
 		return httpapi.InputError("Ongkir, alamat, atau catatan tidak valid.")
 	}
 	if (input.PaymentStatus != "paid" && input.PaymentStatus != "unpaid") || !validPaymentMethod(input.PaymentMethod) {
@@ -210,30 +234,19 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 	if action.Channel != "" {
 		nextChannel = action.Channel
 	}
-	if nextChannel != "btc" && nextChannel != "courier" && nextChannel != "direct" {
-		return "", httpapi.InputError("Pilih cara penerimaan.")
-	}
 	nextAddr := order.Address
 	if action.Address != nil {
 		nextAddr = strings.TrimSpace(*action.Address)
 	}
-	nextFee := order.ShippingFee
-	if action.ShippingFee != nil {
-		if *action.ShippingFee < 0 || *action.ShippingFee > inventory.MaxValue {
-			return "", httpapi.InputError("Ongkir tidak valid.")
-		}
-		nextFee = int64(*action.ShippingFee)
-	}
-	if nextChannel == "btc" {
-		nextAddr, nextFee = "", 0
-	} else if nextAddr == "" {
-		return "", httpapi.InputError("Alamat penerimaan wajib diisi.")
+	nextAddr, nextFee, err := deliveryValues(nextChannel, nextAddr, order.ShippingFee, action.ShippingFee)
+	if err != nil {
+		return "", err
 	}
 	nextNotes := order.Notes
 	if action.Notes != nil {
 		nextNotes = strings.TrimSpace(*action.Notes)
 	}
-	if utf8.RuneCountInString(nextAddr) > 500 || utf8.RuneCountInString(nextNotes) > 500 {
+	if !validOrderText(nextAddr, nextNotes) {
 		return "", httpapi.InputError("Alamat atau catatan maksimal 500 karakter.")
 	}
 	if order.Subtotal > maxOrderTotal-nextFee {
