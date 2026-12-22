@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 type Product struct {
@@ -72,17 +73,17 @@ func createProductHandler(repo *ProductRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, photos, err := readProductForm(c)
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		op, err := requestOperation(c, "products:create", req, photos)
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		product, err := repo.CreateProduct(c.Request.Context(), req, photos, op)
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		c.JSON(http.StatusCreated, product)

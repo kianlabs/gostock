@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 const (
@@ -110,12 +111,12 @@ type OrderReceipt struct {
 
 func validateOrderItems(selections []OrderSelection) error {
 	if len(selections) == 0 || len(selections) > maxOrderItems {
-		return inventoryInputError("Pilih antara 1 dan 200 ukuran pesanan.")
+		return httpapi.InputError("Pilih antara 1 dan 200 ukuran pesanan.")
 	}
 	seen := make(map[int]bool, len(selections))
 	for _, entry := range selections {
 		if entry.VariantID <= 0 || entry.Quantity <= 0 || entry.Quantity > maxInventoryValue || seen[entry.VariantID] {
-			return inventoryInputError("Ukuran duplikat atau jumlah pesanan tidak valid.")
+			return httpapi.InputError("Ukuran duplikat atau jumlah pesanan tidak valid.")
 		}
 		seen[entry.VariantID] = true
 	}
@@ -128,23 +129,23 @@ func validateOrder(input *OrderInput) error {
 	input.Address = strings.TrimSpace(input.Address)
 	input.Notes = strings.TrimSpace(input.Notes)
 	if input.CustomerID <= 0 || (input.Owner != "Kyan" && input.Owner != "Mama") {
-		return inventoryInputError("Pilih pelanggan dan pencatat pesanan.")
+		return httpapi.InputError("Pilih pelanggan dan pencatat pesanan.")
 	}
 	switch input.Channel {
 	case "btc":
 		input.Address, input.ShippingFee = "", 0
 	case "courier", "direct":
 		if input.Address == "" {
-			return inventoryInputError("Alamat penerimaan wajib diisi.")
+			return httpapi.InputError("Alamat penerimaan wajib diisi.")
 		}
 	default:
-		return inventoryInputError("Pilih cara penerimaan.")
+		return httpapi.InputError("Pilih cara penerimaan.")
 	}
 	if input.ShippingFee < 0 || input.ShippingFee > maxInventoryValue || utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
-		return inventoryInputError("Ongkir, alamat, atau catatan tidak valid.")
+		return httpapi.InputError("Ongkir, alamat, atau catatan tidak valid.")
 	}
 	if (input.PaymentStatus != "paid" && input.PaymentStatus != "unpaid") || !validPaymentMethod(input.PaymentMethod) {
-		return inventoryInputError("Pilih status dan metode pembayaran.")
+		return httpapi.InputError("Pilih status dan metode pembayaran.")
 	}
 	return validateOrderItems(input.Items)
 }
@@ -161,7 +162,7 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 		keep = review.Unix()
 	}
 	if keep <= now.Unix() || keep > now.Add(24*time.Hour).Unix() {
-		return 0, 0, inventoryInputError("Batas keep harus dalam 24 jam ke depan.")
+		return 0, 0, httpapi.InputError("Batas keep harus dalam 24 jam ke depan.")
 	}
 	if fulfillment == 0 {
 		fulfillment = keep
@@ -174,10 +175,10 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 
 func validateFulfillment(fulfillment int64, now time.Time) error {
 	if fulfillmentExpired(fulfillment, now.Unix()) {
-		return inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
+		return httpapi.InputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
 	}
 	if fulfillment < now.Unix()-60 || fulfillment > now.In(warehouseTime).AddDate(1, 0, 0).Unix() {
-		return inventoryInputError("Jadwal penerimaan tidak valid.")
+		return httpapi.InputError("Jadwal penerimaan tidak valid.")
 	}
 	return nil
 }
@@ -209,7 +210,7 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 		nextChannel = action.Channel
 	}
 	if nextChannel != "btc" && nextChannel != "courier" && nextChannel != "direct" {
-		return "", inventoryInputError("Pilih cara penerimaan.")
+		return "", httpapi.InputError("Pilih cara penerimaan.")
 	}
 	nextAddr := order.Address
 	if action.Address != nil {
@@ -218,24 +219,24 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 	nextFee := order.ShippingFee
 	if action.ShippingFee != nil {
 		if *action.ShippingFee < 0 || *action.ShippingFee > maxInventoryValue {
-			return "", inventoryInputError("Ongkir tidak valid.")
+			return "", httpapi.InputError("Ongkir tidak valid.")
 		}
 		nextFee = int64(*action.ShippingFee)
 	}
 	if nextChannel == "btc" {
 		nextAddr, nextFee = "", 0
 	} else if nextAddr == "" {
-		return "", inventoryInputError("Alamat penerimaan wajib diisi.")
+		return "", httpapi.InputError("Alamat penerimaan wajib diisi.")
 	}
 	nextNotes := order.Notes
 	if action.Notes != nil {
 		nextNotes = strings.TrimSpace(*action.Notes)
 	}
 	if utf8.RuneCountInString(nextAddr) > 500 || utf8.RuneCountInString(nextNotes) > 500 {
-		return "", inventoryInputError("Alamat atau catatan maksimal 500 karakter.")
+		return "", httpapi.InputError("Alamat atau catatan maksimal 500 karakter.")
 	}
 	if order.Subtotal > maxOrderTotal-nextFee {
-		return "", inventoryInputError("Total harga melebihi batas.")
+		return "", httpapi.InputError("Total harga melebihi batas.")
 	}
 	nextFulfillment := order.FulfillmentAt
 	if action.FulfillmentAt != nil && *action.FulfillmentAt != order.FulfillmentAt {

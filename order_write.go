@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, op database.Operation, now time.Time) (OrderReceipt, error) {
@@ -30,7 +31,7 @@ func (r *ProductRepository) createOrder(ctx context.Context, input OrderInput, o
 			input.Owner, input.Channel, input.Address, input.ShippingFee, input.Notes, input.PaymentStatus, input.PaymentMethod,
 			keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return inventoryNotFoundError("Pelanggan tidak ditemukan.")
+			return httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
@@ -79,7 +80,7 @@ func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections 
 			return 0, orderConflict("Ukuran berubah. Periksa kembali pilihan barang.")
 		}
 		if price <= 0 {
-			return 0, inventoryInputError("Harga jual barang harus lebih dari Rp0. Periksa harga di katalog.")
+			return 0, httpapi.InputError("Harga jual barang harus lebih dari Rp0. Periksa harga di katalog.")
 		}
 		if selection.ExpectedUnitPrice != nil && *selection.ExpectedUnitPrice != price {
 			return 0, orderConflict(fmt.Sprintf("Harga %s · %s · %s berubah. Periksa kembali harga pesanan.", model, motif, before.Size))
@@ -88,7 +89,7 @@ func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections 
 			return 0, orderConflict(fmt.Sprintf("Stok Ready %s · %s · %s tinggal %d.", model, motif, before.Size, before.Stock-before.Reserved))
 		}
 		if price > (maxOrderTotal-total-subtotal)/int64(selection.Quantity) {
-			return 0, inventoryInputError("Total harga melebihi batas.")
+			return 0, httpapi.InputError("Total harga melebihi batas.")
 		}
 		subtotal += price * int64(selection.Quantity)
 		_, err = tx.ExecContext(ctx, `INSERT INTO order_items(order_id,variant_id,model_name,motif_name,size,quantity,unit_price,photo_id,legacy_photo)
@@ -154,7 +155,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 				return orderConflict("Pembayaran sudah dicatat.")
 			}
 			if !validPaymentMethod(action.PaymentMethod) {
-				return inventoryInputError("Pilih metode pembayaran.")
+				return httpapi.InputError("Pilih metode pembayaran.")
 			}
 			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, true); err != nil {
 				return err
@@ -195,7 +196,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			order.Status = "cancelled"
 			eventDetail = strings.TrimSpace(action.Reason)
 			if utf8.RuneCountInString(eventDetail) > 300 {
-				return inventoryInputError("Alasan pembatalan maksimal 300 karakter.")
+				return httpapi.InputError("Alasan pembatalan maksimal 300 karakter.")
 			}
 		case "add_items":
 			if err := validateOrderItems(action.Items); err != nil {
@@ -209,7 +210,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 				return err
 			}
 			if lines+len(action.Items) > maxOrderItems {
-				return inventoryInputError("Pesanan maksimal 200 baris ukuran.")
+				return httpapi.InputError("Pesanan maksimal 200 baris ukuran.")
 			}
 			added, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee)
 			if err != nil {
@@ -235,7 +236,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 				return err
 			}
 		default:
-			return inventoryInputError("Aksi pesanan tidak valid.")
+			return httpapi.InputError("Aksi pesanan tidak valid.")
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
@@ -258,7 +259,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (int64, string, error) {
 	var subtotal int64
 	if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
-		return 0, "", inventoryInputError("Pilih barang dan jumlah pengurangan yang valid.")
+		return 0, "", httpapi.InputError("Pilih barang dan jumlah pengurangan yang valid.")
 	}
 	var variantID, itemQty int
 	var modelName, motifName, itemSize string
@@ -272,7 +273,7 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 		return 0, "", err
 	}
 	if action.RemoveQuantity > itemQty {
-		return 0, "", inventoryInputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
+		return 0, "", httpapi.InputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
 	}
 	var totalQty int
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {

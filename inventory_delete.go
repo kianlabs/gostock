@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 type deletionTarget struct {
@@ -46,12 +47,12 @@ func (h inventoryHTTP) deletePermanently(c *gin.Context) {
 		}
 	}
 	var expected deletionConfirmation
-	if err := readJSON(c, &expected); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.ReadJSON(c, &expected); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	if expected.Name == "" || expected.Variants == nil {
-		inventoryError(c, inventoryInputError("Tinjau nama dan stok sebelum menghapus."))
+		httpapi.WriteError(c, httpapi.InputError("Tinjau nama dan stok sebelum menghapus."))
 		return
 	}
 	scope := fmt.Sprintf("delete:%d:%d:%d", target.product, target.motif, target.variant)

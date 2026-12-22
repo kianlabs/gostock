@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 func readMotifs(c *gin.Context, preview bool) ([]MotifInput, map[int]*inventoryPhoto, error) {
@@ -14,7 +15,7 @@ func readMotifs(c *gin.Context, preview bool) ([]MotifInput, map[int]*inventoryP
 	var photos map[int]*inventoryPhoto
 	var err error
 	if preview {
-		err = readJSON(c, &inputs)
+		err = httpapi.ReadJSON(c, &inputs)
 	} else {
 		photos, err = readInventoryForm(c, &inputs, maxMotifsPerBatch)
 	}
@@ -22,16 +23,16 @@ func readMotifs(c *gin.Context, preview bool) ([]MotifInput, map[int]*inventoryP
 		return nil, nil, err
 	}
 	if len(inputs) == 0 || len(inputs) > maxMotifsPerBatch {
-		return nil, nil, inventoryInputError("Isi antara 1 dan 24 motif.")
+		return nil, nil, httpapi.InputError("Isi antara 1 dan 24 motif.")
 	}
 	for index := range photos {
 		if index >= len(inputs) {
-			return nil, nil, inventoryInputError("Foto tidak memiliki baris motif.")
+			return nil, nil, httpapi.InputError("Foto tidak memiliki baris motif.")
 		}
 	}
 	for i, input := range inputs {
 		if input.ModelPhotoURL != "" && photos[i] != nil {
-			return nil, nil, inventoryInputError(fmt.Sprintf("Motif %d: pilih foto model atau unggah foto baru.", i+1))
+			return nil, nil, httpapi.InputError(fmt.Sprintf("Motif %d: pilih foto model atau unggah foto baru.", i+1))
 		}
 		inputs[i], err = validateMotif(input)
 		if err != nil {
@@ -51,7 +52,7 @@ func (h inventoryHTTP) previewMotifs(c *gin.Context) {
 		err = h.repo.CheckMotifDefaults(c.Request.Context(), productID, inputs)
 	}
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	var stock int64
@@ -70,17 +71,17 @@ func (h inventoryHTTP) createMotifs(c *gin.Context) {
 	}
 	input, photos, err := readMotifs(c, false)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	op, err := requestOperation(c, fmt.Sprintf("motifs:%d", productID), input, photos)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	motifs, err := h.repo.CreateMotifs(c.Request.Context(), productID, input, photos, op)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, motifs)
@@ -102,7 +103,7 @@ func (h inventoryHTTP) motif(c *gin.Context) {
 	}
 	product, err := h.getProduct(c, productID)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	for _, motif := range product.Motifs {
@@ -111,7 +112,7 @@ func (h inventoryHTTP) motif(c *gin.Context) {
 			return
 		}
 	}
-	inventoryError(c, sql.ErrNoRows)
+	httpapi.WriteError(c, sql.ErrNoRows)
 }
 
 func (h inventoryHTTP) updateMotif(c *gin.Context) {
@@ -125,11 +126,11 @@ func (h inventoryHTTP) updateMotif(c *gin.Context) {
 	}
 	photos, err := readInventoryForm(c, &input, 1)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	if input.Name == nil {
-		inventoryError(c, inventoryInputError("Kirim nama motif. Gunakan teks kosong untuk nama otomatis."))
+		httpapi.WriteError(c, httpapi.InputError("Kirim nama motif. Gunakan teks kosong untuk nama otomatis."))
 		return
 	}
 	name, err := inventoryName(*input.Name)
@@ -140,8 +141,8 @@ func (h inventoryHTTP) updateMotif(c *gin.Context) {
 }
 
 func (h inventoryHTTP) archiveMotif(c *gin.Context) {
-	if err := requireNoBody(c); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.RequireNoBody(c); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	productID, motifID, ok := motifRouteIDs(c)
@@ -164,30 +165,30 @@ func (h inventoryHTTP) saveVariant(c *gin.Context) {
 		}
 	}
 	var input VariantInput
-	if err := readJSON(c, &input); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.ReadJSON(c, &input); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	input, err := normalizeVariant(input)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	if (variantID == 0) != (input.Stock != nil) {
-		inventoryError(c, inventoryInputError("Isi stok awal saat membuat ukuran. Gunakan Atur stok untuk koreksi."))
+		httpapi.WriteError(c, httpapi.InputError("Isi stok awal saat membuat ukuran. Gunakan Atur stok untuk koreksi."))
 		return
 	}
 	variant, err := h.repo.SaveVariant(c.Request.Context(), productID, motifID, variantID, input)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.JSON(status, variant)
 }
 
 func (h inventoryHTTP) deleteVariant(c *gin.Context) {
-	if err := requireNoBody(c); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.RequireNoBody(c); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	productID, motifID, ok := motifRouteIDs(c)
@@ -205,22 +206,22 @@ func (h inventoryHTTP) adjustStock(c *gin.Context) {
 		return
 	}
 	var input StockRequest
-	err := readJSON(c, &input)
+	err := httpapi.ReadJSON(c, &input)
 	if err == nil {
 		err = validateStockRequest(input)
 	}
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	op, err := requestOperation(c, fmt.Sprintf("stock:%d", productID), input, nil)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	result, err := h.repo.AdjustStock(c.Request.Context(), productID, input, op)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, result)
@@ -235,19 +236,19 @@ func (h inventoryHTTP) history(c *gin.Context) {
 	if raw := c.Query("before"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 {
-			inventoryError(c, inventoryInputError("Posisi riwayat tidak valid."))
+			httpapi.WriteError(c, httpapi.InputError("Posisi riwayat tidak valid."))
 			return
 		}
 		before = value
 	}
 	filterType := c.Query("type")
-	if !oneOf(filterType, "", "masuk", "keep", "keluar", "koreksi", "rusak") {
-		inventoryError(c, inventoryInputError("Filter riwayat stok tidak valid."))
+	if !httpapi.OneOf(filterType, "", "masuk", "keep", "keluar", "koreksi", "rusak") {
+		httpapi.WriteError(c, httpapi.InputError("Filter riwayat stok tidak valid."))
 		return
 	}
 	history, err := h.repo.StockHistory(c.Request.Context(), productID, motifID, before, filterType)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, history)

@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 type adminSession struct {
@@ -33,12 +34,12 @@ type authStatus struct {
 
 const adminContextKey = "gostock.admin-session"
 
-func (a *adminAuth) register(router *gin.Engine) {
+func (a *Admin) Register(router *gin.Engine) {
 	router.GET("/api/auth/session", a.status)
 	router.POST("/api/auth/login", a.login)
 	router.POST("/api/auth/activity", func(c *gin.Context) {
-		if err := requireNoBody(c); err != nil {
-			inventoryError(c, err)
+		if err := httpapi.RequireNoBody(c); err != nil {
+			httpapi.WriteError(c, err)
 			return
 		}
 		c.Status(http.StatusNoContent)
@@ -48,7 +49,7 @@ func (a *adminAuth) register(router *gin.Engine) {
 	router.POST("/api/auth/pin", a.changePIN)
 }
 
-func (a *adminAuth) protect(c *gin.Context) {
+func (a *Admin) Protect(c *gin.Context) {
 	path := c.Request.URL.Path
 	api := path == "/api" || strings.HasPrefix(path, "/api/")
 	photo := path == "/catalog" || strings.HasPrefix(path, "/catalog/")
@@ -84,14 +85,14 @@ func (a *adminAuth) protect(c *gin.Context) {
 	c.Next()
 }
 
-func (a *adminAuth) cookieName() string {
+func (a *Admin) cookieName() string {
 	if a.secure {
 		return "__Host-gostock_session"
 	}
 	return "gostock_session"
 }
 
-func (a *adminAuth) setCookie(c *gin.Context, value string, expires time.Time) {
+func (a *Admin) setCookie(c *gin.Context, value string, expires time.Time) {
 	cookie := &http.Cookie{
 		Name: a.cookieName(), Value: value, Path: "/", HttpOnly: true, Secure: a.secure,
 		SameSite: http.SameSiteStrictMode,
@@ -105,7 +106,7 @@ func (a *adminAuth) setCookie(c *gin.Context, value string, expires time.Time) {
 	http.SetCookie(c.Writer, cookie)
 }
 
-func (a *adminAuth) requestToken(c *gin.Context) ([sha256.Size]byte, bool) {
+func (a *Admin) requestToken(c *gin.Context) ([sha256.Size]byte, bool) {
 	cookie, err := c.Request.Cookie(a.cookieName())
 	if err != nil || len(cookie.Value) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
 		return [sha256.Size]byte{}, false
@@ -117,7 +118,7 @@ func (a *adminAuth) requestToken(c *gin.Context) ([sha256.Size]byte, bool) {
 	return sha256.Sum256(token), true
 }
 
-func (a *adminAuth) session(c *gin.Context, touch bool) (adminSession, error) {
+func (a *Admin) session(c *gin.Context, touch bool) (adminSession, error) {
 	hash, ok := a.requestToken(c)
 	entry := adminSession{tokenHash: hash}
 	if !ok {
@@ -125,7 +126,7 @@ func (a *adminAuth) session(c *gin.Context, touch bool) (adminSession, error) {
 	}
 	ctx := c.Request.Context()
 	now := a.now()
-	err := a.repo.db.QueryRowContext(ctx, `SELECT s.revision,s.expires_at,s.last_seen FROM admin_sessions s
+	err := a.db.QueryRowContext(ctx, `SELECT s.revision,s.expires_at,s.last_seen FROM admin_sessions s
 		JOIN admin_auth a ON a.id=1 AND a.revision=s.revision
 		WHERE s.token_hash=? AND s.expires_at>? AND s.last_seen>?`,
 		hash[:], now.Unix(), now.Add(-a.sessionIdle).Unix()).Scan(&entry.revision, &entry.expires, &entry.lastSeen)
@@ -136,7 +137,7 @@ func (a *adminAuth) session(c *gin.Context, touch bool) (adminSession, error) {
 		return entry, err
 	}
 	if touch && entry.lastSeen <= now.Add(-sessionTouchPeriod).Unix() {
-		result, err := a.repo.db.ExecContext(ctx, `UPDATE admin_sessions SET last_seen=max(last_seen,?)
+		result, err := a.db.ExecContext(ctx, `UPDATE admin_sessions SET last_seen=max(last_seen,?)
 			WHERE token_hash=? AND revision=? AND expires_at>? AND last_seen>?`,
 			now.Unix(), hash[:], entry.revision, now.Unix(), now.Add(-a.sessionIdle).Unix())
 		if err != nil {
@@ -154,7 +155,7 @@ func (a *adminAuth) session(c *gin.Context, touch bool) (adminSession, error) {
 	return entry, nil
 }
 
-func (a *adminAuth) status(c *gin.Context) {
+func (a *Admin) status(c *gin.Context) {
 	ctx := c.Request.Context()
 	cred, err := a.credential(ctx)
 	configured := err == nil
@@ -177,7 +178,7 @@ func (a *adminAuth) status(c *gin.Context) {
 	c.JSON(http.StatusOK, status)
 }
 
-func (a *adminAuth) login(c *gin.Context) {
+func (a *Admin) login(c *gin.Context) {
 	var input struct {
 		PIN string `json:"pin"`
 	}
@@ -186,7 +187,7 @@ func (a *adminAuth) login(c *gin.Context) {
 		return
 	}
 	if !validAdminPIN(input.PIN) {
-		a.respondError(c, inventoryInputError("PIN harus enam digit."))
+		a.respondError(c, httpapi.InputError("PIN harus enam digit."))
 		return
 	}
 	if !a.acquire() {
@@ -216,8 +217,8 @@ func (a *adminAuth) login(c *gin.Context) {
 	})
 }
 
-func (a *adminAuth) createSession(ctx context.Context, revision int64, digest, previous [sha256.Size]byte, now, expires time.Time) error {
-	return database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
+func (a *Admin) createSession(ctx context.Context, revision int64, digest, previous [sha256.Size]byte, now, expires time.Time) error {
+	return database.Transact(ctx, a.db, func(tx *sql.Tx) error {
 		var stored int64
 		err := tx.QueryRowContext(ctx, `UPDATE admin_auth SET failures=0,first_failure_at=0,blocked_until=0
 			WHERE id=1 AND revision=? AND blocked_until<=? RETURNING revision`, revision, now.Unix()).Scan(&stored)
@@ -237,13 +238,13 @@ func (a *adminAuth) createSession(ctx context.Context, revision int64, digest, p
 	})
 }
 
-func (a *adminAuth) endSession(c *gin.Context) {
-	if err := requireNoBody(c); err != nil {
-		inventoryError(c, err)
+func (a *Admin) endSession(c *gin.Context) {
+	if err := httpapi.RequireNoBody(c); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	entry := c.MustGet(adminContextKey).(adminSession)
-	if _, err := a.repo.db.ExecContext(c.Request.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", entry.tokenHash[:]); err != nil {
+	if _, err := a.db.ExecContext(c.Request.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", entry.tokenHash[:]); err != nil {
 		a.respondError(c, err)
 		return
 	}
@@ -251,7 +252,7 @@ func (a *adminAuth) endSession(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (a *adminAuth) changePIN(c *gin.Context) {
+func (a *Admin) changePIN(c *gin.Context) {
 	var input struct {
 		Current string `json:"current_pin"`
 		Next    string `json:"new_pin"`
@@ -261,7 +262,7 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 		return
 	}
 	if !validAdminPIN(input.Current) || !validAdminPIN(input.Next) || input.Current == input.Next {
-		a.respondError(c, inventoryInputError("PIN baru harus enam digit dan berbeda dari PIN saat ini."))
+		a.respondError(c, httpapi.InputError("PIN baru harus enam digit dan berbeda dari PIN saat ini."))
 		return
 	}
 	if !a.acquire() {
@@ -277,7 +278,7 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 		return
 	}
 	salt, hash := newPINHash(input.Next, a.pepper)
-	err = database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
+	err = database.Transact(ctx, a.db, func(tx *sql.Tx) error {
 		var valid bool
 		now := a.now()
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_sessions
@@ -300,14 +301,14 @@ func (a *adminAuth) changePIN(c *gin.Context) {
 }
 
 func readAuthJSON(c *gin.Context, input any) error {
-	if err := requireJSONContentType(c); err != nil {
+	if err := httpapi.RequireJSONContentType(c); err != nil {
 		return err
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
-	return decodeInventoryJSON(c.Request.Body, input)
+	return httpapi.DecodeJSON(c.Request.Body, input)
 }
 
-func (a *adminAuth) respondError(c *gin.Context, err error) {
+func (a *Admin) respondError(c *gin.Context, err error) {
 	var blocked pinThrottle
 	switch {
 	case errors.As(err, &blocked):
@@ -324,6 +325,6 @@ func (a *adminAuth) respondError(c *gin.Context, err error) {
 	case errors.Is(err, errPINSetup):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "setup"})
 	default:
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 	}
 }

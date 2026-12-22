@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
-
-type inventoryInputError string
-
-func (e inventoryInputError) Error() string { return string(e) }
 
 const (
 	maxInventoryValue   = 2_000_000_000
@@ -70,7 +68,7 @@ type StockMovement struct {
 func inventoryName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if utf8.RuneCountInString(name) > 120 {
-		return "", inventoryInputError("Nama maksimal 120 karakter.")
+		return "", httpapi.InputError("Nama maksimal 120 karakter.")
 	}
 	return name, nil
 }
@@ -86,13 +84,13 @@ func normalizeVariant(input VariantInput) (VariantInput, error) {
 		input.Size = "Jumbo"
 	}
 	if input.Size == "" || utf8.RuneCountInString(input.Size) > 40 {
-		return input, inventoryInputError("Ukuran wajib diisi, maksimal 40 karakter.")
+		return input, httpapi.InputError("Ukuran wajib diisi, maksimal 40 karakter.")
 	}
 	if input.Price != nil && (*input.Price <= 0 || *input.Price > maxInventoryValue) {
-		return input, inventoryInputError("Harga jual ukuran harus lebih dari Rp0.")
+		return input, httpapi.InputError("Harga jual ukuran harus lebih dari Rp0.")
 	}
 	if input.Stock != nil && (*input.Stock < 0 || *input.Stock > maxInventoryValue) {
-		return input, inventoryInputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
+		return input, httpapi.InputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
 	}
 	return input, nil
 }
@@ -102,15 +100,15 @@ func validateSizes(sizes []string) error {
 	for _, size := range sizes {
 		key := strings.ToLower(strings.Join(strings.Fields(size), " "))
 		if seen[key] {
-			return inventoryInputError("Ukuran duplikat: " + size)
+			return httpapi.InputError("Ukuran duplikat: " + size)
 		}
 		seen[key] = true
 	}
 	if seen["all size"] && len(sizes) > 1 {
-		return inventoryInputError("All Size harus menjadi satu-satunya ukuran pada motif.")
+		return httpapi.InputError("All Size harus menjadi satu-satunya ukuran pada motif.")
 	}
 	if len(sizes) > maxVariantsPerMotif {
-		return inventoryInputError("Maksimal 24 ukuran per motif.")
+		return httpapi.InputError("Maksimal 24 ukuran per motif.")
 	}
 	return nil
 }
@@ -129,14 +127,14 @@ func validateMotif(input MotifInput) (MotifInput, error) {
 			return input, err
 		}
 		if variant.Stock == nil {
-			return input, inventoryInputError(fmt.Sprintf("Isi stok fisik ukuran %s.", variant.Size))
+			return input, httpapi.InputError(fmt.Sprintf("Isi stok fisik ukuran %s.", variant.Size))
 		}
 		hasStock = hasStock || *variant.Stock > 0
 		sizes = append(sizes, variant.Size)
 		result.Variants = append(result.Variants, variant)
 	}
 	if !hasStock {
-		return input, inventoryInputError("Motif baru memerlukan minimal 1 pcs stok fisik.")
+		return input, httpapi.InputError("Motif baru memerlukan minimal 1 pcs stok fisik.")
 	}
 	return result, validateSizes(sizes)
 }

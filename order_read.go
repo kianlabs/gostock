@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
@@ -221,7 +222,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 		var err error
 		cursor, err = parseOrderPageCursor(f.Cursor)
 		if err != nil {
-			return OrderPage{}, inventoryInputError("Penanda halaman pesanan tidak valid.")
+			return OrderPage{}, httpapi.InputError("Penanda halaman pesanan tidak valid.")
 		}
 		if cursor.Now > 0 {
 			effectiveNow = cursor.Now
@@ -390,7 +391,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, pen
 		var err error
 		parsed, err = parseOrderPageCursor(cursor)
 		if err != nil {
-			return PreparationPage{}, inventoryInputError("Penanda halaman persiapan tidak valid.")
+			return PreparationPage{}, httpapi.InputError("Penanda halaman persiapan tidak valid.")
 		}
 		if parsed.Now > 0 {
 			effectiveNow = parsed.Now

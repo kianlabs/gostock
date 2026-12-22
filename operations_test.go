@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/tls"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kianlabs/gostock/internal/auth"
 	"github.com/kianlabs/gostock/internal/backup"
 	"github.com/kianlabs/gostock/internal/database"
 )
@@ -105,7 +105,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	}
 	const syntheticInitialPIN = "482913"
 	const syntheticRecoveredPIN = "739205"
-	if err := configureAdminPIN(ctx, db, liveDir, strings.NewReader(syntheticInitialPIN+"\n"+syntheticInitialPIN+"\n"), false); err != nil {
+	if err := auth.ConfigurePIN(ctx, db, liveDir, strings.NewReader(syntheticInitialPIN+"\n"+syntheticInitialPIN+"\n"), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO admin_sessions(token_hash,revision,expires_at,last_seen) VALUES (zeroblob(32),1,9999999999,100)"); err != nil {
@@ -129,7 +129,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pepperBytes, err := os.ReadFile(filepath.Join(liveDir, adminPepperName))
+	pepperBytes, err := os.ReadFile(filepath.Join(liveDir, auth.PepperName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err := os.WriteFile(withPepperDBPath, backupBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(withPepperDir, adminPepperName), pepperBytes, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(withPepperDir, auth.PepperName), pepperBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
 	restoredDB, err := database.Open(withPepperDBPath)
@@ -163,13 +163,11 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err := restoredDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_sessions").Scan(&sessions); err != nil || sessions != 0 {
 		t.Fatalf("restored sessions = %d, err=%v; want 0", sessions, err)
 	}
-	authWithPepper, err := newAdminAuth(restoredDB, withPepperDir, false)
+	authWithPepper, err := auth.New(restoredDB, withPepperDir, false)
 	if err != nil {
 		t.Fatalf("newAdminAuth with pepper failed: %v", err)
 	}
-	if _, err := authWithPepper.verify(ctx, syntheticInitialPIN, 0, ""); err != nil {
-		t.Fatalf("verify initial PIN after restore with pepper failed: %v", err)
-	}
+	authTestLogin(t, newServerRouter(NewProductRepository(restoredDB), t.TempDir(), authWithPepper), syntheticInitialPIN)
 
 	restored := inventoryFixture{t, restoredDB, newRouter(NewProductRepository(restoredDB))}
 	assertMVPStock(t, restored, model, 4, 2)
@@ -178,16 +176,14 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	wrongDir := t.TempDir()
 	wrongPepper := bytes.Clone(pepperBytes)
 	wrongPepper[0] ^= 1
-	if err := os.WriteFile(filepath.Join(wrongDir, adminPepperName), wrongPepper, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(wrongDir, auth.PepperName), wrongPepper, 0600); err != nil {
 		t.Fatal(err)
 	}
-	wrong, err := newAdminAuth(restoredDB, wrongDir, false)
+	wrong, err := auth.New(restoredDB, wrongDir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wrong.verify(ctx, syntheticInitialPIN, 0, ""); !errors.Is(err, errPINMismatch) {
-		t.Fatalf("wrong pepper: %v", err)
-	}
+	requireInventoryStatus(t, authTestRequest(newServerRouter(NewProductRepository(restoredDB), t.TempDir(), wrong), "POST", "/api/auth/login", `{"pin":"`+syntheticInitialPIN+`"}`, nil, ""), 401)
 
 	// Tanpa pepper, akses ditolak sampai PIN dipulihkan.
 	withoutPepperDir := t.TempDir()
@@ -203,19 +199,17 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err := database.Migrate(recoveredDB); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newAdminAuth(recoveredDB, withoutPepperDir, false); err == nil {
+	if _, err := auth.New(recoveredDB, withoutPepperDir, false); err == nil {
 		t.Fatal("expected newAdminAuth to fail closed when admin-pin.pepper is missing")
 	}
-	if err := configureAdminPIN(ctx, recoveredDB, withoutPepperDir, strings.NewReader(syntheticRecoveredPIN+"\n"+syntheticRecoveredPIN+"\n"), true); err != nil {
+	if err := auth.ConfigurePIN(ctx, recoveredDB, withoutPepperDir, strings.NewReader(syntheticRecoveredPIN+"\n"+syntheticRecoveredPIN+"\n"), true); err != nil {
 		t.Fatalf("pin reset recovery failed: %v", err)
 	}
-	authRecovered, err := newAdminAuth(recoveredDB, withoutPepperDir, false)
+	authRecovered, err := auth.New(recoveredDB, withoutPepperDir, false)
 	if err != nil {
 		t.Fatalf("newAdminAuth after pin reset failed: %v", err)
 	}
-	if _, err := authRecovered.verify(ctx, syntheticRecoveredPIN, 0, ""); err != nil {
-		t.Fatalf("verify recovered PIN failed: %v", err)
-	}
+	authTestLogin(t, newServerRouter(NewProductRepository(recoveredDB), t.TempDir(), authRecovered), syntheticRecoveredPIN)
 	var recoveredEvents int
 	if err := recoveredDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_security_events WHERE kind='pin_recovered'").Scan(&recoveredEvents); err != nil || recoveredEvents != 1 {
 		t.Fatalf("expected 1 pin_recovered event, got %d (%v)", recoveredEvents, err)

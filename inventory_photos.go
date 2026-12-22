@@ -17,6 +17,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 const (
@@ -39,24 +40,24 @@ var photoUploadSlot = make(chan struct{}, 1)
 func readPhoto(r io.Reader) (*inventoryPhoto, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxPhotoBytes+1))
 	if errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, inventoryInputError("Unggahan foto tidak lengkap. Coba unggah kembali.")
+		return nil, httpapi.InputError("Unggahan foto tidak lengkap. Coba unggah kembali.")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read photo: %w", err)
 	}
 	if len(data) > maxPhotoBytes {
-		return nil, inventoryInputError("Setiap foto maksimal 5 MiB.")
+		return nil, httpapi.InputError("Setiap foto maksimal 5 MiB.")
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "jpeg" && format != "png") {
-		return nil, inventoryInputError("Gunakan foto JPEG atau PNG yang valid.")
+		return nil, httpapi.InputError("Gunakan foto JPEG atau PNG yang valid.")
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPhotoPixels/config.Height {
-		return nil, inventoryInputError("Resolusi foto maksimal 16 megapiksel.")
+		return nil, httpapi.InputError("Resolusi foto maksimal 16 megapiksel.")
 	}
 	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, inventoryInputError("File foto rusak atau tidak lengkap.")
+		return nil, httpapi.InputError("File foto rusak atau tidak lengkap.")
 	}
 
 	width, height := config.Width, config.Height
@@ -215,7 +216,7 @@ func photoHandler(repo *ProductRepository) gin.HandlerFunc {
 		thumbnail := c.Query("thumbnail") == "1"
 		mime, data, err := repo.photo(c.Request.Context(), id, thumbnail)
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		etag := strconv.Quote(fmt.Sprintf("%s-%t", id, thumbnail))

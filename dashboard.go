@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 type Dashboard struct {
@@ -46,6 +47,6 @@ func (r *ProductRepository) dashboard(ctx context.Context, now time.Time) (Dashb
 func dashboardHandler(repo *ProductRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		result, err := repo.dashboard(c.Request.Context(), time.Now())
-		orderJSON(c, http.StatusOK, result, err)
+		httpapi.Respond(c, http.StatusOK, result, err)
 	}
 }

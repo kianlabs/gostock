@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kianlabs/gostock/internal/auth"
 	"github.com/kianlabs/gostock/internal/backup"
 	"github.com/kianlabs/gostock/internal/database"
 )
@@ -163,7 +164,7 @@ func runServer(ctx context.Context, dataDir string) error {
 	if err := database.Migrate(db); err != nil {
 		return err
 	}
-	auth, err := newAdminAuth(db, dataDir, settings.secureCookies)
+	auth, err := auth.New(db, dataDir, settings.secureCookies)
 	if err != nil {
 		return err
 	}
@@ -179,9 +180,9 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 	if len(args) == 3 && args[0] == "pepper" && (args[1] == "backup" || args[1] == "restore") {
 		var err error
 		if args[1] == "backup" {
-			err = backupPepper(dataDir, args[2], input)
+			err = auth.BackupPepper(dataDir, args[2], input)
 		} else {
-			err = restorePepper(dataDir, args[2], input)
+			err = auth.RestorePepper(dataDir, args[2], input)
 		}
 		if err != nil {
 			return err
@@ -220,7 +221,7 @@ func runCommand(ctx context.Context, args []string, input io.Reader) error {
 			if err := database.Migrate(db); err != nil {
 				return err
 			}
-			if err := configureAdminPIN(ctx, db, dataDir, input, args[1] == "reset"); err != nil {
+			if err := auth.ConfigurePIN(ctx, db, dataDir, input, args[1] == "reset"); err != nil {
 				return err
 			}
 			fmt.Println("PIN administrator tersimpan.")

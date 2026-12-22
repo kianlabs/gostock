@@ -2,13 +2,10 @@ package main
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"strconv"
@@ -16,79 +13,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
-
-const maxInventoryJSON = 128 << 10
-
-func decodeInventoryJSON(body io.Reader, output any) error {
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(output); err != nil {
-		return requestReadError(err)
-	}
-	var extra json.RawMessage
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return requestReadError(err)
-	}
-	return nil
-}
-
-func requestReadError(err error) error {
-	var sizeError *http.MaxBytesError
-	if errors.As(err, &sizeError) {
-		return sizeError
-	}
-	return inventoryInputError("Isi permintaan tidak valid.")
-}
-
-type unsupportedMediaTypeError struct{}
-
-func (unsupportedMediaTypeError) Error() string {
-	return "Format permintaan harus JSON."
-}
-
-func requireJSONContentType(c *gin.Context) error {
-	media, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
-	if err != nil || media != "application/json" {
-		return unsupportedMediaTypeError{}
-	}
-	return nil
-}
-
-// Tolak payload pada endpoint tanpa body agar data tambahan tidak diabaikan diam-diam.
-func requireNoBody(c *gin.Context) error {
-	if c.Request.Body == nil || c.Request.ContentLength == 0 {
-		return nil
-	}
-	var one [1]byte
-	n, err := c.Request.Body.Read(one[:])
-	if n > 0 {
-		return inventoryInputError("Permintaan ini tidak menerima isi.")
-	}
-	if err != nil && err != io.EOF {
-		return requestReadError(err)
-	}
-	return nil
-}
-
-func readJSON(c *gin.Context, output any) error {
-	if err := requireJSONContentType(c); err != nil {
-		return err
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxInventoryJSON)
-	return decodeInventoryJSON(c.Request.Body, output)
-}
 
 func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inventoryPhoto, error) {
 	media, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if media != "multipart/form-data" {
-		return nil, readJSON(c, output)
+		return nil, httpapi.ReadJSON(c, output)
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
-		return nil, requestReadError(err)
+		return nil, httpapi.ReadError(err)
 	}
 	photos := make(map[int]*inventoryPhoto)
 	hasData := false
@@ -98,16 +35,16 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 			break
 		}
 		if err != nil {
-			return nil, requestReadError(err)
+			return nil, httpapi.ReadError(err)
 		}
 		name := part.FormName()
 		// FormData mengirim nama bawaan "blob" untuk Blob. Nama berkas kosong eksplisit berbeda dari parameter yang tidak dikirim.
 		if name == "data" && !hasData && (part.FileName() == "" || part.FileName() == "blob") {
 			media, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {
-				return nil, unsupportedMediaTypeError{}
+				return nil, httpapi.UnsupportedMediaTypeError{}
 			}
-			if err := decodeInventoryJSON(http.MaxBytesReader(c.Writer, part, maxInventoryJSON), output); err != nil {
+			if err := httpapi.DecodeJSON(http.MaxBytesReader(c.Writer, part, httpapi.MaxJSON), output); err != nil {
 				return nil, err
 			}
 			hasData = true
@@ -115,7 +52,7 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 		}
 		index, err := strconv.Atoi(strings.TrimPrefix(name, "photo_"))
 		if err != nil || !strings.HasPrefix(name, "photo_") || index < 0 || index >= maxPhotos || photos[index] != nil || part.FileName() == "" {
-			return nil, inventoryInputError("Kolom unggahan foto tidak valid atau duplikat.")
+			return nil, httpapi.InputError("Kolom unggahan foto tidak valid atau duplikat.")
 		}
 		photo, err := readPhoto(part)
 		if err != nil {
@@ -124,7 +61,7 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 		photos[index] = photo
 	}
 	if !hasData {
-		return nil, inventoryInputError("Data formulir wajib diisi.")
+		return nil, httpapi.InputError("Data formulir wajib diisi.")
 	}
 	return photos, nil
 }
@@ -136,7 +73,7 @@ func limitPhotoUploads(c *gin.Context) {
 		case photoUploadSlot <- struct{}{}:
 			defer func() { <-photoUploadSlot }()
 		default:
-			inventoryError(c, errPhotoBusy)
+			httpapi.WriteError(c, httpapi.ErrPhotoBusy)
 			c.Abort()
 			return
 		}
@@ -144,56 +81,14 @@ func limitPhotoUploads(c *gin.Context) {
 	c.Next()
 }
 
-var errPhotoBusy = errors.New("unggahan lain sedang diproses")
-
-type inventoryNotFoundError string
-
-func (e inventoryNotFoundError) Error() string { return string(e) }
-
-func inventoryError(c *gin.Context, err error) {
-	var input inventoryInputError
-	var notFound inventoryNotFoundError
-	var sizeError *http.MaxBytesError
-	var mediaError unsupportedMediaTypeError
-	switch {
-	case errors.As(err, &mediaError):
-		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": err.Error()})
-	case errors.As(err, &sizeError):
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Ukuran permintaan melebihi batas."})
-	case errors.Is(err, errPhotoBusy):
-		c.Header("Retry-After", "2")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unggahan lain sedang diproses. Coba lagi."})
-	case errors.As(err, &input):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-	case errors.As(err, &notFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": notFound.Error()})
-	case errors.Is(err, sql.ErrNoRows):
-		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan."})
-	case errors.Is(err, database.ErrConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	default:
-		log.Printf("inventory request failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
-	}
-}
-
-func routeEntityID(c *gin.Context, name, label string) (int, bool) {
-	id, err := strconv.Atoi(c.Param(name))
-	if err != nil || id <= 0 {
-		inventoryError(c, inventoryInputError("ID "+label+" tidak valid."))
-		return 0, false
-	}
-	return id, true
-}
-
 func routeInventoryID(c *gin.Context, name string) (int, bool) {
-	return routeEntityID(c, name, "barang")
+	return httpapi.EntityID(c, name, "barang")
 }
 
 func requestOperation(c *gin.Context, scope string, data any, photos map[int]*inventoryPhoto) (database.Operation, error) {
 	key := c.GetHeader("Idempotency-Key")
 	if len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
-		return database.Operation{}, inventoryInputError("Kunci pengiriman tidak valid.")
+		return database.Operation{}, httpapi.InputError("Kunci pengiriman tidak valid.")
 	}
 	op := database.Operation{Scope: scope, Key: key}
 	if key == "" {
@@ -258,29 +153,29 @@ func readProductForm(c *gin.Context) (CreateProductRequest, map[int]*inventoryPh
 		return input, nil, err
 	}
 	if input.Name == "" {
-		return input, nil, inventoryInputError("Nama model wajib diisi.")
+		return input, nil, httpapi.InputError("Nama model wajib diisi.")
 	}
 	if input.Price <= 0 {
-		return input, nil, inventoryInputError("Harga dasar harus lebih dari Rp0.")
+		return input, nil, httpapi.InputError("Harga dasar harus lebih dari Rp0.")
 	}
 	if input.Price > maxInventoryValue {
-		return input, nil, inventoryInputError("Harga dasar melebihi batas.")
+		return input, nil, httpapi.InputError("Harga dasar melebihi batas.")
 	}
 	if input.InitialMotifs != nil {
 		if input.InitialMotif != nil || len(input.InitialMotifs) == 0 || len(input.InitialMotifs) > maxMotifsPerBatch || len(input.InitialMotifs) != len(photos) {
-			return input, nil, inventoryInputError("Pilih satu foto untuk setiap motif.")
+			return input, nil, httpapi.InputError("Pilih satu foto untuk setiap motif.")
 		}
 		for i := range input.InitialMotifs {
 			if photos[i] == nil {
-				return input, nil, inventoryInputError("Urutan foto motif tidak valid.")
+				return input, nil, httpapi.InputError("Urutan foto motif tidak valid.")
 			}
 		}
 	} else if len(photos) > 1 || len(photos) == 1 && photos[0] == nil {
-		return input, nil, inventoryInputError("Foto model tidak valid.")
+		return input, nil, httpapi.InputError("Foto model tidak valid.")
 	}
 	for i, raw := range input.motifs() {
 		if c.Request.Method != http.MethodPost || raw.ModelPhotoURL != "" {
-			return input, nil, inventoryInputError("Gunakan foto unggahan model baru untuk motif awal.")
+			return input, nil, httpapi.InputError("Gunakan foto unggahan model baru untuk motif awal.")
 		}
 		motif, err := validateMotif(raw)
 		if err != nil {
@@ -302,7 +197,7 @@ func (h inventoryHTTP) product(c *gin.Context) {
 	}
 	product, err := h.getProduct(c, id)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, product)
@@ -333,8 +228,8 @@ func (h inventoryHTTP) updateProduct(c *gin.Context) {
 }
 
 func (h inventoryHTTP) archiveProduct(c *gin.Context) {
-	if err := requireNoBody(c); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.RequireNoBody(c); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	if id, ok := routeInventoryID(c, "product"); ok {
@@ -344,7 +239,7 @@ func (h inventoryHTTP) archiveProduct(c *gin.Context) {
 
 func sendInventoryNoContent(c *gin.Context, err error) {
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)

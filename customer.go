@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 type CustomerInput struct {
@@ -65,7 +65,7 @@ func normalizePhone(raw string) (string, error) {
 			return number, nil
 		}
 	}
-	return "", inventoryInputError("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…")
+	return "", httpapi.InputError("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…")
 }
 
 func validateCustomer(input CustomerInput) (CustomerInput, error) {
@@ -74,7 +74,7 @@ func validateCustomer(input CustomerInput) (CustomerInput, error) {
 	input.Notes = strings.TrimSpace(input.Notes)
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 120 ||
 		utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
-		return input, inventoryInputError("Nama wajib diisi (maks. 120 karakter). Alamat dan catatan maks. 500 karakter.")
+		return input, httpapi.InputError("Nama wajib diisi (maks. 120 karakter). Alamat dan catatan maks. 500 karakter.")
 	}
 	phone, err := normalizePhone(input.Phone)
 	input.Phone = phone
@@ -175,14 +175,14 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 	group := router.Group("/api/customers")
 	group.GET("", func(c *gin.Context) {
 		search := strings.TrimSpace(c.Query("q"))
-		after, err := queryCursor(c.Query("after"))
+		after, err := httpapi.QueryCursor(c.Query("after"))
 		if err != nil || utf8.RuneCountInString(search) > 120 {
-			inventoryError(c, inventoryInputError("Pencarian pelanggan tidak valid."))
+			httpapi.WriteError(c, httpapi.InputError("Pencarian pelanggan tidak valid."))
 			return
 		}
 		result, err := repo.customers(c.Request.Context(), search, after)
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		next := 0
@@ -193,16 +193,16 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 		c.JSON(http.StatusOK, gin.H{"customers": result, "next": next})
 	})
 	group.GET("/:customer", func(c *gin.Context) {
-		id, ok := routeEntityID(c, "customer", "pelanggan")
+		id, ok := httpapi.EntityID(c, "customer", "pelanggan")
 		if !ok {
 			return
 		}
 		customer, err := repo.customer(c.Request.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = inventoryNotFoundError("Pelanggan tidak ditemukan.")
+			err = httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, customer)
@@ -211,7 +211,7 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 		id, status := 0, http.StatusCreated
 		if c.Request.Method == http.MethodPatch {
 			var ok bool
-			id, ok = routeEntityID(c, "customer", "pelanggan")
+			id, ok = httpapi.EntityID(c, "customer", "pelanggan")
 			if !ok {
 				return
 			}
@@ -221,31 +221,20 @@ func registerCustomerRoutes(router *gin.Engine, repo *ProductRepository) {
 			CustomerInput
 			Expected *CustomerInput `json:"expected"`
 		}
-		if err := readJSON(c, &request); err != nil {
-			inventoryError(c, err)
+		if err := httpapi.ReadJSON(c, &request); err != nil {
+			httpapi.WriteError(c, err)
 			return
 		}
 		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = inventoryNotFoundError("Pelanggan tidak ditemukan.")
+			err = httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}
 		if err != nil {
-			inventoryError(c, err)
+			httpapi.WriteError(c, err)
 			return
 		}
 		c.JSON(status, customer)
 	}
 	group.POST("", save)
 	group.PATCH("/:customer", save)
-}
-
-func queryCursor(raw string) (int, error) {
-	if raw == "" {
-		return 0, nil
-	}
-	id, err := strconv.Atoi(raw)
-	if err != nil || id < 1 {
-		return 0, inventoryInputError("Posisi halaman tidak valid.")
-	}
-	return id, nil
 }

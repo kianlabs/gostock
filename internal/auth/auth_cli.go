@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"bufio"
@@ -19,11 +19,11 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-const adminPepperName = "admin-pin.pepper"
+const PepperName = "admin-pin.pepper"
 const adminPepperBytes = 32
 
 func readAdminPepper(dataDir string) ([]byte, error) {
-	path := filepath.Join(dataDir, adminPepperName)
+	path := filepath.Join(dataDir, PepperName)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func createOrReadAdminPepper(dataDir string) ([]byte, error) {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return nil, err
 	}
-	if err := privatefile.Publish(file.Name(), filepath.Join(dataDir, adminPepperName)); err != nil {
+	if err := privatefile.Publish(file.Name(), filepath.Join(dataDir, PepperName)); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return readAdminPepper(dataDir)
 		}
@@ -107,8 +107,8 @@ func readConfirmedPIN(input io.Reader) (string, error) {
 	return pin, nil
 }
 
-func configureAdminPIN(ctx context.Context, db *sql.DB, dataDir string, input io.Reader, reset bool) error {
-	a := &adminAuth{repo: NewProductRepository(db)}
+func ConfigurePIN(ctx context.Context, db *sql.DB, dataDir string, input io.Reader, reset bool) error {
+	a := &Admin{db: db}
 	configured, err := a.configured(ctx)
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func configureAdminPIN(ctx context.Context, db *sql.DB, dataDir string, input io
 		return fmt.Errorf("siapkan pepper PIN: %w", err)
 	}
 	salt, hash := newPINHash(pin, pepper)
-	return database.Transact(ctx, a.repo.db, func(tx *sql.Tx) error {
+	return database.Transact(ctx, a.db, func(tx *sql.Tx) error {
 		if reset {
 			return rotateAdminPIN(ctx, tx, salt, hash, 0, "pin_recovered", time.Now().Unix())
 		}
@@ -194,7 +194,7 @@ func pepperBackupKey(passphrase, salt []byte) []byte {
 	return argon2.IDKey(passphrase, salt, 3, 64*1024, 2, 32)
 }
 
-func backupPepper(dataDir, destination string, input io.Reader) error {
+func BackupPepper(dataDir, destination string, input io.Reader) error {
 	pepper, err := readAdminPepper(dataDir)
 	if err != nil {
 		return fmt.Errorf("baca pepper PIN: %w", err)
@@ -226,8 +226,8 @@ func backupPepper(dataDir, destination string, input io.Reader) error {
 	return publishPrivateFile(destination, payload)
 }
 
-func restorePepper(dataDir, source string, input io.Reader) error {
-	if _, err := os.Lstat(filepath.Join(dataDir, adminPepperName)); err == nil {
+func RestorePepper(dataDir, source string, input io.Reader) error {
+	if _, err := os.Lstat(filepath.Join(dataDir, PepperName)); err == nil {
 		return errors.New("pepper PIN sudah ada; pemulihan tidak menimpa pepper aktif")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -265,7 +265,7 @@ func restorePepper(dataDir, source string, input io.Reader) error {
 	if len(pepper) != adminPepperBytes {
 		return errors.New("isi cadangan pepper tidak valid")
 	}
-	return publishPrivateFile(filepath.Join(dataDir, adminPepperName), pepper)
+	return publishPrivateFile(filepath.Join(dataDir, PepperName), pepper)
 }
 
 // Gunakan berkas sementara di direktori tujuan agar publikasi atomik tanpa menimpa berkas lama.

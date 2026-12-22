@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"bytes"
@@ -43,9 +43,9 @@ func newAdminFixture(t *testing.T) *adminFixture {
 	return &adminFixture{db: db, dir: dir, now: time.Now().Truncate(time.Second)}
 }
 
-func (f *adminFixture) auth(t *testing.T, secure bool) *adminAuth {
+func (f *adminFixture) auth(t *testing.T, secure bool) *Admin {
 	t.Helper()
-	auth, err := newAdminAuth(f.db, f.dir, secure)
+	auth, err := New(f.db, f.dir, secure)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func (f *adminFixture) auth(t *testing.T, secure bool) *adminAuth {
 
 func (f *adminFixture) configure(t *testing.T, pin string, reset bool) {
 	t.Helper()
-	if err := configureAdminPIN(t.Context(), f.db, f.dir, strings.NewReader(pin+"\n"+pin+"\n"), reset); err != nil {
+	if err := ConfigurePIN(t.Context(), f.db, f.dir, strings.NewReader(pin+"\n"+pin+"\n"), reset); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -76,10 +76,10 @@ func authTestRequest(router http.Handler, method, path, body string, cookie *htt
 	return response
 }
 
-func authTestServer(a *adminAuth) http.Handler {
+func authTestServer(a *Admin) http.Handler {
 	router := gin.New()
-	router.Use(a.protect)
-	a.register(router)
+	router.Use(a.Protect)
+	a.Register(router)
 	router.GET("/api/orders", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/api/photos/:photo", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	router.GET("/catalog/posters/fixture.jpg", func(c *gin.Context) { c.Status(http.StatusNoContent) })
@@ -119,7 +119,7 @@ func TestAdminPINSetupSessionAccessAndDeviceRevocation(t *testing.T) {
 	fixture.configure(t, authFixturePIN, false)
 	a = fixture.auth(t, true)
 	router = authTestServer(a)
-	file, err := os.Stat(filepath.Join(fixture.dir, adminPepperName))
+	file, err := os.Stat(filepath.Join(fixture.dir, PepperName))
 	if err != nil || file.Mode().Perm() != 0600 || file.Size() != adminPepperBytes {
 		t.Fatalf("pepper mode or size invalid: %v", err)
 	}
@@ -278,85 +278,4 @@ func TestAdminFailedAttemptsAreAtomicAndBounded(t *testing.T) {
 	if wrong != auth.maxFailures-1 || locked != 2 {
 		t.Fatalf("wrong/locked: %d/%d", wrong, locked)
 	}
-}
-
-func TestAdminForwardedHeadersDoNotChangeTrust(t *testing.T) {
-	f := newAdminFixture(t)
-	f.configure(t, authFixturePIN, false)
-	auth := f.auth(t, true)
-	router := buildRouter(auth.repo, auth)
-	router.GET("/test-client", func(c *gin.Context) { c.String(200, c.ClientIP()) })
-	for _, path := range []string{"/test-client", "/api/orders", "/api/photos/invalid", "/catalog/posters/test.jpg"} {
-		req := httptest.NewRequest("GET", path, nil)
-		req.RemoteAddr = "127.0.0.1:40000"
-		for _, name := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"} {
-			req.Header.Set(name, "192.0.2.10")
-		}
-		res := httptest.NewRecorder()
-		router.ServeHTTP(res, req)
-		if path == "/test-client" {
-			if res.Body.String() != "127.0.0.1" {
-				t.Error("untrusted client header was used")
-			}
-		} else if res.Code != 401 || res.Header().Get("Cache-Control") != "private, no-store" {
-			t.Errorf("%s: status %d", path, res.Code)
-		}
-	}
-}
-
-func TestServerRouterPrivateOperations(t *testing.T) {
-	admin := newAdminFixture(t)
-	admin.configure(t, authFixturePIN, false)
-	repo := NewProductRepository(admin.db)
-	f := inventoryFixture{t, admin.db, newRouter(repo)}
-	model := f.createModel()
-	v := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
-	c := createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
-	body, err := json.Marshal(mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := newServerRouter(repo, t.TempDir(), admin.auth(t, false))
-	check := func(cookie *http.Cookie, origin string, want int) {
-		t.Helper()
-		req := httptest.NewRequest("POST", "/api/orders", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "router-order")
-		if cookie != nil {
-			req.AddCookie(cookie)
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		res := httptest.NewRecorder()
-		router.ServeHTTP(res, req)
-		requireInventoryStatus(t, res, want)
-	}
-	private := func(cookie *http.Cookie) {
-		t.Helper()
-		for _, path := range []string{"/api/customers", model + "/stock", "/api/photos/fixture"} {
-			method := "GET"
-			if path == model+"/stock" {
-				method = "POST"
-			}
-			res := authTestRequest(router, method, path, "", cookie, "")
-			requireInventoryStatus(t, res, 401)
-			if res.Header().Get("Cache-Control") != "private, no-store" {
-				t.Errorf("cache %s", path)
-			}
-		}
-	}
-	private(nil)
-	check(nil, "", 401)
-	session := authTestLogin(t, router, authFixturePIN)
-	check(session, "https://other.example", 403)
-	f.count("SELECT COUNT(*) FROM orders", 0)
-	assertMVPStock(t, f, model, 3, 0)
-	check(session, "", 201)
-	check(session, "", 201)
-	requireInventoryStatus(t, authTestRequest(router, "POST", "/api/auth/lock", "", session, ""), 204)
-	check(session, "", 401)
-	private(session)
-	f.count("SELECT COUNT(*) FROM orders", 1)
-	assertMVPStock(t, f, model, 3, 2)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 func registerOrderRoutes(router *gin.Engine, repo *ProductRepository) {
@@ -28,7 +29,7 @@ type orderHTTP struct{ repo *ProductRepository }
 func (h orderHTTP) list(c *gin.Context) {
 	f := OrderFilter{Search: strings.TrimSpace(c.Query("q")), Status: c.Query("status"), Payment: c.Query("payment"), Channel: c.Query("channel"), Now: time.Now().Unix()}
 	var err error
-	f.Customer, err = queryCursor(c.Query("customer"))
+	f.Customer, err = httpapi.QueryCursor(c.Query("customer"))
 	f.Cursor = c.Query("before")
 	if utf8.RuneCountInString(f.Cursor) > 64 {
 		err = fmt.Errorf("cursor too long")
@@ -39,100 +40,83 @@ func (h orderHTTP) list(c *gin.Context) {
 		f.DayStart, f.DayEnd = day.Unix(), day.AddDate(0, 0, 1).Unix()
 	}
 	if err != nil || utf8.RuneCountInString(f.Search) > 120 ||
-		!oneOf(f.Status, "", "active", "keep", "prepared", "completed", "cancelled", "expiring") ||
-		!oneOf(f.Payment, "", "paid", "unpaid", "refunded") || !oneOf(f.Channel, "", "btc", "courier", "direct") {
-		inventoryError(c, inventoryInputError("Filter pesanan tidak valid."))
+		!httpapi.OneOf(f.Status, "", "active", "keep", "prepared", "completed", "cancelled", "expiring") ||
+		!httpapi.OneOf(f.Payment, "", "paid", "unpaid", "refunded") || !httpapi.OneOf(f.Channel, "", "btc", "courier", "direct") {
+		httpapi.WriteError(c, httpapi.InputError("Filter pesanan tidak valid."))
 		return
 	}
 	result, err := h.repo.listOrders(c.Request.Context(), f)
-	orderJSON(c, http.StatusOK, result, err)
-}
-
-func oneOf(value string, options ...string) bool {
-	for _, option := range options {
-		if value == option {
-			return true
-		}
-	}
-	return false
+	httpapi.Respond(c, http.StatusOK, result, err)
 }
 
 func (h orderHTTP) detail(c *gin.Context) {
-	id, ok := routeEntityID(c, "order", "pesanan")
+	id, ok := httpapi.EntityID(c, "order", "pesanan")
 	if !ok {
 		return
 	}
 	detail, err := h.repo.orderDetail(c.Request.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = inventoryNotFoundError("Pesanan tidak ditemukan.")
+		err = httpapi.NotFoundError("Pesanan tidak ditemukan.")
 	}
-	orderJSON(c, http.StatusOK, detail, err)
+	httpapi.Respond(c, http.StatusOK, detail, err)
 }
 
 func orderOperation(c *gin.Context, scope string, data any) (database.Operation, error) {
 	if c.GetHeader("Idempotency-Key") == "" {
-		return database.Operation{}, inventoryInputError("Kunci pengiriman pesanan wajib diisi.")
+		return database.Operation{}, httpapi.InputError("Kunci pengiriman pesanan wajib diisi.")
 	}
 	return requestOperation(c, scope, data, nil)
 }
 
 func (h orderHTTP) create(c *gin.Context) {
 	var input OrderInput
-	err := readJSON(c, &input)
+	err := httpapi.ReadJSON(c, &input)
 	if err == nil {
 		err = validateOrder(&input)
 	}
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	op, err := orderOperation(c, "orders:create", input)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	result, err := h.repo.createOrder(c.Request.Context(), input, op, time.Now())
-	orderJSON(c, http.StatusCreated, result, err)
+	httpapi.Respond(c, http.StatusCreated, result, err)
 }
 
 func (h orderHTTP) action(c *gin.Context) {
-	id, ok := routeEntityID(c, "order", "pesanan")
+	id, ok := httpapi.EntityID(c, "order", "pesanan")
 	if !ok {
 		return
 	}
 	var input OrderAction
-	if err := readJSON(c, &input); err != nil {
-		inventoryError(c, err)
+	if err := httpapi.ReadJSON(c, &input); err != nil {
+		httpapi.WriteError(c, err)
 		return
 	}
 	op, err := orderOperation(c, fmt.Sprintf("orders:action:%d", id), input)
 	if err != nil {
-		inventoryError(c, err)
+		httpapi.WriteError(c, err)
 		return
 	}
 	result, err := h.repo.changeOrder(c.Request.Context(), id, input, op, time.Now())
 	if errors.Is(err, sql.ErrNoRows) {
-		err = inventoryNotFoundError("Pesanan tidak ditemukan.")
+		err = httpapi.NotFoundError("Pesanan tidak ditemukan.")
 	}
-	orderJSON(c, http.StatusOK, result, err)
+	httpapi.Respond(c, http.StatusOK, result, err)
 }
 
 func (h orderHTTP) preparation(c *gin.Context) {
 	channel := c.Query("channel")
 	cursor := c.Query("before")
 	pending := c.Query("pending") == "1"
-	if len(cursor) > 64 || !oneOf(channel, "", "btc", "courier", "direct") || !oneOf(c.Query("pending"), "", "0", "1") {
-		inventoryError(c, inventoryInputError("Filter persiapan tidak valid."))
+	if len(cursor) > 64 || !httpapi.OneOf(channel, "", "btc", "courier", "direct") || !httpapi.OneOf(c.Query("pending"), "", "0", "1") {
+		httpapi.WriteError(c, httpapi.InputError("Filter persiapan tidak valid."))
 		return
 	}
 	result, err := h.repo.preparation(c.Request.Context(), channel, pending, cursor, time.Now().Unix())
-	orderJSON(c, http.StatusOK, result, err)
-}
-
-func orderJSON(c *gin.Context, status int, result any, err error) {
-	if err != nil {
-		inventoryError(c, err)
-		return
-	}
-	c.JSON(status, result)
+	httpapi.Respond(c, http.StatusOK, result, err)
 }

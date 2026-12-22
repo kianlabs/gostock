@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -37,8 +37,8 @@ type pinThrottle struct{ until int64 }
 
 func (pinThrottle) Error() string { return "Terlalu banyak percobaan. Coba lagi nanti." }
 
-type adminAuth struct {
-	repo        *ProductRepository
+type Admin struct {
+	db          *sql.DB
 	pepper      []byte
 	secure      bool
 	maxFailures int
@@ -54,9 +54,9 @@ type adminAuth struct {
 	crossOrigin       *http.CrossOriginProtection
 }
 
-func newAdminAuth(db *sql.DB, dataDir string, secureCookies bool) (*adminAuth, error) {
-	auth := &adminAuth{
-		repo: NewProductRepository(db), secure: secureCookies, now: time.Now,
+func New(db *sql.DB, dataDir string, secureCookies bool) (*Admin, error) {
+	auth := &Admin{
+		db: db, secure: secureCookies, now: time.Now,
 		maxFailures: 5, kdfSlot: make(chan struct{}, 1),
 		crossOrigin: http.NewCrossOriginProtection(),
 	}
@@ -119,15 +119,15 @@ type adminCredential struct {
 	revision, blocked int64
 }
 
-func (a *adminAuth) configured(ctx context.Context) (bool, error) {
+func (a *Admin) configured(ctx context.Context) (bool, error) {
 	var exists bool
-	err := a.repo.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_auth WHERE id=1)").Scan(&exists)
+	err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_auth WHERE id=1)").Scan(&exists)
 	return exists, err
 }
 
-func (a *adminAuth) credential(ctx context.Context) (adminCredential, error) {
+func (a *Admin) credential(ctx context.Context) (adminCredential, error) {
 	var cred adminCredential
-	err := a.repo.db.QueryRowContext(ctx, `SELECT pin_salt,pin_hash,revision,blocked_until
+	err := a.db.QueryRowContext(ctx, `SELECT pin_salt,pin_hash,revision,blocked_until
 		FROM admin_auth WHERE id=1`).Scan(&cred.salt, &cred.hash, &cred.revision, &cred.blocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return cred, errPINSetup
@@ -162,7 +162,7 @@ func newPINHash(pin string, pepper []byte) ([]byte, []byte) {
 	return salt, adminPINHash(pin, salt, pepper)
 }
 
-func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int64, client string) (adminCredential, error) {
+func (a *Admin) verify(ctx context.Context, pin string, expectedRevision int64, client string) (adminCredential, error) {
 	cred, err := a.credential(ctx)
 	if err != nil {
 		return cred, err
@@ -197,7 +197,7 @@ func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int
 	return cred, a.failedAttempt(ctx, cred, now)
 }
 
-func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredential, now time.Time) error {
+func (a *Admin) failedAttempt(requestCtx context.Context, cred adminCredential, now time.Time) error {
 	// Catat verifikasi yang selesai meski klien sudah memutus koneksi.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), 2*time.Second)
 	defer cancel()
@@ -210,7 +210,7 @@ func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredenti
 		threshold = a.maxFailures * 4
 	}
 	var blocked int64
-	err := a.repo.db.QueryRowContext(ctx, `WITH attempt AS MATERIALIZED (
+	err := a.db.QueryRowContext(ctx, `WITH attempt AS MATERIALIZED (
 		SELECT CASE WHEN first_failure_at<=? THEN 1 ELSE failures+1 END AS count,
 			CASE WHEN first_failure_at<=? THEN ? ELSE first_failure_at END AS first
 		FROM admin_auth WHERE id=1 AND revision=? AND blocked_until<=?
@@ -239,7 +239,7 @@ func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredenti
 	return errPINMismatch
 }
 
-func (a *adminAuth) acquire() bool {
+func (a *Admin) acquire() bool {
 	select {
 	case a.kdfSlot <- struct{}{}:
 		return true
@@ -248,7 +248,7 @@ func (a *adminAuth) acquire() bool {
 	}
 }
 
-func (a *adminAuth) release() { <-a.kdfSlot }
+func (a *Admin) release() { <-a.kdfSlot }
 
 type loginBucket struct {
 	failures     int
@@ -262,7 +262,7 @@ const maxLoginBuckets = 1024
 const overflowBucketKey = "overflow"
 
 // Gunakan IP Cloudflare hanya jika diaktifkan dan koneksi datang dari loopback.
-func (a *adminAuth) clientKey(r *http.Request) string {
+func (a *Admin) clientKey(r *http.Request) string {
 	peer := peerIP(r.RemoteAddr)
 	if a.trustCloudflareIP && peer != nil && peer.IsLoopback() {
 		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil && ip.Zone() == "" {
@@ -288,7 +288,7 @@ func peerIP(remoteAddr string) *netip.Addr {
 }
 
 // Pemanggil memegang limiterMu. Dahulukan bucket klien yang sudah ada.
-func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) string {
+func (a *Admin) bucketKeyLocked(client string, now time.Time, create bool) string {
 	if _, ok := a.limiter[client]; ok {
 		return client
 	}
@@ -321,7 +321,7 @@ func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) s
 	return client
 }
 
-func (a *adminAuth) clientBlockedUntil(client string, now time.Time) int64 {
+func (a *Admin) clientBlockedUntil(client string, now time.Time) int64 {
 	if client == "" {
 		return 0
 	}
@@ -334,7 +334,7 @@ func (a *adminAuth) clientBlockedUntil(client string, now time.Time) int64 {
 	return 0
 }
 
-func (a *adminAuth) recordClientFailure(client string, now time.Time) int64 {
+func (a *Admin) recordClientFailure(client string, now time.Time) int64 {
 	if client == "" {
 		return 0
 	}
@@ -363,7 +363,7 @@ func (a *adminAuth) recordClientFailure(client string, now time.Time) int64 {
 	return bucket.blockedUntil
 }
 
-func (a *adminAuth) pruneLimiter(now time.Time) {
+func (a *Admin) pruneLimiter(now time.Time) {
 	cutoff := now.Add(-adminFailureWindow).Unix()
 	for key, bucket := range a.limiter {
 		if bucket.blockedUntil <= now.Unix() && bucket.firstFailure <= cutoff {
@@ -372,7 +372,7 @@ func (a *adminAuth) pruneLimiter(now time.Time) {
 	}
 }
 
-func (a *adminAuth) clearClientFailures(client string) {
+func (a *Admin) clearClientFailures(client string) {
 	if client == "" {
 		return
 	}

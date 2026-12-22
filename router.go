@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/auth"
 )
 
 // Tes repository memakai rute langsung dengan database terisolasi.
@@ -18,14 +19,14 @@ func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 	return buildRouter(repo, nil, frontend...)
 }
 
-func newServerRouter(repo *ProductRepository, frontend string, auth *adminAuth) http.Handler {
+func newServerRouter(repo *ProductRepository, frontend string, auth *auth.Admin) http.Handler {
 	if auth == nil {
 		panic("server requires administrator authentication")
 	}
 	return buildRouter(repo, auth, frontend)
 }
 
-func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *gin.Engine {
+func buildRouter(repo *ProductRepository, auth *auth.Admin, frontend ...string) *gin.Engine {
 	router := gin.New()
 	// Alamat loopback tunnel tidak membuktikan identitas klien.
 	if err := router.SetTrustedProxies(nil); err != nil {
@@ -36,8 +37,8 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
 	}))
 	if auth != nil {
-		router.Use(auth.protect)
-		auth.register(router)
+		router.Use(auth.Protect)
+		auth.Register(router)
 	}
 	router.Use(limitPhotoUploads)
 

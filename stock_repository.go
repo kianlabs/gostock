@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
 const stockHistoryPageSize = 30
@@ -24,25 +25,25 @@ func validateStockRequest(request StockRequest) error {
 	switch request.Reason {
 	case "barang_masuk", "koreksi", "rusak", "retur_supplier":
 	default:
-		return inventoryInputError("Pilih alasan perubahan stok.")
+		return httpapi.InputError("Pilih alasan perubahan stok.")
 	}
 	if len(request.Changes) == 0 || len(request.Changes) > 500 {
-		return inventoryInputError("Pilih antara 1 dan 500 perubahan stok.")
+		return httpapi.InputError("Pilih antara 1 dan 500 perubahan stok.")
 	}
 	seen := make(map[int]bool, len(request.Changes))
 	for _, change := range request.Changes {
 		if change.VariantID < 1 || seen[change.VariantID] {
-			return inventoryInputError("Ukuran stok tidak valid atau duplikat.")
+			return httpapi.InputError("Ukuran stok tidak valid atau duplikat.")
 		}
 		seen[change.VariantID] = true
 		if change.Quantity == nil || *change.Quantity < 0 || *change.Quantity > maxInventoryValue {
-			return inventoryInputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
+			return httpapi.InputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
 		}
 		if request.Reason == "barang_masuk" && *change.Quantity == 0 {
-			return inventoryInputError("Jumlah barang masuk harus lebih dari nol.")
+			return httpapi.InputError("Jumlah barang masuk harus lebih dari nol.")
 		}
 		if request.Reason != "barang_masuk" && (change.Expected == nil || *change.Expected < 0) {
-			return inventoryInputError("Muat stok awal sebelum menyimpan koreksi.")
+			return httpapi.InputError("Muat stok awal sebelum menyimpan koreksi.")
 		}
 	}
 	return nil
@@ -103,7 +104,7 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 	after := *change.Quantity
 	if reason == "barang_masuk" {
 		if *change.Quantity > maxInventoryValue-before.Stock {
-			return false, inventoryInputError("Stok fisik melebihi batas.")
+			return false, httpapi.InputError("Stok fisik melebihi batas.")
 		}
 		after += before.Stock
 	}
@@ -111,7 +112,7 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", database.ErrConflict, before.Size)
 	}
 	if (reason == "rusak" || reason == "retur_supplier") && after > before.Stock {
-		return false, inventoryInputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")
+		return false, httpapi.InputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")
 	}
 	if after == before.Stock {
 		return false, nil
