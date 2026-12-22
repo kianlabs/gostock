@@ -21,10 +21,14 @@ export function fulfillmentForDate(date: string): string {
 
 // Switching to "other date" must clear the previously chosen day; keeping it
 // hidden would save a date the admin never confirmed on the picker.
-export function chooseSchedule(nowUnix: number, choice: "today" | "tomorrow" | "other" | "clear"): string {
-  if (choice === "today") return fulfillmentForDate(wibDateValue(nowUnix));
-  if (choice === "tomorrow") return fulfillmentForDate(addWibDays(wibDateValue(nowUnix), 1));
+export function chooseScheduleForDay(today: string, choice: "today" | "tomorrow" | "other" | "clear"): string {
+  if (choice === "today") return fulfillmentForDate(today);
+  if (choice === "tomorrow") return fulfillmentForDate(addWibDays(today, 1));
   return "";
+}
+
+export function chooseSchedule(nowUnix: number, choice: "today" | "tomorrow" | "other" | "clear"): string {
+  return chooseScheduleForDay(wibDateValue(nowUnix), choice);
 }
 
 export function isOtherSchedule(fulfillment: string, nowUnix: number): boolean {
@@ -32,6 +36,10 @@ export function isOtherSchedule(fulfillment: string, nowUnix: number): boolean {
   const selected = fulfillment.slice(0, 10);
   const today = wibDateValue(nowUnix);
   return selected !== today && selected !== addWibDays(today, 1);
+}
+
+export function fulfillmentExpired(seconds: number, nowUnix: number): boolean {
+  return wibDateValue(seconds) < wibDateValue(nowUnix);
 }
 
 export function fulfillmentLabel(seconds: number): string {

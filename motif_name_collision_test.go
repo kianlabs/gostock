@@ -61,6 +61,50 @@ func TestMotifRenameCannotReuseDisplayedAutoName(t *testing.T) {
 	}
 }
 
+func TestBulkAndClearNameRejectAllocatedCanonicalNames(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	bulk := `[{"name":"Motif 001","variants":[{"size":"All Size","stock":1}]},{"name":"Motif 001","variants":[{"size":"All Size","stock":1}]}]`
+	requireInventoryStatus(t, f.json(http.MethodPost, model+"/motifs", bulk, "sr08-bulk"), http.StatusConflict)
+
+	auto := f.createMotif(model, `[{"size":"All Size","stock":1}]`)
+	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":"Bunga Hitam"}`, "sr08-legacy-rename"), http.StatusNoContent)
+	productID := productIDFromPath(t, model)
+	if _, err := f.db.Exec(`INSERT INTO motifs (id,product_id,name,image_url,motif_number) VALUES (900,?,'Motif 001','',NULL)`, productID); err != nil {
+		t.Fatal(err)
+	}
+	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":""}`, "sr08-legacy-clear"), http.StatusConflict)
+	current := decodeInventoryResponse[Motif](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d", model, auto.ID), "", ""))
+	if current.Name != "Bunga Hitam" {
+		t.Fatalf("failed clear changed display name: %q", current.Name)
+	}
+}
+
+func TestJamalReproductionAllocatedNumberCannotBeTakenByCustomName(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	auto := f.createMotif(model, `[{"size":"All Size","stock":1}]`)
+	if auto.Name != "Motif 001" {
+		t.Fatalf("first auto motif = %q, want Motif 001", auto.Name)
+	}
+	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":"Bunga Hitam"}`, "sr08-rename"), http.StatusNoContent)
+
+	// The canonical name is still owned by the renamed motif's motif_number.
+	body := `[{"name":"Motif 001","variants":[{"size":"All Size","stock":1}]}]`
+	requireInventoryStatus(t, f.json(http.MethodPost, model+"/motifs", body, "sr08-collision"), http.StatusConflict)
+
+	// Clearing the original motif safely restores its own automatic name.
+	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":""}`, "sr08-clear"), http.StatusNoContent)
+	restored := decodeInventoryResponse[Motif](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d", model, auto.ID), "", ""))
+	if restored.Name != "Motif 001" {
+		t.Fatalf("restored name = %q, want Motif 001", restored.Name)
+	}
+	product := decodeInventoryResponse[Product](t, f.json(http.MethodGet, model, "", ""))
+	if len(product.Motifs) != 1 || product.Motifs[0].Name != "Motif 001" {
+		t.Fatalf("duplicate display name after clear: %+v", product.Motifs)
+	}
+}
+
 func TestConcurrentCustomAndAutomaticNamesDoNotCollide(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()

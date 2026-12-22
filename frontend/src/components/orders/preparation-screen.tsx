@@ -12,6 +12,7 @@ import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
 import { fulfillmentLabel, preparationGroupKey, scheduleDateLabel } from "./order-schedule";
 import { useOrderWrite } from "./use-order-write";
+import { useWibDay } from "./use-wib-day";
 
 function readPrepParams() {
   const query = window.location.hash.split("?")[1] ?? "";
@@ -51,8 +52,9 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     });
   }
 
+  const day = useWibDay();
   const result = useInfiniteQuery({
-    queryKey: [...ordersKey, "preparation", channel, hidePrepared ? "pending" : "all"],
+    queryKey: [...ordersKey, "preparation", channel, hidePrepared ? "pending" : "all", day],
     queryFn: ({ pageParam, signal }) => fetchPreparation(channel, pageParam, hidePrepared, signal),
     initialPageParam: "",
     getNextPageParam: (page) => page.next || undefined,

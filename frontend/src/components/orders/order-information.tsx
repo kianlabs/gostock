@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { useWibDay } from "./use-wib-day";
 import { deliveries, type Delivery } from "@/api/orders";
-import { addWibDays, chooseSchedule, fulfillmentForDate, isOtherSchedule, scheduleDateLabel, wibDateValue } from "./order-schedule";
+import { addWibDays, chooseScheduleForDay, fulfillmentForDate, scheduleDateLabel } from "./order-schedule";
 import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { parseShippingFee, type OrderFormDraft } from "./order-form-data";
@@ -11,12 +12,12 @@ export function OrderInformation({ draft, update, locked, error }: {
   locked: boolean;
   error?: string;
 }) {
-  const [nowUnix] = useState(() => Date.now() / 1000);
-  const today = wibDateValue(nowUnix);
+  const today = useWibDay();
   const tomorrow = addWibDays(today, 1);
   const selectedDate = draft.fulfillment ? draft.fulfillment.slice(0, 10) : "";
   const [pendingOther, setPendingOther] = useState(false);
-  const otherDate = pendingOther || isOtherSchedule(draft.fulfillment, nowUnix);
+  const staleDate = !!selectedDate && selectedDate < today;
+  const otherDate = pendingOther || (!!selectedDate && selectedDate !== today && selectedDate !== tomorrow);
   function set<K extends keyof OrderFormDraft>(field: K, value: OrderFormDraft[K]) {
     update({ ...draft, [field]: value });
   }
@@ -64,16 +65,19 @@ export function OrderInformation({ draft, update, locked, error }: {
     <fieldset className="grid gap-2">
       <legend className="mb-1 text-xl font-semibold tracking-tight">Jadwal ambil / kirim (WIB)</legend>
       <p className="text-xs text-muted-foreground">Pilih tanggal secara manual. Batas Keep dihitung terpisah oleh sistem.</p>
+      {staleDate && <p role="alert" className="rounded-search bg-secondary p-3 text-sm text-keep">
+        Jadwal {selectedDate} sudah kedaluwarsa. Pilih ulang tanggal sebelum menyimpan; isian lain tetap dipertahankan.
+      </p>}
       {[{ date: today, label: "Hari ini" }, { date: tomorrow, label: "Besok" }].map(({ date, label }) =>
         <label key={date} className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
           <input type="radio" name="schedule" className="size-4 accent-foreground"
             checked={!otherDate && selectedDate === date}
-            onChange={() => { setPendingOther(false); set("fulfillment", chooseSchedule(nowUnix,date === today ? "today" : "tomorrow")); }} />
+            onChange={() => { setPendingOther(false); set("fulfillment", chooseScheduleForDay(today, date === today ? "today" : "tomorrow")); }} />
           <span className="flex flex-wrap gap-x-2"><span className="font-medium">{label}</span><span className="text-muted-foreground">{scheduleDateLabel(date)}</span></span>
         </label>)}
       <label className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
         <input type="radio" name="schedule" className="size-4 accent-foreground" checked={otherDate}
-          onChange={() => { setPendingOther(true); set("fulfillment", chooseSchedule(nowUnix,"other")); }} />
+          onChange={() => { setPendingOther(true); set("fulfillment", chooseScheduleForDay(today, "other")); }} />
         Pilih tanggal lain
       </label>
       <div className="app-collapse" data-open={otherDate ? "true" : "false"} aria-hidden={!otherDate}>
@@ -82,7 +86,7 @@ export function OrderInformation({ draft, update, locked, error }: {
             onChange={(e) => {
               const value = e.currentTarget.value;
               setPendingOther(!value);
-              set("fulfillment", value ? fulfillmentForDate(value) : chooseSchedule(nowUnix,"clear"));
+              set("fulfillment", value ? fulfillmentForDate(value) : chooseScheduleForDay(today, "clear"));
             }} />
         </Field>
       </div>

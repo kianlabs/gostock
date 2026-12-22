@@ -13,6 +13,7 @@ import { actionClass, Field, fieldClass } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { useOrderTime } from "./use-order-time";
+import { useWibDay } from "./use-wib-day";
 
 export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }) {
   return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-24 w-16" : "h-[72px] w-12"}`}>
@@ -44,8 +45,11 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
 
 function useOrderList(params: URLSearchParams) {
   const filters = params.toString();
+  const day = useWibDay();
   return useInfiniteQuery({
-    queryKey: [...ordersKey, "list", filters],
+    // A new WIB day starts a fresh page sequence: stale cursors and group
+    // classifications are dropped while search/filter parameters stay intact.
+    queryKey: [...ordersKey, "list", filters, day],
     queryFn: ({ signal, pageParam }) => {
       const query = new URLSearchParams(filters);
       if (pageParam) query.set("before", pageParam);
