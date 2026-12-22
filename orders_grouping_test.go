@@ -70,8 +70,14 @@ func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
 	}
 
 	// A later page changes the visible orders but not the group totals.
-	newest := list.Orders[0].ID
-	paged := decodeInventoryResponse[OrderPage](t, f.json(http.MethodGet, fmt.Sprintf("/api/orders?before=%d", newest), "", ""))
+	dayStart, dayEnd := warehouseDay(list.ServerNow)
+	first := list.Orders[0]
+	cursor := orderPageCursor{
+		Rank:  scheduleRank(first.Status, first.FulfillmentAt, list.ServerNow, dayStart, dayEnd),
+		Sort:  scheduleSort(first.Status, first.FulfillmentAt),
+		NegID: -first.ID,
+	}.encode()
+	paged := decodeInventoryResponse[OrderPage](t, f.json(http.MethodGet, "/api/orders?before="+cursor, "", ""))
 	if len(paged.Orders) >= len(list.Orders) {
 		t.Fatalf("cursor did not narrow the page: %d -> %d", len(list.Orders), len(paged.Orders))
 	}

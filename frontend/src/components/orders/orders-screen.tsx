@@ -48,10 +48,10 @@ function useOrderList(params: URLSearchParams) {
     queryKey: [...ordersKey, "list", filters],
     queryFn: ({ signal, pageParam }) => {
       const query = new URLSearchParams(filters);
-      if (pageParam) query.set("before", String(pageParam));
+      if (pageParam) query.set("before", pageParam);
       return fetchOrders(query, signal);
     },
-    initialPageParam: 0,
+    initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
   });
 }

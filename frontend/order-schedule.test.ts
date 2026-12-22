@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
-import { addWibDays, fulfillmentForDate, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
+import type { Customer } from "./src/api/customers.ts";
+import { initialOrderForm, orderFormError } from "./src/components/orders/order-form-data.ts";
+import { addWibDays, chooseSchedule, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
 const order = (status: Order["status"], fulfillment_at: number) => ({ status, fulfillment_at }) as Order;
 
@@ -26,4 +28,31 @@ test("active overdue orders are grouped separately and never as their calendar d
 test("preparation groups use the warehouse pickup date", () => {
   assert.equal(preparationGroupKey({ fulfillment_at: 0 }), "unscheduled");
   assert.equal(preparationGroupKey({ fulfillment_at: Date.UTC(2026, 11, 20, 17) / 1000 }), "date:2026-12-21");
+});
+
+test("switching to another date clears the previously chosen day", () => {
+  const now = Date.UTC(2026, 11, 31, 17) / 1000;
+  const chosen = chooseSchedule(now, "today");
+  assert.equal(chosen, "2027-01-01T23:59");
+  assert.equal(chooseSchedule(now, "other"), "");
+  assert.equal(chooseSchedule(now, "clear"), "");
+  assert.equal(isOtherSchedule("", now), false);
+  assert.equal(isOtherSchedule("2027-01-03T23:59", now), true);
+  assert.equal(isOtherSchedule(chosen, now), false);
+});
+
+test("WIB day boundary and 23:59 schedule stay submittable", () => {
+  const beforeMidnight = Date.UTC(2026, 11, 31, 16, 59, 59) / 1000;
+  const afterMidnight = Date.UTC(2026, 11, 31, 17) / 1000;
+  assert.equal(chooseSchedule(beforeMidnight, "today"), "2026-12-31T23:59");
+  assert.equal(chooseSchedule(afterMidnight, "today"), "2027-01-01T23:59");
+  const endOfDay = Date.UTC(2026, 11, 31, 16, 59, 30) / 1000;
+  const customer = { id: 1, name: "Uji", phone: "", address: "", notes: "" } satisfies Customer;
+  const draft = { ...initialOrderForm, customer, fulfillment: fulfillmentForDate(wibDateValue(endOfDay)) };
+  assert.equal(orderFormError(draft, endOfDay), undefined);
+});
+
+test("unscheduled preparation rows do not render the Unix epoch", () => {
+  assert.equal(fulfillmentLabel(0), "Belum dijadwalkan");
+  assert.match(fulfillmentLabel(Date.UTC(2026, 11, 20, 17) / 1000), /2027|WIB/);
 });

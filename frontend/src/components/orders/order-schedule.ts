@@ -19,6 +19,27 @@ export function fulfillmentForDate(date: string): string {
   return `${date}T23:59`;
 }
 
+// Switching to "other date" must clear the previously chosen day; keeping it
+// hidden would save a date the admin never confirmed on the picker.
+export function chooseSchedule(nowUnix: number, choice: "today" | "tomorrow" | "other" | "clear"): string {
+  if (choice === "today") return fulfillmentForDate(wibDateValue(nowUnix));
+  if (choice === "tomorrow") return fulfillmentForDate(addWibDays(wibDateValue(nowUnix), 1));
+  return "";
+}
+
+export function isOtherSchedule(fulfillment: string, nowUnix: number): boolean {
+  if (!fulfillment) return false;
+  const selected = fulfillment.slice(0, 10);
+  const today = wibDateValue(nowUnix);
+  return selected !== today && selected !== addWibDays(today, 1);
+}
+
+export function fulfillmentLabel(seconds: number): string {
+  if (seconds <= 0) return "Belum dijadwalkan";
+  const local = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
+  return `${local.format(new Date(seconds * 1000))} WIB`;
+}
+
 export function scheduleDateLabel(date: string): string {
   return scheduleDate.format(new Date(`${date}T12:00:00+07:00`));
 }

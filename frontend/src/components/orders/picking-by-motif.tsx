@@ -1,6 +1,7 @@
 import { orderItemName } from "@/api/orders";
 import { CheckCircle2 } from "lucide-react";
-import { deliveries, orderDate, orderNumber, type OrderItem, type PreparationRow } from "@/api/orders";
+import { deliveries, orderNumber, type OrderItem, type PreparationRow } from "@/api/orders";
+import { fulfillmentLabel } from "./order-schedule";
 import { OrderThumbnail } from "./orders-screen";
 
 interface PickGroup {
@@ -50,7 +51,7 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
                 <span className="flex min-w-0 items-center gap-2 wrap-anywhere">
                   {prepared && <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-ready" />}
                   <span>{order.customer_name} · {deliveries[order.channel]} · {orderNumber(order.id)}
-                    <span className="block text-xs text-muted-foreground">{orderDate.format(order.fulfillment_at * 1000)} WIB</span>
+                    <span className="block text-xs text-muted-foreground">{fulfillmentLabel(order.fulfillment_at)}</span>
                     {order.delivery_address && <span className="block text-xs text-muted-foreground">{order.delivery_address}</span>}
                   </span>
                 </span>

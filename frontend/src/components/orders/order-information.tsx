@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { deliveries, type Delivery } from "@/api/orders";
-import { addWibDays, fulfillmentForDate, scheduleDateLabel, wibDateValue } from "./order-schedule";
+import { addWibDays, chooseSchedule, fulfillmentForDate, isOtherSchedule, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { parseShippingFee, type OrderFormDraft } from "./order-form-data";
@@ -11,10 +11,12 @@ export function OrderInformation({ draft, update, locked, error }: {
   locked: boolean;
   error?: string;
 }) {
-  const today = wibDateValue();
+  const [nowUnix] = useState(() => Date.now() / 1000);
+  const today = wibDateValue(nowUnix);
   const tomorrow = addWibDays(today, 1);
   const selectedDate = draft.fulfillment ? draft.fulfillment.slice(0, 10) : "";
-  const [otherDate, setOtherDate] = useState(() => !!selectedDate && selectedDate !== today && selectedDate !== tomorrow);
+  const [pendingOther, setPendingOther] = useState(false);
+  const otherDate = pendingOther || isOtherSchedule(draft.fulfillment, nowUnix);
   function set<K extends keyof OrderFormDraft>(field: K, value: OrderFormDraft[K]) {
     update({ ...draft, [field]: value });
   }
@@ -66,18 +68,22 @@ export function OrderInformation({ draft, update, locked, error }: {
         <label key={date} className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
           <input type="radio" name="schedule" className="size-4 accent-foreground"
             checked={!otherDate && selectedDate === date}
-            onChange={() => { setOtherDate(false); set("fulfillment", fulfillmentForDate(date)); }} />
+            onChange={() => { setPendingOther(false); set("fulfillment", chooseSchedule(nowUnix,date === today ? "today" : "tomorrow")); }} />
           <span className="flex flex-wrap gap-x-2"><span className="font-medium">{label}</span><span className="text-muted-foreground">{scheduleDateLabel(date)}</span></span>
         </label>)}
       <label className="flex min-h-11 items-center gap-3 rounded-search bg-card px-3 text-sm">
         <input type="radio" name="schedule" className="size-4 accent-foreground" checked={otherDate}
-          onChange={() => { setOtherDate(true); if (!selectedDate) set("fulfillment", ""); }} />
+          onChange={() => { setPendingOther(true); set("fulfillment", chooseSchedule(nowUnix,"other")); }} />
         Pilih tanggal lain
       </label>
       <div className="app-collapse" data-open={otherDate ? "true" : "false"} aria-hidden={!otherDate}>
         <Field label="Tanggal pengambilan atau pengiriman">
           <input type="date" min={today} tabIndex={otherDate ? 0 : -1} className={fieldClass} value={otherDate ? selectedDate : ""}
-            onChange={(e) => { const value = e.currentTarget.value; if (value) set("fulfillment", fulfillmentForDate(value)); }} />
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setPendingOther(!value);
+              set("fulfillment", value ? fulfillmentForDate(value) : chooseSchedule(nowUnix,"clear"));
+            }} />
         </Field>
       </div>
       {selectedDate && <Field label="Batas Keep khusus (opsional, maks. 24 jam)">

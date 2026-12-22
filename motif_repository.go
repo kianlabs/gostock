@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 const motifDefaultsQuery = "SELECT price, photo_id FROM products WHERE id = ? AND archived_at IS NULL"
@@ -76,16 +78,60 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 	return motifs, err
 }
 
-func nextMotifNumber(ctx context.Context, tx *sql.Tx, productID int) (int, error) {
-	var seq int
-	err := tx.QueryRowContext(ctx, `INSERT INTO product_motif_sequences (product_id, last_number)
-		VALUES (?, 1)
-		ON CONFLICT(product_id) DO UPDATE SET last_number = last_number + 1
-		RETURNING last_number`, productID).Scan(&seq)
-	if err != nil {
-		return 0, fmt.Errorf("allocate motif number: %w", err)
+func canonicalMotifNumber(name string) (int, bool) {
+	const prefix = "Motif "
+	if !strings.HasPrefix(name, prefix) {
+		return 0, false
 	}
-	return seq, nil
+	number, err := strconv.Atoi(strings.TrimPrefix(name, prefix))
+	if err != nil || number <= 0 || name != fmt.Sprintf("Motif %03d", number) {
+		return 0, false
+	}
+	return number, true
+}
+
+// A custom display name may already use an auto number. Skip those codes so an
+// automatic name never collides with a name shown anywhere in the same model.
+func nextMotifNumber(ctx context.Context, tx *sql.Tx, productID int) (int, error) {
+	for attempts := 0; attempts < 10000; attempts++ {
+		var seq int
+		err := tx.QueryRowContext(ctx, `INSERT INTO product_motif_sequences (product_id, last_number)
+			VALUES (?, 1)
+			ON CONFLICT(product_id) DO UPDATE SET last_number = last_number + 1
+			RETURNING last_number`, productID).Scan(&seq)
+		if err != nil {
+			return 0, fmt.Errorf("allocate motif number: %w", err)
+		}
+		var used int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM motifs WHERE product_id=? AND name=?)`,
+			productID, fmt.Sprintf("Motif %03d", seq)).Scan(&used); err != nil {
+			return 0, fmt.Errorf("check motif name: %w", err)
+		}
+		if used == 0 {
+			return seq, nil
+		}
+	}
+	return 0, fmt.Errorf("allocate motif number: no free code")
+}
+
+func requireAvailableMotifName(ctx context.Context, tx *sql.Tx, productID, motifID int, name string) error {
+	if _, canonical := canonicalMotifNumber(name); !canonical {
+		return nil
+	}
+	var used int
+	query := "SELECT EXISTS(SELECT 1 FROM motifs WHERE product_id=? AND name=?"
+	args := []any{productID, name}
+	if motifID != 0 {
+		query += " AND id<>?"
+		args = append(args, motifID)
+	}
+	if err := tx.QueryRowContext(ctx, query+")", args...).Scan(&used); err != nil {
+		return err
+	}
+	if used != 0 {
+		return fmt.Errorf("%w: nama motif otomatis sudah digunakan pada model ini", errInventoryConflict)
+	}
+	return nil
 }
 
 func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, input MotifInput, photoID sql.NullString) (Motif, error) {
@@ -102,6 +148,8 @@ func createMotif(ctx context.Context, tx *sql.Tx, productID, defaultPrice int, i
 		}
 		motifNumber = sql.NullInt64{Int64: int64(seq), Valid: true}
 		motif.Name = fmt.Sprintf("Motif %03d", seq)
+	} else if err := requireAvailableMotifName(ctx, tx, productID, 0, motif.Name); err != nil {
+		return Motif{}, err
 	}
 	err := tx.QueryRowContext(ctx, `INSERT INTO motifs (id,product_id,name,image_url,photo_id,motif_number)
 		VALUES (MAX((SELECT COALESCE(MAX(id),0) FROM motifs),COALESCE((
@@ -149,6 +197,8 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 				motifNumber = sql.NullInt64{Int64: int64(seq), Valid: true}
 			}
 			name = fmt.Sprintf("Motif %03d", motifNumber.Int64)
+		} else if err := requireAvailableMotifName(ctx, tx, productID, motifID, name); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE motifs SET name = ?, motif_number = ?, photo_id = COALESCE(?, photo_id) WHERE id = ?", name, motifNumber, photoID, motifID)
 		if err != nil {

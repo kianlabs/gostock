@@ -1,7 +1,7 @@
 import { orderItemName } from "@/api/orders";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { deliveries, fetchPreparation, orderDate, orderNumber, ordersKey, type Delivery, type PreparationRow } from "@/api/orders";
+import { deliveries, fetchPreparation, orderNumber, ordersKey, type Delivery, type PreparationRow } from "@/api/orders";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
-import { preparationGroupKey, scheduleDateLabel } from "./order-schedule";
+import { fulfillmentLabel, preparationGroupKey, scheduleDateLabel } from "./order-schedule";
 import { useOrderWrite } from "./use-order-write";
 
 function readPrepParams() {
@@ -52,17 +52,21 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
   }
 
   const result = useInfiniteQuery({
-    queryKey: [...ordersKey, "preparation", channel],
-    queryFn: ({ pageParam, signal }) => fetchPreparation(channel, pageParam, signal),
-    initialPageParam: 0,
+    queryKey: [...ordersKey, "preparation", channel, hidePrepared ? "pending" : "all"],
+    queryFn: ({ pageParam, signal }) => fetchPreparation(channel, pageParam, hidePrepared, signal),
+    initialPageParam: "",
     getNextPageParam: (page) => page.next || undefined,
   });
   const mutation = useOrderWrite();
   const [target, setTarget] = useState<number>();
+  const summary = result.data?.pages[0];
   const allGroups = result.data?.pages.flatMap((page) => page.orders) ?? [];
   const groups = hidePrepared ? allGroups.filter((order) => order.status === "keep") : allGroups;
-  const total = allGroups.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
-  const ready = allGroups.filter((order) => order.status === "prepared").reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
+  const loadedPcs = groups.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
+  const totalOrders = summary?.total_orders ?? 0;
+  const totalPcs = summary?.total_pcs ?? 0;
+  const readyOrders = summary?.prepared_orders ?? 0;
+  const readyPcs = summary?.prepared_pcs ?? 0;
   const byDate = new Map<string, PreparationRow[]>();
   for (const order of groups) {
     const key = preparationGroupKey(order);
@@ -70,12 +74,15 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     entries.push(order);
     byDate.set(key, entries);
   }
-  const dateTotals = hidePrepared ? [] : [...(result.data?.pages[0]?.groups ?? [])];
+  const dateTotals = [...(summary?.groups ?? [])];
   const known = new Set(dateTotals.map((item) => item.key));
+  const partialKeys = new Set<string>();
   for (const [key, entries] of byDate) {
-    if (!known.has(key)) dateTotals.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0) });
+    if (!known.has(key)) {
+      dateTotals.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0) });
+      partialKeys.add(key);
+    }
   }
-  const partial = hidePrepared || !!result.hasNextPage;
   const renderOrders = (subset: PreparationRow[]) => groupBy === "motifs" ? <PickingByMotif orders={subset} /> : <ul className="app-list-enter grid gap-3">
     {subset.map((order) => <li key={order.id} className={panelClass}>
       <div className="flex items-start justify-between gap-2">
@@ -84,7 +91,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
           {order.status === "prepared" ? "Siap" : "Belum siap"}
         </span>
       </div>
-      <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {orderDate.format(order.fulfillment_at * 1000)} WIB</p>
+      <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {fulfillmentLabel(order.fulfillment_at)}</p>
       {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
       <ul className="my-2 divide-y divide-border">{order.items.map((item) => <li key={item.id} className="flex items-center gap-2 py-2">
         <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{orderItemName(item)}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
@@ -108,12 +115,12 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       <Button className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
         aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
     </div>
-    {total > 0 && <div className="my-5 grid gap-1 px-3 text-xs tabular-nums">
+    {totalOrders > 0 && <div className="my-5 grid gap-1 px-3 text-xs tabular-nums">
       <p className="flex flex-wrap justify-between gap-1">
-        <span>{allGroups.length} pesanan{result.hasNextPage ? " dimuat" : ""} · {total} pcs total</span>
-        <span className="text-ready">{ready} / {total} disiapkan</span>
+        <span>{totalOrders} pesanan · {totalPcs} pcs · {allGroups.length} dimuat · {loadedPcs} pcs dimuat</span>
+        <span className="text-ready">{readyOrders}/{totalOrders} pesanan · {readyPcs}/{totalPcs} pcs siap</span>
       </p>
-      <progress aria-label="Barang siap dari daftar yang dimuat" value={ready} max={total} className="h-1.5 w-full accent-ready" />
+      <progress aria-label="Barang siap dari seluruh pesanan terfilter" value={readyPcs} max={totalPcs} className="h-1.5 w-full accent-ready" />
     </div>}
     <div role="group" aria-label="Kelompokkan daftar ambil" className="mb-3 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
       <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => { setGroupBy("motifs"); updateHash({ group: "motifs" }); }}>Model &amp; motif</Button>
@@ -129,16 +136,18 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       kind: "error", message: "Daftar persiapan gagal dimuat.", onRetry: () => { void result.refetch(); },
     }} /> : !groups.length ? <CatalogState status={{
       kind: "empty",
-      message: hidePrepared && allGroups.length
-        ? (result.hasNextPage ? "Semua pesanan yang dimuat sudah siap." : "Semua pesanan sudah disiapkan.")
-        : "Belum ada barang yang perlu disiapkan.",
+      message: result.hasNextPage
+        ? "Halaman ini tidak memuat pesanan yang belum siap. Muat lagi untuk melihat halaman berikutnya."
+        : hidePrepared && totalOrders === 0
+          ? "Semua pesanan sudah disiapkan."
+          : "Belum ada barang yang perlu disiapkan.",
       action: !channel && !hidePrepared ? { label: "Lihat pesanan", onClick: () => { window.location.hash = "/pesanan"; } } : undefined,
     }} /> :
       <div className="grid gap-4">
         {dateTotals.map((item) => <section key={item.key} className="grid gap-2">
           <h2 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold">
             <span>{item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(item.key.slice(5))}</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs{partial ? " (dimuat)" : ""}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs{partialKeys.has(item.key) ? " (dimuat)" : ""}</span>
           </h2>
           {renderOrders(byDate.get(item.key) ?? [])}
         </section>)}
