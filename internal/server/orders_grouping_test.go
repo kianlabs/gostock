@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -105,5 +107,68 @@ func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
 	}
 	if preparedCount != 4 || preparedPieces != 7 {
 		t.Fatalf("preparation totals = %d orders / %d pcs, want 4 / 7: %+v", preparedCount, preparedPieces, preparation.Groups)
+	}
+}
+
+func TestOrderListsKeepOneSnapshotDuringWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orders.db")
+	f, writer := openInventoryFixture(t, path), openInventoryFixture(t, path)
+	v := f.createMotif(f.createModel(), `[{"size":"M","stock":3}]`).Variants[0]
+	c := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
+	createMVPOrder(t, f, mvpOrderInput(c.ID, orders.OrderSelection{VariantID: v.ID, Quantity: 2}), "snapshot")
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		for i := 0; ; i++ {
+			_, err := writer.db.Exec("UPDATE orders SET status=CASE status WHEN 'keep' THEN 'prepared' ELSE 'keep' END, revision=revision+1")
+			if i == 0 {
+				close(started)
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+		}
+	}()
+	<-started
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, url := range []string{"/api/orders?status=keep", "/api/orders/preparation?pending=1"} {
+		t.Run(url, func(t *testing.T) {
+			for range 60 {
+				res := f.json(http.MethodGet, url, "", "")
+				requireInventoryStatus(t, res, 200)
+				var page struct {
+					Orders []struct {
+						ID     int
+						Status string
+					}
+					Groups      []orders.OrderGroup
+					TotalOrders *int   `json:"total_orders"`
+					TotalPcs    *int64 `json:"total_pcs"`
+				}
+				if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
+					t.Fatal(err)
+				}
+				n := len(page.Orders)
+				if n > 1 || len(page.Groups) != n || n == 1 && (page.Orders[0].Status != "keep" || page.Groups[0].Count != 1 || page.Groups[0].Quantity != 2) {
+					t.Fatalf("inconsistent groups and orders: %+v", page)
+				}
+				if page.TotalOrders != nil && (*page.TotalOrders != n || page.TotalPcs == nil || *page.TotalPcs != int64(2*n)) {
+					t.Fatalf("inconsistent totals: %+v", page)
+				}
+			}
+		})
 	}
 }

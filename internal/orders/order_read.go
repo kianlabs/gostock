@@ -150,7 +150,34 @@ const orderGroupKeySQL = `CASE
 	WHEN o.fulfillment_at=0 THEN 'unscheduled'
 	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
-// Total grup dan halaman dibaca terpisah. Mutasi di antaranya bisa mengubah hasil.
+// SQLite mempertahankan snapshot baca implisit selama cursor pertama masih aktif.
+// Gunakan satu koneksi untuk grup dan halaman tanpa mengambil kunci tulis BEGIN IMMEDIATE.
+func (r *Repository) readSnapshot(ctx context.Context) (*sql.Conn, func(), error) {
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	// EXISTS tetap menghasilkan satu baris saat tabel kosong.
+	anchor, err := conn.QueryContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders)")
+	if err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	release := func() {
+		anchor.Close()
+		conn.Close()
+	}
+	if !anchor.Next() {
+		err := anchor.Err()
+		release()
+		if err == nil {
+			err = sql.ErrNoRows
+		}
+		return nil, nil, err
+	}
+	return conn, release, nil
+}
+
 func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error) {
 	tests := []string{"1=1"}
 	var args []any
@@ -195,7 +222,12 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
 		` GROUP BY group_key ORDER BY CASE group_key WHEN 'overdue' THEN 0 WHEN 'unscheduled' THEN 2 ELSE 1 END, group_key`
 	groupArgs := append([]any{f.Now}, args...)
-	groupRows, err := r.db.QueryContext(ctx, groupQuery, groupArgs...)
+	conn, release, err := r.readSnapshot(ctx)
+	if err != nil {
+		return OrderPage{}, err
+	}
+	defer release()
+	groupRows, err := conn.QueryContext(ctx, groupQuery, groupArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list order groups: %w", err)
 	}
@@ -237,7 +269,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	}
 	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(pageTests, " AND ") +
 		" ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id LIMIT 31"
-	rows, err := r.db.QueryContext(ctx, query, pageArgs...)
+	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
 	}
@@ -342,14 +374,18 @@ type PreparationPage struct {
 	ServerNow      int64              `json:"server_now"`
 }
 
-// Seperti daftar pesanan, ringkasan dan baris persiapan dapat berasal dari dua snapshot.
 func (r *Repository) preparation(ctx context.Context, channel string, pending bool, cursor string, now int64) (PreparationPage, error) {
 	pendingFlag := 0
 	if pending {
 		pendingFlag = 1
 	}
 	// Total persiapan mencakup seluruh hasil filter dan tidak bergantung pada halaman.
-	groupRows, err := r.db.QueryContext(ctx, `SELECT
+	conn, release, err := r.readSnapshot(ctx)
+	if err != nil {
+		return PreparationPage{}, err
+	}
+	defer release()
+	groupRows, err := conn.QueryContext(ctx, `SELECT
 		CASE WHEN o.fulfillment_at=0 THEN 'unscheduled'
 			ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END AS group_key,
 		COUNT(*),COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id)),0),
@@ -413,7 +449,7 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 		i.id,i.variant_id,i.model_name,i.motif_name,i.size,i.quantity,i.unit_price,
 		COALESCE('/api/photos/'||i.photo_id||'?thumbnail=1',i.legacy_photo), ` + hideOrderMotifName + `
 		FROM selected o JOIN order_items i ON i.order_id=o.id ORDER BY o.rank_key,o.sort_key,-o.id,i.id`
-	rows, err := r.db.QueryContext(ctx, query, pageArgs...)
+	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return PreparationPage{}, err
 	}
