@@ -146,6 +146,7 @@ const orderGroupKeySQL = `CASE
 	WHEN o.fulfillment_at=0 THEN 'unscheduled'
 	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
+// Total grup dan halaman dibaca terpisah. Mutasi di antaranya bisa mengubah hasil.
 func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (OrderPage, error) {
 	tests := []string{"1=1"}
 	var args []any
@@ -337,6 +338,7 @@ type PreparationPage struct {
 	ServerNow      int64              `json:"server_now"`
 }
 
+// Seperti daftar pesanan, ringkasan dan baris persiapan dapat berasal dari dua snapshot.
 func (r *ProductRepository) preparation(ctx context.Context, channel string, pending bool, cursor string, now int64) (PreparationPage, error) {
 	pendingFlag := 0
 	if pending {

@@ -164,13 +164,20 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 	if fulfillment == 0 {
 		fulfillment = keep
 	}
-	if fulfillmentExpired(fulfillment, now.Unix()) {
-		return 0, 0, inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
-	}
-	if fulfillment < now.Unix()-60 || fulfillment > local.AddDate(1, 0, 0).Unix() {
-		return 0, 0, inventoryInputError("Jadwal penerimaan tidak valid.")
+	if err := validateFulfillment(fulfillment, now); err != nil {
+		return 0, 0, err
 	}
 	return keep, fulfillment, nil
+}
+
+func validateFulfillment(fulfillment int64, now time.Time) error {
+	if fulfillmentExpired(fulfillment, now.Unix()) {
+		return inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
+	}
+	if fulfillment < now.Unix()-60 || fulfillment > now.In(warehouseTime).AddDate(1, 0, 0).Unix() {
+		return inventoryInputError("Jadwal penerimaan tidak valid.")
+	}
+	return nil
 }
 
 // Jadwal berlaku sampai akhir hari WIB yang dipilih. Setelah itu pengguna harus memilih ulang.
@@ -191,4 +198,76 @@ func checkOrderTotal(confirmed *int64, actual int64, required bool) error {
 
 func orderConflict(message string) error {
 	return fmt.Errorf("%w: %s", errInventoryConflict, message)
+}
+
+// Validasi seluruh perubahan sebelum memperbarui pesanan dan menyusun rincian histori.
+func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) {
+	nextChannel := order.Channel
+	if action.Channel != "" {
+		nextChannel = action.Channel
+	}
+	if nextChannel != "btc" && nextChannel != "courier" && nextChannel != "direct" {
+		return "", inventoryInputError("Pilih cara penerimaan.")
+	}
+	nextAddr := order.Address
+	if action.Address != nil {
+		nextAddr = strings.TrimSpace(*action.Address)
+	}
+	nextFee := order.ShippingFee
+	if action.ShippingFee != nil {
+		if *action.ShippingFee < 0 || *action.ShippingFee > maxInventoryValue {
+			return "", inventoryInputError("Ongkir tidak valid.")
+		}
+		nextFee = int64(*action.ShippingFee)
+	}
+	if nextChannel == "btc" {
+		nextAddr, nextFee = "", 0
+	} else if nextAddr == "" {
+		return "", inventoryInputError("Alamat penerimaan wajib diisi.")
+	}
+	nextNotes := order.Notes
+	if action.Notes != nil {
+		nextNotes = strings.TrimSpace(*action.Notes)
+	}
+	if utf8.RuneCountInString(nextAddr) > 500 || utf8.RuneCountInString(nextNotes) > 500 {
+		return "", inventoryInputError("Alamat atau catatan maksimal 500 karakter.")
+	}
+	if order.Subtotal > maxOrderTotal-nextFee {
+		return "", inventoryInputError("Total harga melebihi batas.")
+	}
+	nextFulfillment := order.FulfillmentAt
+	if action.FulfillmentAt != nil && *action.FulfillmentAt != order.FulfillmentAt {
+		candidate := *action.FulfillmentAt
+		if err := validateFulfillment(candidate, now); err != nil {
+			return "", err
+		}
+		nextFulfillment = candidate
+	}
+	if order.PaymentStatus == "paid" && nextFee != order.ShippingFee {
+		return "", orderConflict("Ongkir tidak dapat diubah pada pesanan yang sudah lunas karena mengubah total tagihan.")
+	}
+	var changes []string
+	if nextChannel != order.Channel {
+		changes = append(changes, "penerimaan")
+		if order.Status == "prepared" {
+			order.Status = "keep"
+		}
+	}
+	if nextAddr != order.Address {
+		changes = append(changes, "alamat")
+	}
+	if nextFee != order.ShippingFee {
+		changes = append(changes, "ongkir")
+	}
+	if nextFulfillment != order.FulfillmentAt {
+		changes = append(changes, "jadwal")
+	}
+	if nextNotes != order.Notes {
+		changes = append(changes, "catatan")
+	}
+	order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt = nextChannel, nextAddr, nextFee, nextNotes, nextFulfillment
+	if len(changes) == 0 {
+		return "Tidak ada perubahan", nil
+	}
+	return "Diubah: " + strings.Join(changes, ", "), nil
 }

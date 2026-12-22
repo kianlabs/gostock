@@ -131,67 +131,66 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 		if err != nil || replayed {
 			return err
 		}
-		var status, payment, method, channel, address, notes string
-		var subtotal, fee, fulfillmentAt, revision int64
+		order := Order{ID: id}
 		err = tx.QueryRowContext(ctx, `SELECT status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
 			FROM orders WHERE id=?`, id).
-			Scan(&status, &payment, &method, &channel, &address, &notes, &subtotal, &fee, &fulfillmentAt, &revision)
+			Scan(&order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision)
 		if err != nil {
 			return err
 		}
-		if action.ExpectedRevision != revision {
+		if action.ExpectedRevision != order.Revision {
 			return orderConflict("Versi pesanan tidak sesuai. Tinjau pesanan terbaru sebelum melanjutkan.")
 		}
 		// Pesanan lama bisa sudah diserahkan sebelum pembayaran dicatat.
-		if status != "keep" && status != "prepared" && !(status == "completed" && payment == "unpaid" && action.Action == "pay") {
+		if order.Status != "keep" && order.Status != "prepared" && !(order.Status == "completed" && order.PaymentStatus == "unpaid" && action.Action == "pay") {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
 		eventDetail := ""
 		switch action.Action {
 		case "pay":
-			if payment != "unpaid" {
+			if order.PaymentStatus != "unpaid" {
 				return orderConflict("Pembayaran sudah dicatat.")
 			}
 			if !validPaymentMethod(action.PaymentMethod) {
 				return inventoryInputError("Pilih metode pembayaran.")
 			}
-			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, true); err != nil {
+			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, true); err != nil {
 				return err
 			}
-			payment, method = "paid", action.PaymentMethod
+			order.PaymentStatus, order.PaymentMethod = "paid", action.PaymentMethod
 		case "prepare":
-			if status != "keep" {
+			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
 			}
-			status = "prepared"
+			order.Status = "prepared"
 		case "complete":
-			if status != "prepared" {
+			if order.Status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
 			}
-			if payment != "paid" {
+			if order.PaymentStatus != "paid" {
 				return orderConflict("Catat pembayaran hingga lunas sebelum serah terima.")
 			}
 			if err := settleOrderStock(ctx, tx, id, true); err != nil {
 				return err
 			}
-			status = "completed"
+			order.Status = "completed"
 		case "cancel":
-			if payment == "paid" && !action.RefundConfirmed {
+			if order.PaymentStatus == "paid" && !action.RefundConfirmed {
 				return orderConflict("Konfirmasi pengembalian dana sebelum membatalkan pesanan lunas.")
 			}
-			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, payment == "paid"); err != nil {
+			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, order.PaymentStatus == "paid"); err != nil {
 				return err
 			}
 			if err := settleOrderStock(ctx, tx, id, false); err != nil {
 				return err
 			}
-			if payment == "paid" {
-				payment = "refunded"
+			if order.PaymentStatus == "paid" {
+				order.PaymentStatus = "refunded"
 				if err := addOrderEvent(ctx, tx, id, "refund", now); err != nil {
 					return err
 				}
 			}
-			status = "cancelled"
+			order.Status = "cancelled"
 			eventDetail = strings.TrimSpace(action.Reason)
 			if utf8.RuneCountInString(eventDetail) > 300 {
 				return inventoryInputError("Alasan pembatalan maksimal 300 karakter.")
@@ -200,7 +199,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			if err := validateOrderItems(action.Items); err != nil {
 				return err
 			}
-			if payment == "paid" && !action.PaidConfirmed {
+			if order.PaymentStatus == "paid" && !action.PaidConfirmed {
 				return orderConflict("Konfirmasi pembayaran tambahan untuk pesanan lunas.")
 			}
 			var lines int
@@ -210,103 +209,35 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			if lines+len(action.Items) > maxOrderItems {
 				return inventoryInputError("Pesanan maksimal 200 baris ukuran.")
 			}
-			added, err := reserveOrderItems(ctx, tx, id, action.Items, subtotal+fee)
+			added, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee)
 			if err != nil {
 				return err
 			}
-			subtotal += added
-			if err := checkOrderTotal(action.ConfirmedTotal, subtotal+fee, payment == "paid"); err != nil {
+			order.Subtotal += added
+			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, order.PaymentStatus == "paid"); err != nil {
 				return err
 			}
-			status = "keep"
+			order.Status = "keep"
 		case "reduce_item":
-			if payment == "paid" {
+			if order.PaymentStatus == "paid" {
 				return orderConflict("Pesanan sudah lunas. Pengurangan barang pada pesanan lunas belum didukung karena pencatatan pengembalian dana sebagian belum tersedia; batalkan pesanan dengan konfirmasi refund jika perlu.")
 			}
-			subtotal, eventDetail, err = reduceOrderItem(ctx, tx, id, action)
+			order.Subtotal, eventDetail, err = reduceOrderItem(ctx, tx, id, action)
 			if err != nil {
 				return err
 			}
-			status = "keep"
+			order.Status = "keep"
 		case "edit_info":
-			nextChannel := channel
-			if action.Channel != "" {
-				nextChannel = action.Channel
-			}
-			if nextChannel != "btc" && nextChannel != "courier" && nextChannel != "direct" {
-				return inventoryInputError("Pilih cara penerimaan.")
-			}
-			nextAddr := address
-			if action.Address != nil {
-				nextAddr = strings.TrimSpace(*action.Address)
-			}
-			nextFee := fee
-			if action.ShippingFee != nil {
-				if *action.ShippingFee < 0 || *action.ShippingFee > maxInventoryValue {
-					return inventoryInputError("Ongkir tidak valid.")
-				}
-				nextFee = int64(*action.ShippingFee)
-			}
-			if nextChannel == "btc" {
-				nextAddr, nextFee = "", 0
-			} else if nextAddr == "" {
-				return inventoryInputError("Alamat penerimaan wajib diisi.")
-			}
-			nextNotes := notes
-			if action.Notes != nil {
-				nextNotes = strings.TrimSpace(*action.Notes)
-			}
-			if utf8.RuneCountInString(nextAddr) > 500 || utf8.RuneCountInString(nextNotes) > 500 {
-				return inventoryInputError("Alamat atau catatan maksimal 500 karakter.")
-			}
-			if subtotal > maxOrderTotal-nextFee {
-				return inventoryInputError("Total harga melebihi batas.")
-			}
-			nextFulfillment := fulfillmentAt
-			if action.FulfillmentAt != nil && *action.FulfillmentAt != fulfillmentAt {
-				candidate := *action.FulfillmentAt
-				if fulfillmentExpired(candidate, now.Unix()) {
-					return inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
-				}
-				if candidate < now.Unix()-60 || candidate > now.In(warehouseTime).AddDate(1, 0, 0).Unix() {
-					return inventoryInputError("Jadwal penerimaan tidak valid.")
-				}
-				nextFulfillment = candidate
-			}
-			if payment == "paid" && nextFee != fee {
-				return orderConflict("Ongkir tidak dapat diubah pada pesanan yang sudah lunas karena mengubah total tagihan.")
-			}
-			var changes []string
-			if nextChannel != channel {
-				changes = append(changes, "penerimaan")
-				if status == "prepared" {
-					status = "keep"
-				}
-			}
-			if nextAddr != address {
-				changes = append(changes, "alamat")
-			}
-			if nextFee != fee {
-				changes = append(changes, "ongkir")
-			}
-			if nextFulfillment != fulfillmentAt {
-				changes = append(changes, "jadwal")
-			}
-			if nextNotes != notes {
-				changes = append(changes, "catatan")
-			}
-			channel, address, fee, notes, fulfillmentAt = nextChannel, nextAddr, nextFee, nextNotes, nextFulfillment
-			if len(changes) > 0 {
-				eventDetail = "Diubah: " + strings.Join(changes, ", ")
-			} else {
-				eventDetail = "Tidak ada perubahan"
+			eventDetail, err = order.editInfo(action, now)
+			if err != nil {
+				return err
 			}
 		default:
 			return inventoryInputError("Aksi pesanan tidak valid.")
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
-			status, payment, method, channel, address, fee, notes, fulfillmentAt, subtotal, now.Unix(), id, action.ExpectedRevision).Scan(&receipt.ID)
+			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(), id, action.ExpectedRevision).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
 		}
