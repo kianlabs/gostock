@@ -34,7 +34,7 @@ function removeBeforeUnloadIfIdle() {
 
 let discardInFlight: { targets: Set<symbol>; promise: Promise<boolean> } | undefined;
 
-// Bagikan dialog yang sedang terbuka hanya untuk cakupan draft yang sama.
+// Gunakan dialog yang terbuka jika semua draft yang diminta sudah tercakup.
 export function confirmDiscardDraft(keys?: symbol[]): Promise<boolean> {
   const targets = keys ? keys.filter((key) => drafts.has(key)) : [...drafts.keys()];
   if (!targets.length) return Promise.resolve(true);
