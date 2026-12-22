@@ -688,7 +688,7 @@ func TestOrderRevisionMigrationAndPastSchedule(t *testing.T) {
 	}
 	repo := NewProductRepository(db)
 	f := inventoryFixture{t: t, db: db, router: newRouter(repo)}
-	f.count("PRAGMA user_version", 6)
+	f.count("PRAGMA user_version", 7)
 	f.count("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
 	f.count("SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'", 0)
 	f.count("SELECT COUNT(*) FROM orders WHERE revision=1 AND updated_at=1700000001", 1)

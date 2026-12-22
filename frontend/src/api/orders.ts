@@ -81,6 +81,12 @@ export interface PreparationRow {
   items: OrderItem[];
 }
 
+export interface OrderGroup {
+  key: string;
+  count: number;
+  quantity: number;
+}
+
 export const ordersKey = ["orders"] as const;
 export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
 export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
@@ -88,16 +94,28 @@ export const payments = { unpaid: "Belum bayar", paid: "Lunas", refunded: "Dikem
 export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 
+export interface PreparationPage {
+  orders: PreparationRow[];
+  groups: OrderGroup[];
+  next: string;
+  total_orders: number;
+  total_pcs: number;
+  prepared_orders: number;
+  prepared_pcs: number;
+  server_now?: number;
+}
+
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return inventoryRequest<{ orders: Order[]; next: number; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
+  return inventoryRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
   return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);
 }
-export function fetchPreparation(channel: string, before: number, signal?: AbortSignal) {
+export function fetchPreparation(channel: string, before: string, pending: boolean, signal?: AbortSignal) {
   const params = new URLSearchParams({ channel });
-  if (before) params.set("before", String(before));
-  return inventoryRequest<{ orders: PreparationRow[]; next: number; server_now?: number }>(`/api/orders/preparation?${params}`, { signal }, 15_000);
+  if (before) params.set("before", before);
+  if (pending) params.set("pending", "1");
+  return inventoryRequest<PreparationPage>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
 export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
   return inventoryRequest<{ id: number }>(path, {

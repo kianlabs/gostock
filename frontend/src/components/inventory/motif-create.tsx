@@ -30,8 +30,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
 }) {
   const [rows, setRows] = useState<MotifDraft[]>(() => bulk ? [] : [{ id: 0, name: "", variants: [], customSizes: false }]);
   const [sizes, setSizes] = useState<string[]>([]);
-  const defaultPhoto = !bulk && !product.motifs.length ? product.image_url || undefined : undefined;
-  const [modelPhoto, setModelPhoto] = useState(defaultPhoto);
+  const defaultPhoto = undefined;
+  const [modelPhoto, setModelPhoto] = useState<string | undefined>(defaultPhoto);
   const [batchPrice, setBatchPrice] = useState("");
   const [view, setView] = useState<"summary" | "detail">("detail");
   const [incompleteOnly, setIncompleteOnly] = useState<Set<number>>();
@@ -50,7 +50,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
   const dirty = !!batchPrice || modelPhoto !== defaultPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
-  const title = bulk ? "Tambah banyak motif" : product.motifs.length ? "Tambah motif" : "Isi stok awal";
+  const title = bulk ? "Tambah banyak motif" : "Tambah motif";
   const preview = useMutation({
     mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
     networkMode: "always",
@@ -163,8 +163,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
 
       {bulk ? <>
         <div className="grid grid-cols-2 gap-x-2 gap-y-3 rounded-motif bg-card p-3">
-          <MotifField label="Model produk"><p className={cn(motifInputClass, "flex items-center truncate text-foreground")}>{product.name}</p></MotifField>
-          <MotifField label="Foto produk">
+          <MotifField label="Model tujuan"><p className={cn(motifInputClass, "flex items-center truncate text-foreground")}>{product.name}</p></MotifField>
+          <MotifField label="Foto motif">
             <Button type="button" variant="secondary" onClick={() => fileInput.current?.click()} className="h-11 w-full min-w-0 justify-start rounded-search">
               <Images aria-hidden="true" /><span className="truncate">{rows.length ? `${rows.length} foto terpilih` : "Pilih foto"}</span>
             </Button>
@@ -176,6 +176,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
             </Button>
           </MotifField>
         </div>
+        <p className="mt-2 px-1 text-xs text-muted-foreground">Setiap foto yang dimasukkan merepresentasikan satu motif barang, bukan sampul model. Kode otomatis (Motif 001, 002, …) dibuat per model.</p>
         {photoError && <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p>}
         {rows.length > 0 && <>
           <div className="px-3 pt-4 pb-3">
@@ -200,16 +201,10 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           </div>
         </>}
       </> : <div className="space-y-3.5">
-        <MotifField label="Model produk"><p className={cn(motifInputClass, "flex h-auto min-h-11 items-center wrap-anywhere text-foreground")}>{product.name}</p></MotifField>
-        <MotifField label="Foto produk">
+        <MotifField label="Model tujuan"><p className={cn(motifInputClass, "flex h-auto min-h-11 items-center wrap-anywhere text-foreground")}>{product.name}</p></MotifField>
+        <MotifField label="Foto motif">
           <div className="grid justify-items-center gap-3 rounded-motif bg-card p-4">
-            <MotifPoster file={rows[0].photo} url={modelPhoto} className="aspect-[2/3] w-28" placeholder={<span className="text-xs">Foto promosi</span>} />
-            {product.image_url && <Button type="button" variant="outline" className="h-11 w-full rounded-search"
-              aria-pressed={!!modelPhoto} onClick={() => {
-                setRows([{ ...rows[0], photo: undefined }]);
-                setPhotoError("");
-                setModelPhoto(modelPhoto ? undefined : product.image_url);
-              }}>{modelPhoto ? "Lepas foto model" : "Gunakan foto model"}</Button>}
+            <MotifPoster file={rows[0].photo} url={modelPhoto} className="aspect-[2/3] w-28" placeholder={<span className="text-xs">Foto motif</span>} />
             <div className="grid w-full grid-cols-2 gap-2">
               <Button type="button" variant="secondary" className="h-11 rounded-search text-xs" onClick={() => cameraInput.current?.click()}>
                 <Camera aria-hidden="true" />Ambil foto
@@ -218,6 +213,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
                 <Images aria-hidden="true" />Pilih galeri
               </Button>
             </div>
+            <p className="text-center text-xs text-muted-foreground">Setiap foto yang dimasukkan merepresentasikan motif barang, bukan sampul model.</p>
           </div>
           {photoError && <p role="alert" className="mt-2 text-sm text-destructive">{photoError}</p>}
         </MotifField>

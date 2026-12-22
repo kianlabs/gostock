@@ -28,8 +28,9 @@ func (h orderHTTP) list(c *gin.Context) {
 	f := OrderFilter{Search: strings.TrimSpace(c.Query("q")), Status: c.Query("status"), Payment: c.Query("payment"), Channel: c.Query("channel"), Now: time.Now().Unix()}
 	var err error
 	f.Customer, err = queryCursor(c.Query("customer"))
-	if err == nil {
-		f.Before, err = queryCursor(c.Query("before"))
+	f.Cursor = c.Query("before")
+	if utf8.RuneCountInString(f.Cursor) > 64 {
+		err = fmt.Errorf("cursor too long")
 	}
 	if date := c.Query("date"); err == nil && date != "" {
 		day, parseErr := time.ParseInLocation("2006-01-02", date, warehouseTime)
@@ -117,12 +118,13 @@ func (h orderHTTP) action(c *gin.Context) {
 
 func (h orderHTTP) preparation(c *gin.Context) {
 	channel := c.Query("channel")
-	before, err := queryCursor(c.Query("before"))
-	if err != nil || !oneOf(channel, "", "btc", "courier", "direct") {
+	cursor := c.Query("before")
+	pending := c.Query("pending") == "1"
+	if len(cursor) > 64 || !oneOf(channel, "", "btc", "courier", "direct") || !oneOf(c.Query("pending"), "", "0", "1") {
 		inventoryError(c, inventoryInputError("Filter persiapan tidak valid."))
 		return
 	}
-	result, err := h.repo.preparation(c.Request.Context(), channel, before)
+	result, err := h.repo.preparation(c.Request.Context(), channel, pending, cursor, time.Now().Unix())
 	orderJSON(c, http.StatusOK, result, err)
 }
 

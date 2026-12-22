@@ -12,7 +12,8 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
+import { fulfillmentLabel } from "./order-schedule";
+import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
 import { OrderThumbnail } from "./orders-screen";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
@@ -98,7 +99,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </header>
       <dl className="grid gap-2">
         <Pair label="Penerimaan" value={deliveries[order.channel]} />
-        <Pair label="Jadwal" value={orderDate.format(order.fulfillment_at * 1000) + " WIB"} />
+        <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
         {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
         {order.notes && <Pair label="Catatan" value={order.notes} />}
         <Pair label="Dicatat untuk" value={orderOwnerName(order.owner)} />
@@ -186,7 +187,7 @@ function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderVie
         <OrderSummary order={order} />
         <dl className="grid gap-1 text-sm">
           <Pair label="Penerimaan" value={deliveries[order.channel]} />
-          <Pair label="Jadwal" value={orderDate.format(order.fulfillment_at * 1000) + " WIB"} />
+          <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
           {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
           <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
           <Pair label="Catatan" value={order.notes || "—"} />
@@ -319,6 +320,9 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
     if (isPaid && parsedFee !== order.shipping_fee) return "Ongkir tidak dapat diubah pada pesanan yang sudah lunas.";
     if (order.subtotal + parsedFee > maxOrderTotal) return "Total harga pesanan melebihi batas.";
     if (parsedSchedule === null) return "Jadwal penerimaan wajib diisi dengan format yang valid.";
+    if (parsedSchedule !== undefined && fulfillmentExpired(parsedSchedule, now)) {
+      return "Jadwal sudah kedaluwarsa. Pilih ulang tanggal.";
+    }
     if (parsedSchedule !== undefined && !fulfillmentInRange(parsedSchedule, now)) {
       return "Pilih jadwal penerimaan antara sekarang dan satu tahun ke depan.";
     }

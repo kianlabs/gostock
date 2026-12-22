@@ -16,13 +16,18 @@ test("WIB crosses midnight independently of the browser timezone", () => {
 });
 
 test("keep expires strictly after now and at most 24 hours later", () => {
-  assert.ok(orderFormError({ ...form, keep: "2027-01-01T00:00" }, now));
-  assert.equal(orderFormError({ ...form, keep: "2027-01-02T00:00" }, now), undefined);
-  assert.ok(orderFormError({ ...form, keep: "2027-01-02T00:01" }, now));
+  const schedule = { fulfillment: "2027-01-01T23:59" };
+  assert.ok(orderFormError({ ...form, ...schedule, keep: "2027-01-01T00:00" }, now));
+  assert.equal(orderFormError({ ...form, ...schedule, keep: "2027-01-02T00:00" }, now), undefined);
+  assert.ok(orderFormError({ ...form, ...schedule, keep: "2027-01-02T00:01" }, now));
+});
+
+test("schedule must be chosen explicitly", () => {
+  assert.equal(orderFormError(form, now), "Pilih jadwal ambil atau kirim.");
 });
 
 test("BTC excludes the shipping fee, courier requires an address and integer Rupiah", () => {
-  const delivery = { ...form, channel: "courier" as const, fee: "30.000" };
+  const delivery = { ...form, channel: "courier" as const, fee: "30.000", fulfillment: "2027-01-01T23:59" };
   const items = [{ variant_id: 1, quantity: 2 }];
   assert.equal(buildOrderInput(delivery, items, now), undefined);
   assert.equal(buildOrderInput({ ...delivery, address: "Tujuan" }, items, now)?.shipping_fee, 30000);

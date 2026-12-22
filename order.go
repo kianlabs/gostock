@@ -164,10 +164,20 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 	if fulfillment == 0 {
 		fulfillment = keep
 	}
+	if fulfillmentExpired(fulfillment, now.Unix()) {
+		return 0, 0, inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
+	}
 	if fulfillment < now.Unix()-60 || fulfillment > local.AddDate(1, 0, 0).Unix() {
 		return 0, 0, inventoryInputError("Jadwal penerimaan tidak valid.")
 	}
 	return keep, fulfillment, nil
+}
+
+// A chosen date belongs to the WIB calendar day it was picked for. Once that
+// day has passed the admin must choose again; only the kept reservation stays.
+func fulfillmentExpired(fulfillment, now int64) bool {
+	return time.Unix(fulfillment, 0).In(warehouseTime).Format("2006-01-02") <
+		time.Unix(now, 0).In(warehouseTime).Format("2006-01-02")
 }
 
 func checkOrderTotal(confirmed *int64, actual int64, required bool) error {

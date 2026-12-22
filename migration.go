@@ -24,7 +24,10 @@ var authSchema string
 //go:embed migrations/006_order_revision.sql
 var orderRevisionSchema string
 
-var migrations = [...]string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema, orderRevisionSchema}
+//go:embed migrations/007_motif_sequence.sql
+var motifSequenceSchema string
+
+var migrations = [...]string{initialSchema, inventorySchema, customersSchema, ordersSchema, authSchema, orderRevisionSchema, motifSequenceSchema}
 
 func migrateDatabase(db *sql.DB) error {
 	tx, err := db.Begin()

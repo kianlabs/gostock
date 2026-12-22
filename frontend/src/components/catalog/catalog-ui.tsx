@@ -39,7 +39,7 @@ export function CatalogSearch({ label, search, className }: {
 }
 
 export function CatalogAddButton({ label, onClick, link, className }: {
-  label: "Produk" | "Motif";
+  label: "Model" | "Produk" | "Motif";
   onClick?: () => void;
   link?: CatalogLink;
   className?: string;

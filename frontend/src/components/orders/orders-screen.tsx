@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, statuses, type Order } from "@/api/orders";
+import { addWibDays, orderGroupKey, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
@@ -12,6 +13,7 @@ import { actionClass, Field, fieldClass } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { useOrderTime } from "./use-order-time";
+import { useWibDay } from "./use-wib-day";
 
 export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }) {
   return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-24 w-16" : "h-[72px] w-12"}`}>
@@ -43,14 +45,17 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
 
 function useOrderList(params: URLSearchParams) {
   const filters = params.toString();
+  const day = useWibDay();
   return useInfiniteQuery({
-    queryKey: [...ordersKey, "list", filters],
+    // A new WIB day starts a fresh page sequence: stale cursors and group
+    // classifications are dropped while search/filter parameters stay intact.
+    queryKey: [...ordersKey, "list", filters, day],
     queryFn: ({ signal, pageParam }) => {
       const query = new URLSearchParams(filters);
-      if (pageParam) query.set("before", String(pageParam));
+      if (pageParam) query.set("before", pageParam);
       return fetchOrders(query, signal);
     },
-    initialPageParam: 0,
+    initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
   });
 }
@@ -177,26 +182,73 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
 
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
   const list = useMovingList();
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
   if (result.isError) return <CatalogState status={{ kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />;
   const orders = result.data.pages.flatMap((page) => page.orders);
-  const group = (entries: Order[]) => <ul ref={showCustomer ? list : undefined} className="app-list-enter grid divide-y">
-    {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={showCustomer} /></li>)}
+  const more = result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
+    onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>;
+  if (showCustomer) {
+    if (!orders.length) return <CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
+      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} />;
+    const reference = serverNow ?? now;
+    const groups = [...(result.data.pages[0]?.groups ?? [])];
+    const byKey = new Map<string, Order[]>();
+    for (const order of orders) {
+      const key = orderGroupKey(order, reference);
+      const entries = byKey.get(key) ?? [];
+      entries.push(order);
+      byKey.set(key, entries);
+    }
+    const known = new Set(groups.map((item) => item.key));
+    for (const [key, entries] of byKey) {
+      if (!known.has(key)) groups.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.quantity, 0) });
+    }
+    const today = wibDateValue(reference);
+    const tomorrow = addWibDays(today, 1);
+    return <ul ref={list} className="app-list-enter grid gap-2">
+      {groups.map((item) => {
+        const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
+        const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
+        const badge = item.key === "overdue" ? "Perlu ditangani" : date === today ? "Hari ini" : date === tomorrow ? "Besok" : "";
+        const open = !closed[item.key];
+        const entries = byKey.get(item.key) ?? [];
+        return <li key={item.key}>
+          <button type="button" aria-expanded={open}
+            className="app-control flex w-full items-center gap-2 rounded-search bg-card px-3 py-3 text-left"
+            onClick={() => setClosed((current) => ({ ...current, [item.key]: open }))}>
+            <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-baseline gap-x-2 font-semibold">{label}
+                {badge && <span className="text-xs font-medium text-info">{badge}</span>}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs</span>
+            </span>
+          </button>
+          <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open}>
+            <div className="grid divide-y">
+              {entries.length ? entries.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer />)
+                : <p className="px-3 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
+            </div>
+          </div>
+        </li>;
+      })}
+      {more && <li>{more}</li>}
+    </ul>;
+  }
+  const group = (entries: Order[]) => <ul className="grid divide-y">
+    {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={false} /></li>)}
   </ul>;
   const active = orders.filter((order) => order.status === "keep" || order.status === "prepared");
   const previous = orders.filter((order) => order.status === "completed" || order.status === "cancelled");
   return <>
-    {showCustomer ? orders.length ? group(orders) : <CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
-      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} /> : <>
-      <h2 className="mt-2 font-semibold">Pesanan aktif</h2>
-      {active.length ? group(active) : <p className="text-sm text-muted-foreground">Belum ada pesanan aktif.</p>}
-      <h2 className="mt-2 font-semibold">Riwayat pesanan</h2>
-      {previous.length ? group(previous) : <p className="text-sm text-muted-foreground">Belum ada pesanan selesai atau dibatalkan.</p>}
-    </>}
-    {result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
-      onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}
+    <h2 className="mt-2 font-semibold">Pesanan aktif</h2>
+    {active.length ? group(active) : <p className="text-sm text-muted-foreground">Belum ada pesanan aktif.</p>}
+    <h2 className="mt-2 font-semibold">Riwayat pesanan</h2>
+    {previous.length ? group(previous) : <p className="text-sm text-muted-foreground">Belum ada pesanan selesai atau dibatalkan.</p>}
+    {more}
   </>;
 }
 

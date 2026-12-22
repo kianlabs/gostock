@@ -265,6 +265,9 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 			nextFulfillment := fulfillmentAt
 			if action.FulfillmentAt != nil && *action.FulfillmentAt != fulfillmentAt {
 				candidate := *action.FulfillmentAt
+				if fulfillmentExpired(candidate, now.Unix()) {
+					return inventoryInputError("Jadwal penerimaan sudah kedaluwarsa. Pilih ulang tanggal.")
+				}
 				if candidate < now.Unix()-60 || candidate > now.In(warehouseTime).AddDate(1, 0, 0).Unix() {
 					return inventoryInputError("Jadwal penerimaan tidak valid.")
 				}

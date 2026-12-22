@@ -15,8 +15,9 @@ import { emitToast } from "@/lib/toast";
 import { pushDraftStepState } from "@/lib/use-draft-guard";
 import { OrderPicker, type OrderDraft, type OrderPickerView } from "./order-picker";
 import { OrderInformation } from "./order-information";
-import { buildOrderInput, initialOrderForm, maxOrderTotal, orderFormError, parseShippingFee, type OrderFormDraft } from "./order-form-data";
+import { buildOrderInput, freshOrderInput, initialOrderForm, maxOrderTotal, orderFormError, parseShippingFee, type OrderFormDraft } from "./order-form-data";
 import { useOrderWrite } from "./use-order-write";
+import { useWibClock } from "./use-wib-day";
 
 export function QuickOrder({ params, existing }: { params: URLSearchParams; existing?: number }) {
   const rawId = useId();
@@ -32,6 +33,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const step = review ? 2 : 1;
   const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [draft, setDraft] = useState<OrderFormDraft>(initialOrderForm);
+  const [submitError, setSubmitError] = useState<string>();
   const customerId = existing ? 0 : Number(params.get("pelanggan"));
   const customer = useQuery({ queryKey: [...customerKey, customerId], queryFn: ({ signal }) => fetchCustomer(customerId, signal), enabled: customerId > 0 });
   const existingOrder = useQuery({ queryKey: ["orders", existing], queryFn: ({ signal }) => fetchOrder(existing!, signal), enabled: !!existing });
@@ -66,8 +68,9 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     (!existing || (active && !existingOrder.isError)) && !(customerId > 0 && customer.isPending);
   const signature = JSON.stringify(lines.map(({ variant, quantity, name }) => [variant.id, variant.size, name, variant.price, quantity]));
   const stale = !!review && (mutation.conflict || review.revision !== order?.revision || review.signature !== signature);
-  const formError = existing ? undefined : orderFormError(draft);
-  const input = buildOrderInput(draft, items);
+  const { day, now } = useWibClock();
+  const formError = existing ? undefined : orderFormError(draft, now);
+  const input = buildOrderInput(draft, items, now);
   const locked = mutation.busy || mutation.retryOnly;
   const canSave = existing ? order?.payment_status !== "paid" || paidConfirmed : !!input;
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
@@ -145,6 +148,17 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     return () => window.removeEventListener("popstate", onPopState);
   }, [mutation]);
 
+  // Re-read the clock immediately before any request: a rollover can happen
+  // between the last render and the click/Enter keystroke.
+  function rejectIfStale(at: number, fresh: ReturnType<typeof buildOrderInput>) {
+    if (fresh) {
+      setSubmitError(undefined);
+      return false;
+    }
+    setSubmitError(orderFormError(draft, at) ?? "Jadwal sudah kedaluwarsa. Pilih ulang tanggal.");
+    return true;
+  }
+
   function submit() {
     if (locked || !ready || !canSave || stale) return;
     if (existing && review?.revision) {
@@ -152,9 +166,20 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
         action: "add_items", items, paid_confirmed: paidConfirmed,
         expected_revision: review.revision, confirmed_total: total,
       });
-    } else if (!existing && input) {
-      mutation.send("/api/orders", { ...input, confirmed_total: total });
+    } else if (!existing) {
+      const { at, input: fresh } = freshOrderInput(draft, items);
+      if (rejectIfStale(at, fresh)) return;
+      if (fresh) mutation.send("/api/orders", { ...fresh, confirmed_total: total });
     }
+  }
+
+  // Immutable retry: replay the original payload and idempotency key as-is.
+  // Fresh-submission date validation must not block it after midnight: if the
+  // order already committed, the backend replay returns that same order; if it
+  // never committed, the backend rejection unlocks this form with draft intact.
+  function retryOriginal() {
+    setSubmitError(undefined);
+    mutation.retry();
   }
 
   const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
@@ -168,7 +193,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={() => transitionPage(false, next)}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
       reviewRequired ? <Button className={buttonClass} onClick={reviewItems}>Tinjau ulang</Button> :
       <Button className={`${buttonClass} w-[184px]`} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))}
-        onClick={mutation.retryOnly ? mutation.retry : submit}>
+        onClick={mutation.retryOnly ? retryOriginal : submit}>
         {mutation.busy ? "Menyimpan pesanan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
       </Button>}
   </ActionBar>} enterFrom={enterFrom}>
@@ -213,7 +238,8 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
             <input type="checkbox" className="size-4 accent-info" checked={paidConfirmed && !reviewRequired} disabled={locked || reviewRequired}
               onChange={(e) => setPaidConfirmed(e.currentTarget.checked)} /> Pembayaran tambahan {formatRupiah(subtotal)} sudah diterima
           </label>}
-        </section> : <OrderInformation draft={draft} update={setDraft} locked={locked || reviewRequired} error={formError} />}
+        </section> : <OrderInformation draft={draft} update={(next) => { setDraft(next); setSubmitError(undefined); }}
+          locked={locked || reviewRequired} error={formError ?? submitError} day={day} />}
         <ul className="mt-4 divide-y divide-border rounded-motif bg-card px-3">
           {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex justify-between gap-2 py-2 text-sm">
             <span>{name} · {variant.size} × {quantity}</span><span className="tabular-nums">{formatRupiah(variant.price * quantity)}</span>

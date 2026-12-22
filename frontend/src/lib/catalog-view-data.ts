@@ -3,7 +3,6 @@ import type { CatalogMotif } from "@/components/catalog/motif-card";
 import type { MotifDetail } from "@/components/catalog/motif-detail-screen";
 import type { StockSummary } from "@/components/catalog/motif-gallery-screen";
 import type { CatalogModel } from "@/components/catalog/model-card";
-import { getModelReady } from "@/lib/catalog-stock";
 import type { Motif, Product } from "@/types/product";
 
 function getPhoto(motif: Motif | undefined, alt: string, thumbnail = true) {
@@ -12,12 +11,28 @@ function getPhoto(motif: Motif | undefined, alt: string, thumbnail = true) {
 }
 
 export function toCatalogModel(product: Product): CatalogModel {
+  let ready = 0;
+  let keep = 0;
+  for (const motif of product.motifs) {
+    for (const variant of motif.variants) {
+      ready += variant.available;
+      keep += variant.reserved;
+    }
+  }
+  const firstMotifWithPhoto = product.motifs.find((motif) => (motif.thumbnail_url || motif.image_url).trim());
+  const photo = firstMotifWithPhoto
+    ? getPhoto(firstMotifWithPhoto, "", true)
+    : product.motifs.length > 0 && product.image_url
+      ? { src: product.image_url, alt: "" }
+      : undefined;
   return {
     id: product.id,
     name: product.name,
+    price: product.price,
     motifCount: product.motifs.length,
-    ready: getModelReady(product),
-    photo: product.image_url ? { src: product.image_url, alt: "" } : getPhoto(product.motifs.find((motif) => motif.image_url.trim()), ""),
+    ready,
+    keep,
+    photo,
   };
 }
 
@@ -51,14 +66,13 @@ export function toMotifGallery(product: Product) {
 }
 
 export function toMotifDetail(product: Product, motif: Motif): MotifDetail {
-  const single = product.motifs.length === 1;
-  const alt = single ? `Foto promosi ${product.name}` : `Foto promosi ${product.name} · ${motif.name}`;
+  const alt = `Foto promosi ${product.name} · ${motif.name}`;
   return {
     modelName: product.name,
     motifName: motif.name,
     price: motif.variants.length ? Math.min(...motif.variants.map(({ price }) => price)) : product.price,
     ready: summarizeStock(motif).ready,
-    photo: getPhoto(motif, alt, false) ?? (single && product.image_url ? { src: product.image_url, alt } : undefined),
+    photo: getPhoto(motif, alt, false) ?? (product.motifs.length === 1 && product.image_url ? { src: product.image_url, alt } : undefined),
     sizes: motif.variants.map((variant) => ({
       id: variant.id,
       size: variant.size,

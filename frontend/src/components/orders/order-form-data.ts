@@ -38,6 +38,12 @@ export function wibTimestamp(value: string): number | undefined | null {
   return toWibInputValue(seconds) === clean ? seconds : null;
 }
 
+const wibCalendar = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" });
+
+export function fulfillmentExpired(seconds: number, now: number): boolean {
+  return wibCalendar.format(new Date(seconds * 1000)) < wibCalendar.format(new Date(now * 1000));
+}
+
 export function fulfillmentInRange(seconds: number, now: number) {
   const wibOffset = 7 * 3600;
   const deadline = new Date((now + wibOffset) * 1000);
@@ -59,8 +65,10 @@ export function orderFormError(draft: OrderFormDraft, nowUnix?: number): string 
     return "Batas Keep harus dalam 24 jam ke depan.";
   }
   const fulfillment = wibTimestamp(draft.fulfillment);
+  if (fulfillment === undefined) return "Pilih jadwal ambil atau kirim.";
   if (fulfillment === null) return "Format jadwal penerimaan tidak valid.";
-  if (fulfillment !== undefined && !fulfillmentInRange(fulfillment, now)) {
+  if (fulfillmentExpired(fulfillment, now)) return "Jadwal sudah kedaluwarsa. Pilih ulang tanggal.";
+  if (!fulfillmentInRange(fulfillment, now)) {
     return "Pilih jadwal penerimaan antara sekarang dan satu tahun ke depan.";
   }
   return undefined;
@@ -87,6 +95,11 @@ export function buildOrderInput(draft: OrderFormDraft, items: OrderSelection[], 
   };
 }
 
+// Submit-time guard: reads the actual clock at call time, not the last render.
+export function freshOrderInput(draft: OrderFormDraft, items: OrderSelection[], nowUnix = Math.floor(Date.now() / 1000)) {
+  return { at: nowUnix, input: buildOrderInput(draft, items, nowUnix) };
+}
+
 export function toWibInputValue(unixSeconds: number) {
   // WIB is UTC+7 year-round. datetime-local requires a timezone-free ISO string.
   return new Date((unixSeconds + 7 * 3600) * 1000).toISOString().slice(0, 16);
@@ -97,7 +110,7 @@ type OrderInfo = Pick<Order, "channel" | "delivery_address" | "shipping_fee" | "
 export function infoDraft(order: OrderInfo) {
   return {
     channel: order.channel, address: order.delivery_address, fee: String(order.shipping_fee),
-    notes: order.notes, fulfillment: toWibInputValue(order.fulfillment_at),
+    notes: order.notes, fulfillment: order.fulfillment_at > 0 ? toWibInputValue(order.fulfillment_at) : "",
   };
 }
 
@@ -110,11 +123,13 @@ export function reviewedInfo(before: OrderInfo, latest: OrderInfo, draft: Return
     address: draft.address === before.delivery_address ? fresh.address : draft.address,
     fee: paid || parseShippingFee(draft.fee) === before.shipping_fee ? fresh.fee : draft.fee,
     notes: draft.notes === before.notes ? fresh.notes : draft.notes,
-    fulfillment: draft.fulfillment === toWibInputValue(before.fulfillment_at) ? fresh.fulfillment : draft.fulfillment,
+    fulfillment: draft.fulfillment === (before.fulfillment_at > 0 ? toWibInputValue(before.fulfillment_at) : "") ? fresh.fulfillment : draft.fulfillment,
   };
 }
 
 export function scheduleChange(previous: number, input: string) {
+  // Legacy orders have no schedule; an empty edit of that field is not a change.
+  if (previous <= 0 && input === "") return undefined;
   // Do not truncate seconds or revalidate a past schedule during an unrelated edit.
   return input === toWibInputValue(previous) ? undefined : wibTimestamp(input) ?? null;
 }
