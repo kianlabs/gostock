@@ -1,0 +1,385 @@
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+const (
+	adminFailureWindow = 15 * time.Minute
+	sessionTouchPeriod = 30 * time.Second
+)
+
+var (
+	errPINMismatch = errors.New("PIN salah. Coba lagi.")
+	errAuthSession = errors.New("Sesi berakhir. Masukkan PIN kembali.")
+	errPINSetup    = errors.New("Konfigurasi PIN melalui terminal sebelum masuk.")
+	errAuthBusy    = errors.New("Verifikasi lain sedang berjalan. Coba lagi.")
+)
+
+type pinThrottle struct{ until int64 }
+
+func (pinThrottle) Error() string { return "Terlalu banyak percobaan. Coba lagi nanti." }
+
+type Admin struct {
+	db          *sql.DB
+	pepper      []byte
+	secure      bool
+	maxFailures int
+	lockout     time.Duration
+	sessionAge  time.Duration
+	sessionIdle time.Duration
+	now         func() time.Time
+	kdfSlot     chan struct{}
+	// Percayai CF-Connecting-IP hanya jika Tunnel menimpa header dan origin tidak dapat diakses langsung.
+	trustCloudflareIP bool
+	limiterMu         sync.Mutex
+	limiter           map[string]*loginBucket
+	crossOrigin       *http.CrossOriginProtection
+}
+
+func New(db *sql.DB, dataDir string, secureCookies bool) (*Admin, error) {
+	auth := &Admin{
+		db: db, secure: secureCookies, now: time.Now,
+		maxFailures: 5, kdfSlot: make(chan struct{}, 1),
+		crossOrigin: http.NewCrossOriginProtection(),
+	}
+	if raw := os.Getenv("GOSTOCK_PIN_MAX_ATTEMPTS"); raw != "" {
+		attempts, err := strconv.Atoi(raw)
+		if err != nil || attempts < 3 || attempts > 10 {
+			return nil, errors.New("GOSTOCK_PIN_MAX_ATTEMPTS harus bilangan bulat 3–10")
+		}
+		auth.maxFailures = attempts
+	}
+	for _, entry := range []struct {
+		name     string
+		dest     *time.Duration
+		initial  time.Duration
+		min, max time.Duration
+	}{
+		{"GOSTOCK_PIN_LOCKOUT", &auth.lockout, 15 * time.Minute, time.Minute, time.Hour},
+		{"GOSTOCK_SESSION_MAX_AGE", &auth.sessionAge, 12 * time.Hour, time.Minute, 7 * 24 * time.Hour},
+		{"GOSTOCK_SESSION_IDLE", &auth.sessionIdle, 30 * time.Minute, time.Minute, 24 * time.Hour},
+	} {
+		*entry.dest = entry.initial
+		if raw := os.Getenv(entry.name); raw != "" {
+			value, err := time.ParseDuration(raw)
+			if err != nil || value < entry.min || value > entry.max {
+				return nil, fmt.Errorf("%s harus berdurasi %s–%s", entry.name, entry.min, entry.max)
+			}
+			*entry.dest = value
+		}
+	}
+	switch os.Getenv("GOSTOCK_TRUST_CLOUDFLARE_IP") {
+	case "", "0":
+	case "1":
+		auth.trustCloudflareIP = true
+	default:
+		return nil, errors.New("GOSTOCK_TRUST_CLOUDFLARE_IP harus 0 atau 1")
+	}
+	if auth.sessionIdle > auth.sessionAge {
+		auth.sessionIdle = auth.sessionAge
+	}
+	pepper, err := readAdminPepper(dataDir)
+	if err != nil {
+		// Database baru boleh menampilkan petunjuk awal. Database aktif memerlukan pepper yang cocok.
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		configured, dbErr := auth.configured(context.Background())
+		if dbErr != nil {
+			return nil, dbErr
+		}
+		if configured {
+			return nil, fmt.Errorf("pepper PIN hilang. Pulihkan file atau jalankan pin reset: %w", err)
+		}
+	}
+	auth.pepper = pepper
+	return auth, nil
+}
+
+type adminCredential struct {
+	salt, hash        []byte
+	revision, blocked int64
+}
+
+func (a *Admin) configured(ctx context.Context) (bool, error) {
+	var exists bool
+	err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_auth WHERE id=1)").Scan(&exists)
+	return exists, err
+}
+
+func (a *Admin) credential(ctx context.Context) (adminCredential, error) {
+	var cred adminCredential
+	err := a.db.QueryRowContext(ctx, `SELECT pin_salt,pin_hash,revision,blocked_until
+		FROM admin_auth WHERE id=1`).Scan(&cred.salt, &cred.hash, &cred.revision, &cred.blocked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cred, errPINSetup
+	}
+	return cred, err
+}
+
+func validAdminPIN(pin string) bool {
+	if len(pin) != 6 {
+		return false
+	}
+	for i := range len(pin) {
+		if pin[i] < '0' || pin[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func adminPINHash(pin string, salt, pepper []byte) []byte {
+	key := argon2.IDKey([]byte(pin), salt, 2, 19*1024, 1, 32)
+	mac := hmac.New(sha256.New, pepper)
+	mac.Write(key)
+	digest := mac.Sum(nil)
+	clear(key)
+	return digest
+}
+
+func newPINHash(pin string, pepper []byte) ([]byte, []byte) {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	return salt, adminPINHash(pin, salt, pepper)
+}
+
+func (a *Admin) verify(ctx context.Context, pin string, expectedRevision int64, client string) (adminCredential, error) {
+	cred, err := a.credential(ctx)
+	if err != nil {
+		return cred, err
+	}
+	if expectedRevision != 0 && expectedRevision != cred.revision {
+		return cred, errAuthSession
+	}
+	now := a.now()
+	if blocked := a.clientBlockedUntil(client, now); blocked > now.Unix() {
+		return cred, pinThrottle{until: blocked}
+	}
+	if cred.blocked > now.Unix() {
+		return cred, pinThrottle{until: cred.blocked}
+	}
+	if len(a.pepper) != adminPepperBytes {
+		return cred, errPINSetup
+	}
+	if subtle.ConstantTimeCompare(adminPINHash(pin, cred.salt, a.pepper), cred.hash) == 1 {
+		a.clearClientFailures(client)
+		return cred, nil
+	}
+	if blocked := a.recordClientFailure(client, now); blocked > now.Unix() {
+		// Percobaan yang dibatasi per klien tetap dihitung untuk penguncian global.
+		if err := a.failedAttempt(ctx, cred, now); err != nil {
+			var throttle pinThrottle
+			if errors.As(err, &throttle) {
+				return cred, err
+			}
+		}
+		return cred, pinThrottle{until: blocked}
+	}
+	return cred, a.failedAttempt(ctx, cred, now)
+}
+
+func (a *Admin) failedAttempt(requestCtx context.Context, cred adminCredential, now time.Time) error {
+	// Catat verifikasi yang selesai meski klien sudah memutus koneksi.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), 2*time.Second)
+	defer cancel()
+
+	cutoff := now.Add(-adminFailureWindow).Unix()
+	threshold := a.maxFailures
+	if a.trustCloudflareIP {
+		// Batas global empat kali batas per klien mengurangi risiko pemilik terkunci oleh satu sumber.
+		// Konsekuensinya, penebak dari banyak sumber mendapat lebih banyak kesempatan. SQLite menyimpan hitungan global.
+		threshold = a.maxFailures * 4
+	}
+	var blocked int64
+	err := a.db.QueryRowContext(ctx, `WITH attempt AS MATERIALIZED (
+		SELECT CASE WHEN first_failure_at<=? THEN 1 ELSE failures+1 END AS count,
+			CASE WHEN first_failure_at<=? THEN ? ELSE first_failure_at END AS first
+		FROM admin_auth WHERE id=1 AND revision=? AND blocked_until<=?
+	)
+	UPDATE admin_auth AS a SET failures=CASE WHEN attempt.count>=? THEN 0 ELSE attempt.count END,
+		first_failure_at=CASE WHEN attempt.count>=? THEN 0 ELSE attempt.first END,
+		blocked_until=CASE WHEN attempt.count>=? THEN ? ELSE 0 END
+	FROM attempt WHERE a.id=1 RETURNING blocked_until`,
+		cutoff, cutoff, now.Unix(), cred.revision, now.Unix(),
+		threshold, threshold, threshold, now.Add(a.lockout).Unix()).Scan(&blocked)
+	if errors.Is(err, sql.ErrNoRows) {
+		current, lookupErr := a.credential(ctx)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if current.revision != cred.revision {
+			return errAuthSession
+		}
+		blocked = current.blocked
+	} else if err != nil {
+		return err
+	}
+	if blocked > now.Unix() {
+		return pinThrottle{until: blocked}
+	}
+	return errPINMismatch
+}
+
+func (a *Admin) acquire() bool {
+	select {
+	case a.kdfSlot <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *Admin) release() { <-a.kdfSlot }
+
+type loginBucket struct {
+	failures     int
+	firstFailure int64
+	blockedUntil int64
+}
+
+const maxLoginBuckets = 1024
+
+// Saat semua bucket aktif, klien baru berbagi bucket. Gunakan kunci yang sama untuk mencatat dan memeriksa batas.
+const overflowBucketKey = "overflow"
+
+// Gunakan IP Cloudflare hanya jika diaktifkan dan koneksi datang dari loopback.
+func (a *Admin) clientKey(r *http.Request) string {
+	peer := peerIP(r.RemoteAddr)
+	if a.trustCloudflareIP && peer != nil && peer.IsLoopback() {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil && ip.Zone() == "" {
+			return ip.Unmap().String()
+		}
+	}
+	if peer != nil {
+		return peer.Unmap().String()
+	}
+	return r.RemoteAddr
+}
+
+func peerIP(remoteAddr string) *netip.Addr {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" {
+		return nil
+	}
+	return &ip
+}
+
+// Pemanggil memegang limiterMu. Dahulukan bucket klien yang sudah ada.
+func (a *Admin) bucketKeyLocked(client string, now time.Time, create bool) string {
+	if _, ok := a.limiter[client]; ok {
+		return client
+	}
+	if len(a.limiter) >= maxLoginBuckets {
+		a.pruneLimiter(now)
+	}
+	if len(a.limiter) >= maxLoginBuckets && create {
+		// Keluarkan bucket tak terblokir yang paling lama agar satu sumber tidak memblokir semua klien baru.
+		oldestKey, oldestAt := "", int64(0)
+		for key, bucket := range a.limiter {
+			if bucket.blockedUntil > now.Unix() {
+				continue
+			}
+			if oldestKey == "" || bucket.firstFailure < oldestAt {
+				oldestKey, oldestAt = key, bucket.firstFailure
+			}
+		}
+		if oldestKey != "" {
+			delete(a.limiter, oldestKey)
+			return client
+		}
+	}
+	if len(a.limiter) >= maxLoginBuckets {
+		return overflowBucketKey
+	}
+	if create {
+		return client
+	}
+	// Jika masih ada ruang, blokir lama pada bucket bersama tidak berlaku bagi klien baru.
+	return client
+}
+
+func (a *Admin) clientBlockedUntil(client string, now time.Time) int64 {
+	if client == "" {
+		return 0
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	key := a.bucketKeyLocked(client, now, false)
+	if bucket := a.limiter[key]; bucket != nil {
+		return bucket.blockedUntil
+	}
+	return 0
+}
+
+func (a *Admin) recordClientFailure(client string, now time.Time) int64 {
+	if client == "" {
+		return 0
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	if a.limiter == nil {
+		a.limiter = make(map[string]*loginBucket)
+	}
+	key := a.bucketKeyLocked(client, now, true)
+	bucket := a.limiter[key]
+	if bucket == nil {
+		bucket = &loginBucket{}
+		a.limiter[key] = bucket
+	}
+	if bucket.firstFailure <= now.Add(-adminFailureWindow).Unix() {
+		bucket.failures = 0
+		bucket.firstFailure = now.Unix()
+		bucket.blockedUntil = 0
+	}
+	bucket.failures++
+	if bucket.failures >= a.maxFailures {
+		bucket.failures = 0
+		bucket.firstFailure = 0
+		bucket.blockedUntil = now.Add(a.lockout).Unix()
+	}
+	return bucket.blockedUntil
+}
+
+func (a *Admin) pruneLimiter(now time.Time) {
+	cutoff := now.Add(-adminFailureWindow).Unix()
+	for key, bucket := range a.limiter {
+		if bucket.blockedUntil <= now.Unix() && bucket.firstFailure <= cutoff {
+			delete(a.limiter, key)
+		}
+	}
+}
+
+func (a *Admin) clearClientFailures(client string) {
+	if client == "" {
+		return
+	}
+	a.limiterMu.Lock()
+	defer a.limiterMu.Unlock()
+	// Login berhasil tidak boleh membuka blokir klien lain di bucket bersama.
+	if client != overflowBucketKey {
+		delete(a.limiter, client)
+	}
+}

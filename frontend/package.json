@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test *.test.ts",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"

@@ -2,17 +2,13 @@ import { useLayoutEffect, useState } from "react";
 import { confirmAction } from "./confirm.ts";
 import { consumeOverlaySentinel } from "./use-overlay-back.ts";
 
-// Draft registry with ownership: each form owns its entry. Discarding a
-// child sheet's draft must never clear a parent form's protection, so
-// scoped discard only removes the entries it asked about. Global discard
-// (leaving the screen) asks about every registered draft.
+// Setiap formulir memiliki draft sendiri. Membuang draft anak tidak boleh menghapus perlindungan induk.
 const drafts = new Map<symbol, string>();
 let previousURL = "";
 let draftIndex = 0;
 let legacyIndex = 0;
 
-// Older browsers lack Navigation API indices. Mark only the active entry,
-// preserving router state, so Back and Forward can be reversed by distance.
+// Tanpa indeks Navigation API, tandai entri aktif tanpa mengubah state router agar arah navigasi tetap terdeteksi.
 function entryIndex() {
   const entry = window.navigation?.currentEntry;
   if (entry) return entry.index;
@@ -22,10 +18,7 @@ function entryIndex() {
   return legacyIndex;
 }
 
-// When an overlay sentinel is the active Navigation API entry, the
-// underlying logical screen lives at index - 1. On browsers without
-// window.navigation, pushSentinel copies draftHistoryIndex directly so
-// entryIndex() already equals the logical origin.
+// Saat sentinel aktif, layar asal berada satu indeks sebelumnya.
 function logicalEntryIndex() {
   const index = entryIndex();
   return window.navigation?.currentEntry && history.state?.gostockOverlay
@@ -41,14 +34,7 @@ function removeBeforeUnloadIfIdle() {
 
 let discardInFlight: { targets: Set<symbol>; promise: Promise<boolean> } | undefined;
 
-// Ask once about the given draft entries (all of them when keys is
-// omitted). A concurrent call may share the open confirmation only when
-// every draft it targets is already part of that question, so approving
-// a child sheet can never approve discarding a parent draft that was not
-// asked about. Wider or disjoint requests wait for the open dialog, then
-// re-evaluate and ask about whatever targets remain. Only entries present
-// when a question was asked are cleared on approval, so a draft
-// registered while the dialog is open stays protected.
+// Gunakan dialog yang terbuka jika semua draft yang diminta sudah tercakup.
 export function confirmDiscardDraft(keys?: symbol[]): Promise<boolean> {
   const targets = keys ? keys.filter((key) => drafts.has(key)) : [...drafts.keys()];
   if (!targets.length) return Promise.resolve(true);
@@ -99,10 +85,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
-// Each form owns its own entry, including nested forms such as a new
-// customer inside Quick Order. Store only warnings, never private field
-// values. The returned release function carries a scoped confirmDiscard
-// that asks only about this form's draft.
+// Simpan peringatan per formulir, termasuk pelanggan baru di pesanan. Jangan simpan isi privat draft.
 export function useDraftGuard(dirty: boolean, warning = defaultWarning) {
   const [key] = useState(() => Symbol("draft"));
   useLayoutEffect(() => {
@@ -141,9 +124,7 @@ export function pushDraftStepState(state: Record<string, unknown>) {
   }
 }
 
-// Install before React subscribes. With reduced motion a router may
-// synchronously unmount the form as soon as it receives the navigation
-// event.
+// Pasang sebelum React berlangganan. Saat gerakan dikurangi, router bisa langsung melepas formulir.
 export function guardDraftNavigation() {
   entryIndex();
   let asking = false;
@@ -161,11 +142,7 @@ export function guardDraftNavigation() {
     }
   }
 
-  // Cancel before a new hash can truncate the forward history, then ask
-  // with the in-app dialog and replay the navigation if approved. While a
-  // confirmation is open, further navigation is still intercepted (never
-  // bypassed); only the latest destination is replayed on approval, so a
-  // stale destination cannot fire after a newer choice.
+  // Cegah hash baru memangkas riwayat Forward. Ulangi navigasi setelah konfirmasi.
   window.navigation?.addEventListener("navigate", (event) => {
     if (!drafts.size || !event.cancelable || !event.destination.sameDocument ||
         !event.hashChange || event.navigationType === "traverse" ||
@@ -183,11 +160,7 @@ export function guardDraftNavigation() {
   });
 
   let rejectedIndex: number | undefined;
-  // While a rejected traversal is being reversed, the confirmation must
-  // not open yet: its overlay sentinel would be pushed at the traversed
-  // URL and truncate the forward entry the reversal still needs, trapping
-  // Back in a loop. Ask only once the reversal has landed back on the
-  // form entry.
+  // Tunggu sampai posisi semula pulih agar sentinel konfirmasi tidak masuk pada indeks yang salah.
   let reversing = false;
   let queuedReversal = 0;
   let askAfterReversal = false;
@@ -213,9 +186,8 @@ export function guardDraftNavigation() {
   function checkRoute(event: Event) {
     const index = entryIndex();
     const logicalIndex = logicalEntryIndex();
-    // A traversal can emit both popstate and hashchange before go() returns.
-    // A queued hashchange may arrive after ConfirmOverlayEntry already pushed
-    // a sentinel entry, so compare against logicalIndex.
+    // Satu perpindahan bisa memicu popstate dan hashchange. Abaikan hashchange tertunda
+    // meski sentinel konfirmasi sudah menggeser indeks.
     if (event.type === "hashchange" && logicalIndex === rejectedIndex) {
       event.stopImmediatePropagation();
       rejectedIndex = undefined;
@@ -223,7 +195,7 @@ export function guardDraftNavigation() {
     }
     rejectedIndex = undefined;
     if (location.href === previousURL) {
-      // Never overwrite the form's logical origin with an overlay sentinel's index.
+      // Indeks sentinel tidak boleh menggantikan posisi asal formulir.
       if (!history.state?.gostockOverlay) draftIndex = index;
       if (reversing) {
         reversing = false;
@@ -244,10 +216,7 @@ export function guardDraftNavigation() {
     event.stopImmediatePropagation();
     const distance = draftIndex - index;
     if (!distance) return;
-    // Reverse first so the form stays mounted while the dialog is open.
-    // A second traversal before the reversal lands queues only the extra
-    // distance still needed, and only the latest distance is replayed on
-    // approval.
+    // Pulihkan posisi agar formulir tetap terpasang saat dialog terbuka. Antrekan hanya tujuan terakhir.
     rejectedIndex = index;
     pendingDistance = distance;
     pendingForwardUrl = distance < 0 ? location.href : undefined;

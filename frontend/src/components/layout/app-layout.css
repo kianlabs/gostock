@@ -148,7 +148,7 @@
     transition-duration: var(--press);
   }
 
-  /* Normalized FigCraft spring sampled over its settling time (m=1, k=290, c=34). */
+  /* Respons pegas FigCraft selama waktu stabilisasi (m=1, k=290, c=34). */
   @supports (animation-timing-function: linear(0, 1)) {
     .app-sheet-enter, .app-menu-enter {
       --spring: linear(0, .049 5%, .158 10%, .417 20%, .638 30%, .79 40%,
@@ -186,7 +186,7 @@
     --depart: 0%;
     --travel: 120ms ease-out;
   }
-  /* Keep the moving fill behind the labels in the transition overlay. */
+  /* Pertahankan latar bergerak di belakang label selama transisi. */
   [data-travel] .app-bottom li:nth-child(1) { view-transition-name: home-tab; }
   [data-travel] .app-bottom li:nth-child(2) { view-transition-name: stock-tab; }
   [data-travel] .app-bottom li:nth-child(3) { view-transition-name: orders-tab; }

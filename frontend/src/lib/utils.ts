@@ -16,7 +16,7 @@ export function replaceHashParams(path: string, values: Record<string, string>) 
   }
 }
 
-// Wait for the dialog itself, excluding animations on controls inside it.
+// Tunggu animasi dialog saja. Kontrol di dalamnya bisa memiliki animasi sendiri.
 export function useDialogExit(dialog: RefObject<HTMLDialogElement | null>) {
   const [finish, setFinish] = useState<() => void>();
 
@@ -24,8 +24,7 @@ export function useDialogExit(dialog: RefObject<HTMLDialogElement | null>) {
     if (!finish) return;
     const animations = dialog.current?.getAnimations() ?? [];
     let active = true;
-    // Bounded: a paused or never-finishing animation must not trap the
-    // overlay; exit animations here are at most 250ms.
+    // Batasi waktu tunggu agar animasi yang dijeda tidak mengunci overlay. Durasi keluar maksimal 250 ms.
     const bounded = Promise.race([
       Promise.allSettled(animations.map((animation) => animation.finished)),
       new Promise((resolve) => setTimeout(resolve, 350)),

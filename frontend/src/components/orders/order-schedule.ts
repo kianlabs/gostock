@@ -19,8 +19,7 @@ export function fulfillmentForDate(date: string): string {
   return `${date}T23:59`;
 }
 
-// Switching to "other date" must clear the previously chosen day; keeping it
-// hidden would save a date the admin never confirmed on the picker.
+// Kosongkan pilihan sebelumnya agar tanggal tersembunyi tidak ikut tersimpan.
 export function chooseScheduleForDay(today: string, choice: "today" | "tomorrow" | "other" | "clear"): string {
   if (choice === "today") return fulfillmentForDate(today);
   if (choice === "tomorrow") return fulfillmentForDate(addWibDays(today, 1));
@@ -52,7 +51,7 @@ export function scheduleDateLabel(date: string): string {
   return scheduleDate.format(new Date(`${date}T12:00:00+07:00`));
 }
 
-// Keep this classification in sync with order_read.go's orderGroupKeySQL.
+// Samakan pengelompokan dengan orderGroupKeySQL di order_read.go.
 export function orderGroupKey(order: Order, now: number): string {
   if ((order.status === "keep" || order.status === "prepared") && order.fulfillment_at > 0 && order.fulfillment_at < now) return "overdue";
   if (!order.fulfillment_at) return "unscheduled";

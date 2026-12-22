@@ -138,7 +138,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
         <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label="Filter restock">
           {([{ value: "all", label: `Semua (${entries.length})` }, { value: "unfilled", label: "Belum diisi" }, { value: "out", label: "Stok habis" }] as const).map(({ value, label }) => (
             <Button type="button" key={value} variant={filter === value ? "default" : "secondary"} aria-pressed={filter === value} className="h-11 rounded-search text-xs" onClick={() => {
-              // Keep rows mounted while typing a multi-digit quantity.
+              // Pertahankan baris saat pengguna mengetik jumlah beberapa digit.
               if (value === "unfilled") setUnfilled(new Set(entries.filter((item) => !item.changes.length).map((item) => item.motif.id)));
               setFilter(value);
             }}>{label}</Button>

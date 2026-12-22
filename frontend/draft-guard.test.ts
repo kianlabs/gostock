@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-// use-draft-guard touches window only for the beforeunload listener.
 (globalThis as { window?: unknown }).window = {
   addEventListener() {},
   removeEventListener() {},
@@ -28,8 +27,7 @@ test("child discard approval does not approve a concurrent global discard", asyn
   settleConfirm(confirmQueue[0], true);
   assert.equal(await childDiscard, true);
 
-  // The global request must ask again about the parent draft instead of
-  // reusing the child's approval.
+  // Persetujuan membuang draft anak tidak berlaku untuk draft induk.
   await tick();
   assert.equal(confirmQueue.length, 1);
   assert.match(confirmQueue[0].message, /induk/);

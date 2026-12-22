@@ -1,8 +1,4 @@
-// In-app confirmation queue replacing window.confirm, which some mobile
-// browsers suppress silently and would leave close buttons dead. Requests
-// resolve one at a time; without a mounted provider the safe answer is
-// "no", resolved immediately, never a native dialog and never a Promise
-// left pending in the queue.
+// Beberapa browser seluler menekan window.confirm tanpa pemberitahuan. Antrekan dialog di aplikasi.
 export interface ConfirmOptions {
   title?: string;
   message: string;
@@ -28,9 +24,7 @@ export function registerConfirmProvider(callback: () => void): () => void {
     providerCount = Math.max(0, providerCount - 1);
     if (providerCount === 0) {
       notify = undefined;
-      // Provider unmounted: settle every pending request with the safe
-      // answer so no caller hangs and no stale confirmation can run an
-      // action for a component that is already gone.
+      // Saat provider dilepas, batalkan semua permintaan agar konfirmasi lama tidak dijalankan kemudian.
       for (const request of confirmQueue.splice(0)) settleConfirm(request, false);
     }
   };

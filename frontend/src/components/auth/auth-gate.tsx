@@ -76,7 +76,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     function record() {
       if (document.visibilityState !== "visible" || Date.now() - lastSent < 30_000) return;
       lastSent = Date.now();
-      void recordAdminActivity().catch(() => { /* Session checks report expiry and network status. */ });
+      void recordAdminActivity().catch(() => { /* Pemeriksaan sesi melaporkan kedaluwarsa dan status jaringan. */ });
     }
     document.addEventListener("pointerdown", record, { passive: true });
     document.addEventListener("keydown", record);
@@ -125,7 +125,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   </PinFrame>;
   if (!auth.authenticated) {
     const retryAfter = auth.retry_after ?? 0;
-    // A refreshed session can report a lockout that started on another device.
+    // Perangkat lain bisa memicu penguncian sebelum sesi diperbarui.
     const lockoutDeadline = retryAfter > 0 ? auth.server_now + retryAfter : 0;
     return <LoginScreen key={lockoutDeadline} initialDelay={retryAfter} notice={notice} onAuthenticated={accept}
       onLockoutExpired={() => { void status.refetch(); }} />;

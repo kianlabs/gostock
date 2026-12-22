@@ -1,4 +1,4 @@
-import { inventoryRequest } from "./inventory";
+import { inventoryRequest } from "./inventory.ts";
 
 export type Delivery = "btc" | "courier" | "direct";
 export type Payment = "cash" | "transfer";
@@ -117,12 +117,18 @@ export function fetchPreparation(channel: string, before: string, pending: boole
   if (pending) params.set("pending", "1");
   return inventoryRequest<PreparationPage>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
-export function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
-  return inventoryRequest<{ id: number }>(path, {
+export async function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
+  const receipt = await inventoryRequest<unknown>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(body),
   });
+  if (!receipt || typeof receipt !== "object" || !("id" in receipt) ||
+      typeof receipt.id !== "number" || !Number.isSafeInteger(receipt.id) || receipt.id <= 0 ||
+      ("action" in body ? path !== `/api/orders/${receipt.id}/actions` : path !== "/api/orders")) {
+    throw new Error("Hasil penyimpanan pesanan belum terkonfirmasi.");
+  }
+  return { id: receipt.id };
 }
 
 export function orderItemName(item: OrderItem) {

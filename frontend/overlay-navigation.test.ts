@@ -149,7 +149,7 @@ test("consumeOverlaySentinel awaits popstate deterministically and hides popstat
   assert.equal(bubbleCount, 0);
   assert.equal(browser.cursor, 0);
 
-  // Outgoing unmount does not trigger a second back.
+  // Pelepasan komponen lama tidak boleh memicu Back kedua.
   unregister();
   browser.flush();
   assert.equal(browser.backCalls, 1);
@@ -159,7 +159,7 @@ test("notifyOverlayUrlReplaced preserves filter URL on both UI close and Browser
   overlay.resetOverlayBackForTests();
   const browser = installFakeBrowser("#/pesanan");
 
-  // UI close
+  // Tutup lewat tombol.
   const unregister = overlay.registerOverlayForTests(async () => true);
   browser.entries[1].href = "#/pesanan?payment=unpaid";
   overlay.notifyOverlayUrlReplaced("#/pesanan?payment=unpaid");
@@ -168,7 +168,7 @@ test("notifyOverlayUrlReplaced preserves filter URL on both UI close and Browser
   assert.equal(browser.cursor, 0);
   assert.equal(browser.entries[0].href, "#/pesanan?payment=unpaid");
 
-  // Browser Back close
+  // Tutup lewat Back.
   const unregister2 = overlay.registerOverlayForTests(async () => true);
   browser.entries[1].href = "#/pesanan?payment=paid";
   overlay.notifyOverlayUrlReplaced("#/pesanan?payment=paid");

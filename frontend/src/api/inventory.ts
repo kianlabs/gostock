@@ -62,10 +62,8 @@ export function deleteCatalogEntry(path: string, confirmation: {
   }, 15_000);
 }
 
-// A mutation result is uncertain unless the server definitively rejected
-// it. 401/403 can happen on retry after the first attempt already
-// committed (session expired in between), so they must never clear the
-// idempotency key.
+// Respons 401 atau 403 saat retry tidak memastikan transaksi pertama gagal.
+// Perlakukan hasil sebagai belum pasti sampai server memberi penolakan yang tegas.
 export function isUncertainMutationError(error: unknown): boolean {
   if (!error) return false;
   if (!(error instanceof InventoryRequestError)) return true;

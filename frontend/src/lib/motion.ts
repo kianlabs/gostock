@@ -13,14 +13,14 @@ export function transitionPage(back: boolean, update: () => void, tabs = false) 
   root.dataset.travel = tabs ? "tabs" : back ? "back" : "forward";
   const width = innerWidth, height = innerHeight;
   const transition = document.startViewTransition(() => flushSync(update));
-  // An interrupted transition must not clear the next transition's direction.
+  // Transisi yang terputus tidak boleh menghapus arah transisi berikutnya.
   current = transition;
-  // Rapid navigation can skip the animation while its DOM update still succeeds.
+  // Navigasi cepat bisa melewati animasi meski pembaruan DOM berhasil.
   function reportTransitionError(error: unknown) {
     if (!(error instanceof DOMException && error.name === "AbortError")) window.reportError(error);
   }
   void transition.ready.catch((error: unknown) => {
-    // WebKit also skips animation if the viewport rotates during capture.
+    // WebKit bisa melewati animasi saat layar berputar selama pengambilan gambar.
     if (error instanceof DOMException && error.name === "InvalidStateError" &&
         (width !== innerWidth || height !== innerHeight)) return;
     reportTransitionError(error);
@@ -35,7 +35,7 @@ export function transitionPage(back: boolean, update: () => void, tabs = false) 
 
 let current: ViewTransition | undefined;
 
-// Measure survivors together before writing transforms. Keep scrolling out of the delta.
+// Ukur semua elemen yang tersisa sebelum menulis transformasi. Abaikan selisih akibat scroll.
 export function useMovingList() {
   const ref = useRef<HTMLUListElement>(null);
   const previous = useRef(new Map<HTMLElement, { x: number; y: number }>());

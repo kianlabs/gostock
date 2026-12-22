@@ -1,7 +1,4 @@
-// Mirrors the backend normalizePhone contract exactly: Indonesian numbers
-// normalize to 62… with at least 10 digits; other international numbers
-// are accepted from 8 digits. The frontend must not invent a stricter
-// business restriction than the server.
+// Ikuti normalizePhone di server. Nomor Indonesia berawalan 62 minimal sepuluh digit, negara lain delapan digit.
 export function normalizePhoneInput(raw: string): string | undefined {
   const trimmed = raw.trim();
   if (!/^[+0-9][0-9 .()-]*$/.test(trimmed)) return undefined;

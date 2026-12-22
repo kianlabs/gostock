@@ -54,7 +54,7 @@ export function InventorySheet({ title, onClose, beforeClose, dismissible = true
         void requestClose();
       }}
       onClick={(event) => {
-        // Backdrop tap closes through the same draft guard as X/Escape.
+        // Ketukan latar mengikuti konfirmasi draft yang sama dengan tombol tutup dan Escape.
         if (event.target === ref.current) void requestClose();
       }}
       className={cn(

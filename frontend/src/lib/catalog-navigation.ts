@@ -121,7 +121,7 @@ export function useCatalogNavigation() {
   }, [sync]);
 
   function applyReplace(route: CatalogRoute) {
-    // Never carry the overlay sentinel marker onto a real route entry.
+    // Penanda overlay tidak boleh terbawa ke rute biasa.
     const state = window.history.state && typeof window.history.state === "object"
       ? { ...(window.history.state as Record<string, unknown>) }
       : {};
@@ -159,9 +159,7 @@ export function useCatalogNavigation() {
       await whenOverlaySentinelSettled();
     }
     if (claimOverlaySentinel()) {
-      // Navigating away while an overlay sentinel is the current entry:
-      // convert the sentinel into the destination entry instead of
-      // pushing past it, which would orphan it mid-history.
+      // Ganti entri sentinel dengan tujuan agar Back tidak berhenti di overlay yang sudah ditutup.
       window.history.replaceState(
         { catalogParent: current && catalogHref(current) }, "", href);
     } else {

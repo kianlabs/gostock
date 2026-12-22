@@ -80,7 +80,7 @@ export function OrderInformation({ draft, update, locked, error, day }: {
           onChange={() => { setPendingOther(true); set("fulfillment", chooseScheduleForDay(today, "other")); }} />
         Pilih tanggal lain
       </label>
-      <div className="app-collapse" data-open={otherDate ? "true" : "false"} aria-hidden={!otherDate}>
+      <div className="app-collapse" data-open={otherDate ? "true" : "false"} aria-hidden={!otherDate} inert={!otherDate}>
         <Field label="Tanggal pengambilan atau pengiriman">
           <input type="date" min={today} tabIndex={otherDate ? 0 : -1} className={fieldClass} value={otherDate ? selectedDate : ""}
             onChange={(e) => {

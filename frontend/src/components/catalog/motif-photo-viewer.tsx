@@ -20,7 +20,7 @@ export function MotifPhotoViewer({ photo, title }: {
     const start = trigger.current.getBoundingClientRect();
     const end = poster.getBoundingClientRect();
     if (!start.width || !end.width) return;
-    // Animate the inner image independently of the zoom transform on its parent.
+    // Animasikan gambar terpisah dari transformasi zoom induknya.
     const animation = poster.animate([
       { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width})` },
       { transform: "none" },

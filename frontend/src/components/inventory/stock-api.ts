@@ -64,10 +64,8 @@ const isAmbiguous = isUncertainMutationError;
 
 type StockPendingRequest = { productId: number; body: string; key: string };
 
-// An ambiguous stock request is persisted (same tab session) so leaving
-// the sheet or reloading cannot strand it: reopening restores the exact
-// body and idempotency key, and retry replays that request instead of
-// creating a duplicate. Cleared only on a definitive outcome.
+// Simpan request yang hasilnya belum pasti selama sesi tab agar retry setelah muat ulang
+// atau buka ulang panel tetap menggunakan isi dan kunci yang sama.
 const pendingStorageKey = (productId: number) => `gostock-stock-pending-${productId}`;
 
 function readPending(productId: number): StockPendingRequest | undefined {
@@ -86,7 +84,7 @@ function writePending(request: StockPendingRequest | undefined, productId: numbe
     if (request) sessionStorage.setItem(pendingStorageKey(productId), JSON.stringify(request));
     else sessionStorage.removeItem(pendingStorageKey(productId));
   } catch {
-    // Storage unavailable: in-memory retry still works for this mount.
+    // Jika penyimpanan gagal, retry masih tersedia selama komponen terpasang.
   }
 }
 
@@ -137,8 +135,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
   }
 
   function retry() {
-    // Also covers a request restored after reload, where no mutation
-    // error exists yet in this mount.
+    // Request yang dipulihkan setelah muat ulang belum memiliki error pada komponen ini.
     if (lastRequest.current && (isAmbiguous(mutation.error) || restored)) send(lastRequest.current);
   }
 
@@ -151,8 +148,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     error: mutation.error ?? (restored
       ? new Error("Hasil penyimpanan sebelumnya belum terkonfirmasi.")
       : null),
-    // Never clear an unconfirmed result: reset would let a fresh key
-    // duplicate a request that may already have committed.
+    // Reset saat hasil belum pasti bisa menggandakan transaksi dengan kunci baru.
     reset: () => { if (!isAmbiguous(mutation.error)) mutation.reset(); },
   };
 }
