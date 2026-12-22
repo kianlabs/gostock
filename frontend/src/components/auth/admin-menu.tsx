@@ -65,7 +65,7 @@ export function AdminMenu() {
     <Button ref={triggerRef} aria-label="Pengaturan administrator" size="icon" variant="secondary" className="size-11 shrink-0 rounded-full bg-card" onClick={() => setOpen(true)}>
       <UserRound aria-hidden="true" className="size-5!" />
     </Button>
-    {open && <dialog ref={dialog} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); dismiss(); }} onClick={(event) => { if (event.target === dialog.current) dismiss(); }}
+    {open && <dialog ref={dialog} inert={closing} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); dismiss(); }} onClick={(event) => { if (event.target === dialog.current) dismiss(); }}
       className={cn(
         "inventory-sheet fixed inset-x-0 top-auto bottom-[max(24px,env(safe-area-inset-bottom))] mx-auto max-h-[85dvh] min-h-[min(373px,85dvh)] w-[calc(100%-32px)] max-w-[380px] overflow-y-auto overscroll-contain rounded-[30px] border bg-card px-[15px] pt-[9px] pb-6 text-foreground backdrop:bg-[#07080a]/[0.788]",
         closing ? "app-menu-exit" : "app-menu-enter",

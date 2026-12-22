@@ -21,10 +21,18 @@ try {
     if (writes.length === 1) return route.abort();
     await route.fulfill({ response });
   });
+  await page.route("**/api/products", (route) => route.fulfill({ json: {} }), { times: 1 });
   await page.goto("/#/pesanan/catat?model=" + model + "&pelanggan=" + customer);
   const button = (name) => page.getByRole("button", { name });
+  await button("Muat ulang").click();
   await button(/Tambah Jumlah/).click();
   await button("Lanjut").click();
+  const hiddenDate = page.locator('input[type="date"]');
+  await hiddenDate.waitFor({ state: "attached" });
+  assert.equal(await hiddenDate.evaluate((input) => {
+    input.focus();
+    return document.activeElement === input;
+  }), false);
   await page.getByText("Hari ini", { exact: true }).click();
   await button("Simpan pesanan").click();
   await button("Coba lagi").waitFor();

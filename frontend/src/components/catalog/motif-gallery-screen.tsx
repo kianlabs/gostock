@@ -102,7 +102,7 @@ export function MotifGalleryScreen({
             <SlidersHorizontal aria-hidden="true" />
           </Button>
         </div>
-        <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter}>
+        <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter} inert={!showStockFilter}>
           <div role="group" aria-label="Status stok" className="grid grid-cols-3 gap-1 rounded-search bg-card px-[3px]">
             {filterOptions.map(({ id, label }) => (
               <button

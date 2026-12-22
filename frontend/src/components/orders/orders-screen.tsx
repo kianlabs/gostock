@@ -226,7 +226,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
               <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs</span>
             </span>
           </button>
-          <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open}>
+          <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
             <div className="grid divide-y">
               {entries.length ? entries.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer />)
                 : <p className="px-3 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
