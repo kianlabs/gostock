@@ -19,7 +19,7 @@ const authFixturePIN = "670219"
 
 // Tes repository memakai rute langsung dengan database terisolasi.
 func newRouter(db *sql.DB, frontend ...string) *gin.Engine {
-	return buildRouter(db, nil, frontend...)
+	return buildRouter(db, nil, frontend)
 }
 
 func testAdmin(t *testing.T, db *sql.DB, secure bool) *auth.Admin {
@@ -60,7 +60,7 @@ func authTestLogin(t *testing.T, router http.Handler, pin string) *http.Cookie {
 
 func TestAdminForwardedHeadersDoNotChangeTrust(t *testing.T) {
 	f := newInventoryFixture(t)
-	router := buildRouter(f.db, testAdmin(t, f.db, true))
+	router := buildRouter(f.db, testAdmin(t, f.db, true), nil)
 	router.GET("/test-client", func(c *gin.Context) { c.String(200, c.ClientIP()) })
 	for _, path := range []string{"/test-client", "/api/orders", "/api/photos/invalid", "/catalog/posters/test.jpg"} {
 		req := httptest.NewRequest("GET", path, nil)

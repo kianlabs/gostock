@@ -12,13 +12,16 @@ import (
 	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/httpapi"
 	"github.com/kianlabs/gostock/internal/inventory"
+	"github.com/kianlabs/gostock/internal/notifications"
 )
 
 func (r *Repository) Create(ctx context.Context, input OrderInput, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
+	committed := false
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		replayed, err := op.Replay(ctx, tx, &receipt)
 		if err != nil || replayed {
+			// Replay idempoten tidak mencatat peristiwa notifikasi lagi.
 			return err
 		}
 		keep, fulfillment, err := orderSchedule(input, now)
@@ -55,9 +58,34 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 				return err
 			}
 		}
-		return op.Save(ctx, tx, receipt)
+		// Pesanan yang dibuat sudah lunas cukup satu notifikasi pesanan baru
+		// yang menyebut lunas; peristiwa pembayaran hanya untuk transisi
+		// belum lunas menjadi lunas pada pesanan yang sudah ada.
+		if err := r.notifier.EnqueueTx(ctx, tx, notifications.Event{
+			OrderID: int64(receipt.ID), Type: notifications.OrderCreated,
+			Items: selectionDeltas(input.Items), SourceDeviceID: input.SourceDeviceID,
+			Paid: input.PaymentStatus == "paid",
+		}, now); err != nil {
+			return err
+		}
+		if err := op.Save(ctx, tx, receipt); err != nil {
+			return err
+		}
+		committed = true
+		return nil
 	})
+	if err == nil && committed {
+		r.notifier.Wake()
+	}
 	return receipt, err
+}
+
+func selectionDeltas(selections []OrderSelection) []notifications.ItemDelta {
+	deltas := make([]notifications.ItemDelta, len(selections))
+	for i, selection := range selections {
+		deltas[i] = notifications.ItemDelta{VariantID: selection.VariantID, Quantity: selection.Quantity}
+	}
+	return deltas
 }
 
 func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections []OrderSelection, total int64) (int64, error) {
@@ -130,15 +158,17 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 
 func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
+	committed := false
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		replayed, err := op.Replay(ctx, tx, &receipt)
 		if err != nil || replayed {
+			// Replay idempoten tidak mencatat peristiwa notifikasi lagi.
 			return err
 		}
 		order := Order{ID: id}
-		err = tx.QueryRowContext(ctx, `SELECT status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
+		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
 			FROM orders WHERE id=?`, id).
-			Scan(&order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision)
+			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision)
 		if err != nil {
 			return err
 		}
@@ -150,6 +180,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
 		eventDetail := ""
+		var notification *notifications.Event
 		switch action.Action {
 		case "pay":
 			if order.PaymentStatus != "unpaid" {
@@ -162,6 +193,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				return err
 			}
 			order.PaymentStatus, order.PaymentMethod = "paid", action.PaymentMethod
+			notification = &notifications.Event{Type: notifications.PaymentReceived}
 		case "prepare":
 			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
@@ -195,6 +227,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				}
 			}
 			order.Status = "cancelled"
+			notification = &notifications.Event{Type: notifications.OrderCancelled}
 			eventDetail = strings.TrimSpace(action.Reason)
 			if utf8.RuneCountInString(eventDetail) > 300 {
 				return httpapi.InputError("Alasan pembatalan maksimal 300 karakter.")
@@ -222,15 +255,22 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				return err
 			}
 			order.Status = "keep"
+			notification = &notifications.Event{
+				Type: notifications.OrderItemsAdded, Items: selectionDeltas(action.Items),
+			}
 		case "reduce_item":
 			if order.PaymentStatus == "paid" {
 				return orderConflict("Pesanan sudah lunas. Pengurangan barang pada pesanan lunas belum didukung karena pencatatan pengembalian dana sebagian belum tersedia; batalkan pesanan dengan konfirmasi refund jika perlu.")
 			}
-			order.Subtotal, eventDetail, err = reduceOrderItem(ctx, tx, id, action)
+			var reduced notifications.ItemDelta
+			order.Subtotal, eventDetail, reduced, err = reduceOrderItem(ctx, tx, id, action)
 			if err != nil {
 				return err
 			}
 			order.Status = "keep"
+			notification = &notifications.Event{
+				Type: notifications.OrderItemsReduced, Items: []notifications.ItemDelta{reduced},
+			}
 		case "edit_info":
 			eventDetail, err = order.editInfo(action, now)
 			if err != nil {
@@ -252,15 +292,30 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			id, action.Action, eventDetail, now.Unix()); err != nil {
 			return err
 		}
-		return op.Save(ctx, tx, receipt)
+		if notification != nil {
+			notification.OrderID = int64(id)
+			notification.CustomerName = order.CustomerName
+			notification.SourceDeviceID = action.SourceDeviceID
+			if err := r.notifier.EnqueueTx(ctx, tx, *notification, now); err != nil {
+				return err
+			}
+		}
+		if err := op.Save(ctx, tx, receipt); err != nil {
+			return err
+		}
+		committed = true
+		return nil
 	})
+	if err == nil && committed {
+		r.notifier.Wake()
+	}
 	return receipt, err
 }
 
-func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (int64, string, error) {
+func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (int64, string, notifications.ItemDelta, error) {
 	var subtotal int64
 	if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
-		return 0, "", httpapi.InputError("Pilih barang dan jumlah pengurangan yang valid.")
+		return 0, "", notifications.ItemDelta{}, httpapi.InputError("Pilih barang dan jumlah pengurangan yang valid.")
 	}
 	var variantID, itemQty int
 	var modelName, motifName, itemSize string
@@ -268,43 +323,44 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 				FROM order_items WHERE id=? AND order_id=?`, action.ItemID, id).
 		Scan(&variantID, &modelName, &motifName, &itemSize, &itemQty)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", orderConflict("Barang pada pesanan tidak ditemukan.")
+		return 0, "", notifications.ItemDelta{}, orderConflict("Barang pada pesanan tidak ditemukan.")
 	}
 	if err != nil {
-		return 0, "", err
+		return 0, "", notifications.ItemDelta{}, err
 	}
 	if action.RemoveQuantity > itemQty {
-		return 0, "", httpapi.InputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
+		return 0, "", notifications.ItemDelta{}, httpapi.InputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
 	}
 	var totalQty int
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
-		return 0, "", err
+		return 0, "", notifications.ItemDelta{}, err
 	}
 	if totalQty-action.RemoveQuantity <= 0 {
-		return 0, "", orderConflict("Tidak dapat menghapus seluruh barang. Gunakan Batalkan keep untuk membatalkan pesanan.")
+		return 0, "", notifications.ItemDelta{}, orderConflict("Tidak dapat menghapus seluruh barang. Gunakan Batalkan keep untuk membatalkan pesanan.")
 	}
 	var before inventory.Variant
 	before.ID = variantID
 	if err := tx.QueryRowContext(ctx, "SELECT size,stock,reserved FROM variants WHERE id=?", variantID).
 		Scan(&before.Size, &before.Stock, &before.Reserved); err != nil {
-		return 0, "", err
+		return 0, "", notifications.ItemDelta{}, err
 	}
 	if action.RemoveQuantity == itemQty {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM order_items WHERE id=? AND order_id=?", action.ItemID, id); err != nil {
-			return 0, "", err
+			return 0, "", notifications.ItemDelta{}, err
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-? WHERE id=? AND order_id=?", action.RemoveQuantity, action.ItemID, id); err != nil {
-			return 0, "", err
+			return 0, "", notifications.ItemDelta{}, err
 		}
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
-		return 0, "", err
+		return 0, "", notifications.ItemDelta{}, err
 	}
 	if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
-		return 0, "", err
+		return 0, "", notifications.ItemDelta{}, err
 	}
-	return subtotal, fmt.Sprintf("%s · %s (%s) -%d pcs", modelName, motifName, itemSize, action.RemoveQuantity), nil
+	return subtotal, fmt.Sprintf("%s · %s (%s) -%d pcs", modelName, motifName, itemSize, action.RemoveQuantity),
+		notifications.ItemDelta{VariantID: variantID, ModelName: modelName, Quantity: action.RemoveQuantity}, nil
 }
 
 func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) error {

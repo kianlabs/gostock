@@ -12,14 +12,29 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/httpapi"
+	"github.com/kianlabs/gostock/internal/notifications"
 )
 
-type Repository struct{ db *sql.DB }
+type Repository struct {
+	db       *sql.DB
+	notifier *notifications.Service
+}
 
-func New(db *sql.DB) *Repository { return &Repository{db: db} }
+// New membuat repository pesanan. Tanpa layanan notifikasi eksplisit,
+// peristiwa tetap dicatat ke outbox dengan layanan sementara; worker proses
+// utama yang mengirimnya.
+func New(db *sql.DB, notifier ...*notifications.Service) *Repository {
+	repo := &Repository{db: db}
+	if len(notifier) > 0 && notifier[0] != nil {
+		repo.notifier = notifier[0]
+	} else {
+		repo.notifier = notifications.NewEphemeral(db)
+	}
+	return repo
+}
 
-func Register(router *gin.Engine, db *sql.DB) {
-	repo := New(db)
+func Register(router *gin.Engine, db *sql.DB, notifier ...*notifications.Service) {
+	repo := New(db, notifier...)
 	h := orderHTTP{repo: repo}
 	orders := router.Group("/api/orders")
 	orders.GET("", h.list)
@@ -83,6 +98,7 @@ func (h orderHTTP) create(c *gin.Context) {
 		httpapi.WriteError(c, err)
 		return
 	}
+	input.SourceDeviceID = c.GetHeader("X-Device-ID")
 	op, err := orderOperation(c, "orders:create", input)
 	if err != nil {
 		httpapi.WriteError(c, err)
@@ -102,6 +118,7 @@ func (h orderHTTP) action(c *gin.Context) {
 		httpapi.WriteError(c, err)
 		return
 	}
+	input.SourceDeviceID = c.GetHeader("X-Device-ID")
 	op, err := orderOperation(c, fmt.Sprintf("orders:action:%d", id), input)
 	if err != nil {
 		httpapi.WriteError(c, err)

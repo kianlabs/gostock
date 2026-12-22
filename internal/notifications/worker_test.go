@@ -1,0 +1,311 @@
+package notifications
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func deliveryStatus(t *testing.T, service *Service, deviceID string) (string, int, int64) {
+	t.Helper()
+	var status string
+	var attempts int
+	var nextRetry int64
+	err := service.db.QueryRow(`SELECT d.status, d.attempts, d.next_retry_at
+		FROM notification_deliveries d
+		JOIN push_subscriptions p ON p.id=d.subscription_id
+		WHERE p.device_id=? ORDER BY d.id DESC LIMIT 1`, deviceID).
+		Scan(&status, &attempts, &nextRetry)
+	if err != nil {
+		t.Fatalf("baca status pengiriman %s gagal: %v", deviceID, err)
+	}
+	return status, attempts, nextRetry
+}
+
+func TestWorkerRetryPerDeviceDoesNotResendSuccess(t *testing.T) {
+	sender := &mockSender{handler: func(subscription Subscription, _ []byte, _ int) (int, time.Duration, error) {
+		if subscription.DeviceID == deviceB {
+			return http.StatusInternalServerError, 0, nil
+		}
+		return http.StatusCreated, 0, nil
+	}}
+	service, _ := newTestService(t, sender)
+	now := time.Unix(1_800_000_000, 0)
+	service.now = func() time.Time { return now }
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	subscribe(t, service, deviceB, "https://fcm.googleapis.com/fcm/send/b")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := deliveryStatus(t, service, deviceA); status != "sent" {
+		t.Fatalf("pengiriman sukses berstatus %s", status)
+	}
+	status, attempts, nextRetry := deliveryStatus(t, service, deviceB)
+	if status != "pending" || attempts != 1 || nextRetry != now.Add(time.Minute).Unix() {
+		t.Fatalf("pengiriman gagal = %s attempts=%d next=%d, seharusnya pending/1/+1m", status, attempts, nextRetry)
+	}
+	// Belum jatuh tempo: tidak ada pengiriman ulang ke siapa pun.
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.callsFor(deviceA) != 1 || sender.callsFor(deviceB) != 1 {
+		t.Fatalf("pengiriman ulang sebelum jatuh tempo: A=%d B=%d",
+			sender.callsFor(deviceA), sender.callsFor(deviceB))
+	}
+	// Jatuh tempo dan penyedia pulih: hanya perangkat gagal yang dikirim ulang.
+	sender.handler = nil
+	now = now.Add(2 * time.Minute)
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.callsFor(deviceA) != 1 || sender.callsFor(deviceB) != 2 {
+		t.Fatalf("retry mengirim ulang perangkat sukses: A=%d B=%d",
+			sender.callsFor(deviceA), sender.callsFor(deviceB))
+	}
+	if status, attempts, _ := deliveryStatus(t, service, deviceB); status != "sent" || attempts != 2 {
+		t.Fatalf("retry sukses berstatus %s attempts=%d", status, attempts)
+	}
+}
+
+func TestWorkerPermanentFailureAndMaxAttempts(t *testing.T) {
+	sender := &mockSender{handler: func(subscription Subscription, _ []byte, _ int) (int, time.Duration, error) {
+		if subscription.DeviceID == deviceA {
+			return http.StatusBadRequest, 0, nil
+		}
+		return 0, 0, errors.New("jaringan putus")
+	}}
+	service, _ := newTestService(t, sender)
+	now := time.Unix(1_800_000_000, 0)
+	service.now = func() time.Time { return now }
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	subscribe(t, service, deviceB, "https://fcm.googleapis.com/fcm/send/b")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if _, err := service.processDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(24 * time.Hour)
+	}
+	if status, attempts, _ := deliveryStatus(t, service, deviceA); status != "failed" || attempts != 1 {
+		t.Fatalf("kegagalan 400 = %s attempts=%d, seharusnya failed/1", status, attempts)
+	}
+	if status, attempts, _ := deliveryStatus(t, service, deviceB); status != "failed" || attempts != maxAttempts {
+		t.Fatalf("kegagalan jaringan = %s attempts=%d, seharusnya failed/%d", status, attempts, maxAttempts)
+	}
+	if sender.callsFor(deviceA) != 1 || sender.callsFor(deviceB) != maxAttempts {
+		t.Fatalf("jumlah percobaan salah: A=%d B=%d", sender.callsFor(deviceA), sender.callsFor(deviceB))
+	}
+}
+
+func TestWorkerGoneSubscriptionCleanup(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusGone} {
+		sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
+			return status, 0, nil
+		}}
+		service, db := newTestService(t, sender)
+		subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+		enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+		if _, err := service.processDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions"); got != 0 {
+			t.Fatalf("status %d: langganan mati tidak dibersihkan", status)
+		}
+		if got := countRows(t, db, "SELECT COUNT(*) FROM notification_deliveries"); got != 0 {
+			t.Fatalf("status %d: pengiriman langganan mati tidak ikut terhapus", status)
+		}
+	}
+}
+
+func TestWorkerRetryAfterRespected(t *testing.T) {
+	sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
+		return http.StatusTooManyRequests, 30 * time.Minute, nil
+	}}
+	service, _ := newTestService(t, sender)
+	now := time.Unix(1_800_000_000, 0)
+	service.now = func() time.Time { return now }
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status, _, nextRetry := deliveryStatus(t, service, deviceA)
+	if status != "pending" || nextRetry != now.Add(30*time.Minute).Unix() {
+		t.Fatalf("Retry-After tidak dihormati: status=%s next=%d", status, nextRetry)
+	}
+}
+
+func TestWorkerDisabledAfterEnqueueNotSent(t *testing.T) {
+	sender := &mockSender{}
+	service, _ := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	if err := service.DisableSubscription(t.Context(), deviceA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.callsFor(deviceA) != 0 {
+		t.Fatal("notifikasi terkirim ke perangkat yang sudah menonaktifkan")
+	}
+	if status, _, _ := deliveryStatus(t, service, deviceA); status != "failed" {
+		t.Fatalf("pengiriman perangkat nonaktif berstatus %s, seharusnya failed", status)
+	}
+}
+
+func TestWorkerRestartRecoversPendingAndExpiresStale(t *testing.T) {
+	sender := &mockSender{}
+	service, db := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+
+	// Instance baru (restart) mengirim pending yang masih segar.
+	restarted := NewService(db, Keys{}, "", sender)
+	if _, err := restarted.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.callsFor(deviceA) != 1 {
+		t.Fatal("pending tidak terkirim setelah restart")
+	}
+
+	// Pending basi (>1 jam) kedaluwarsa saat startup dan tidak dikirim,
+	// misalnya basis data hasil restore cadangan lama.
+	enqueue(t, service, Event{OrderID: 1, Type: PaymentReceived})
+	if _, err := db.Exec("UPDATE notification_outbox SET created_at=created_at-7200 WHERE id=2"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- restarted.RunWorker(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		status, _, _ := deliveryStatus(t, restarted, deviceA)
+		if status == "failed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pending basi tidak kedaluwarsa, status %s", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("worker berhenti dengan galat: %v", err)
+	}
+	if sender.callsFor(deviceA) != 1 {
+		t.Fatal("notifikasi basi ikut terkirim setelah restart")
+	}
+}
+
+func TestWorkerGracefulShutdownAndSingleInstance(t *testing.T) {
+	started := make(chan struct{})
+	var once atomic.Bool
+	sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
+		if once.CompareAndSwap(false, true) {
+			close(started)
+		}
+		return http.StatusCreated, 0, nil
+	}}
+	service, _ := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- service.RunWorker(ctx) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker tidak mulai mengirim")
+	}
+	// Worker kedua pada Service yang sama langsung kembali.
+	second := make(chan error, 1)
+	go func() { second <- service.RunWorker(t.Context()) }()
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("worker kedua gagal: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker kedua tidak langsung kembali")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("worker berhenti dengan galat: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker tidak berhenti setelah konteks dibatalkan")
+	}
+}
+
+func TestRetentionCleanupKeepsPending(t *testing.T) {
+	service, db := newTestService(t, &mockSender{})
+	now := time.Unix(1_800_000_000, 0)
+	service.now = func() time.Time { return now }
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	enqueue(t, service, Event{OrderID: 1, Type: PaymentReceived})
+	old := now.Add(-31 * 24 * time.Hour).Unix()
+	if _, err := db.Exec("UPDATE notification_outbox SET created_at=?", old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE notification_deliveries SET status='sent' WHERE outbox_id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.cleanupRetention(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM notification_outbox"); got != 1 {
+		t.Fatalf("retensi menyisakan %d peristiwa, seharusnya 1 (yang pending)", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM notification_outbox WHERE id=2"); got != 1 {
+		t.Fatal("peristiwa pending ikut terhapus retensi")
+	}
+}
+
+type blockingSender struct{ started chan struct{} }
+
+func (b *blockingSender) Send(ctx context.Context, _ Subscription, _ []byte) (int, time.Duration, error) {
+	close(b.started)
+	<-ctx.Done()
+	return 0, 0, ctx.Err()
+}
+
+// Shutdown di tengah pengiriman membatalkan panggilan jaringan dan
+// menjadwalkan ulang, bukan menggantung atau menandai terkirim.
+func TestWorkerShutdownDuringSendReschedules(t *testing.T) {
+	sender := &blockingSender{started: make(chan struct{})}
+	service, _ := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- service.RunWorker(ctx) }()
+	select {
+	case <-sender.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pengiriman tidak mulai")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("worker berhenti dengan galat: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker menggantung saat shutdown di tengah pengiriman")
+	}
+	if status, attempts, _ := deliveryStatus(t, service, deviceA); status != "pending" || attempts != 1 {
+		t.Fatalf("pengiriman terputus = %s attempts=%d, seharusnya pending/1", status, attempts)
+	}
+}

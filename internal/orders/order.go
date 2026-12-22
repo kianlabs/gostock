@@ -38,6 +38,9 @@ type OrderInput struct {
 	KeepUntil      int64            `json:"keep_until"`
 	FulfillmentAt  int64            `json:"fulfillment_at"`
 	Items          []OrderSelection `json:"items"`
+	// SourceDeviceID berasal dari header X-Device-ID, bukan body, dan tidak
+	// ikut sidik jari idempoten.
+	SourceDeviceID string `json:"-"`
 }
 
 type OrderItem struct {
@@ -104,6 +107,7 @@ type OrderAction struct {
 	FulfillmentAt    *int64           `json:"fulfillment_at,omitempty"`
 	ExpectedRevision int64            `json:"expected_revision,omitempty"`
 	ConfirmedTotal   *int64           `json:"confirmed_total,omitempty"`
+	SourceDeviceID   string           `json:"-"`
 }
 
 type OrderReceipt struct {

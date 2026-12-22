@@ -99,6 +99,19 @@ func clearBackupSessions(ctx context.Context, snapshot string) error {
 			return fmt.Errorf("remove sessions from snapshot: %w", err)
 		}
 	}
+	// Pengiriman notifikasi yang belum terkirim tidak ikut cadangan: restore
+	// tidak boleh menyiarkan ulang notifikasi lama. Langganan perangkat tetap
+	// ikut agar perangkat tidak perlu mendaftar ulang; kredensialnya
+	// terlindungi izin berkas snapshot 0600 yang sama.
+	var deliveries bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='notification_deliveries')").Scan(&deliveries); err != nil {
+		return fmt.Errorf("inspect snapshot deliveries: %w", err)
+	}
+	if deliveries {
+		if _, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON; DELETE FROM notification_deliveries WHERE status='pending'"); err != nil {
+			return fmt.Errorf("remove pending deliveries from snapshot: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -143,6 +156,12 @@ func Verify(ctx context.Context, path string) error {
 	if version >= 7 {
 		if err := verifyMotifSequence(ctx, db); err != nil {
 			return err
+		}
+	}
+	if version >= 8 {
+		var pending bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE status='pending')").Scan(&pending); err != nil || pending {
+			return errors.New("snapshot must not contain pending notification deliveries")
 		}
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
