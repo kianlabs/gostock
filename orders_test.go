@@ -202,7 +202,16 @@ func TestMVPOrderRollbackLeavesNoReservationHistoryOrIdempotencyRecord(t *testin
 }
 
 func TestMVPOrderConcurrentRequestsCompeteForLastUnit(t *testing.T) {
-	f := newInventoryFixture(t)
+	t.Run("shared", func(t *testing.T) { f := newInventoryFixture(t); competeForLastUnit(t, f, f) })
+	for range 10 {
+		t.Run("independent", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "orders.db")
+			competeForLastUnit(t, openInventoryFixture(t, path), openInventoryFixture(t, path))
+		})
+	}
+}
+
+func competeForLastUnit(t *testing.T, f, other inventoryFixture) {
 	model := f.createModel()
 	variant := f.createMotif(model, `[{"size":"M","stock":1}]`).Variants[0]
 	customer := createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
@@ -219,7 +228,7 @@ func TestMVPOrderConcurrentRequestsCompeteForLastUnit(t *testing.T) {
 		group.Go(func() {
 			<-start
 			key := fmt.Sprintf("concurrent-order-%d", i)
-			result <- sendInventoryRequest(f.router, http.MethodPost, "/api/orders", "application/json", key, bytes.NewReader(encoded)).Code
+			result <- sendInventoryRequest([]inventoryFixture{f, other}[i].router, http.MethodPost, "/api/orders", "application/json", key, bytes.NewReader(encoded)).Code
 		})
 	}
 	close(start)
@@ -593,11 +602,8 @@ func TestOrderCompetingDevices(t *testing.T) {
 		ready := make(chan struct{})
 		result := make(chan int, 2)
 		for i, act := range []OrderAction{first, second} {
-			go func() {
-				<-ready
-				resp := sendMVP(t, []inventoryFixture{a, b}[i], "POST", fmt.Sprintf("/api/orders/%d/actions", id), fmt.Sprintf("device-%d-%d", i, act.ExpectedRevision), act)
-				result <- resp.Code
-			}()
+			send := prepareMVP(t, []inventoryFixture{a, b}[i], "POST", fmt.Sprintf("/api/orders/%d/actions", id), fmt.Sprintf("device-%d-%d", i, act.ExpectedRevision), act)
+			go func() { <-ready; result <- send().Code }()
 		}
 		close(ready)
 		x, y := <-result, <-result

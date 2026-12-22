@@ -11,11 +11,19 @@ import (
 
 func sendMVP(t *testing.T, f inventoryFixture, method, path, key string, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	return prepareMVP(t, f, method, path, key, body)()
+}
+
+// Siapkan JSON sebelum worker berjalan agar error dilaporkan oleh goroutine tes.
+func prepareMVP(t *testing.T, f inventoryFixture, method, path, key string, body any) func() *httptest.ResponseRecorder {
+	t.Helper()
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sendInventoryRequest(f.router, method, path, "application/json", key, bytes.NewReader(encoded))
+	return func() *httptest.ResponseRecorder {
+		return sendInventoryRequest(f.router, method, path, "application/json", key, bytes.NewReader(encoded))
+	}
 }
 
 func createMVPCustomer(t *testing.T, f inventoryFixture, input CustomerInput) Customer {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -124,7 +125,11 @@ func TestConcurrentCustomAndAutomaticNamesDoNotCollide(t *testing.T) {
 				response = f.json(http.MethodPost, model+"/motifs", fmt.Sprintf(`[{"name":%q,"variants":[{"size":"All Size","stock":1}]}]`, name), fmt.Sprintf("custom-%d", index))
 			}
 			if response.Code == http.StatusCreated {
-				motifs := decodeInventoryResponse[[]Motif](t, response)
+				var motifs []Motif
+				if err := json.Unmarshal(response.Body.Bytes(), &motifs); err != nil || len(motifs) != 1 {
+					failures <- fmt.Sprintf("worker %d: motifs=%d err=%v", index, len(motifs), err)
+					return
+				}
 				names <- motifs[0].Name
 			} else if response.Code != http.StatusConflict {
 				failures <- fmt.Sprintf("worker %d: status %d body %s", index, response.Code, response.Body.String())

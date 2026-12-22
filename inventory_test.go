@@ -736,11 +736,14 @@ func TestInventorySupplierReturnOnlyReducesPhysicalStock(t *testing.T) {
 
 func deleteCatalogFixture(t *testing.T, f inventoryFixture, path, name, key string, variants ...Variant) *httptest.ResponseRecorder {
 	t.Helper()
+	return sendMVP(t, f, http.MethodDelete, path+"/permanent", key, deletionBody(name, variants...))
+}
+func deletionBody(name string, variants ...Variant) deletionConfirmation {
 	expect := deletionConfirmation{Name: name, Variants: []deletionVariant{}}
 	for _, v := range variants {
 		expect.Variants = append(expect.Variants, deletionVariant{ID: v.ID, Size: v.Size, Stock: v.Stock})
 	}
-	return sendMVP(t, f, http.MethodDelete, path+"/permanent", key, expect)
+	return expect
 }
 
 func TestInventoryPermanentDeletionReplaysAndSharedPhotos(t *testing.T) {
@@ -842,7 +845,8 @@ func TestInventoryPermanentDeletionGuardsHistoricalOrdersAndRollsBack(t *testing
 func TestInventoryPermanentDeletionRacesOrderCreation(t *testing.T) {
 	for _, target := range []string{"product", "size"} {
 		t.Run(target, func(t *testing.T) {
-			f := newInventoryFixture(t)
+			dbPath := filepath.Join(t.TempDir(), "inventory.db")
+			f, other := openInventoryFixture(t, dbPath), openInventoryFixture(t, dbPath)
 			product := f.createModel()
 			motif := f.createMotif(product, `[{"size":"M","stock":1},{"size":"L","stock":1}]`)
 			first := motif.Variants[0]
@@ -853,17 +857,12 @@ func TestInventoryPermanentDeletionRacesOrderCreation(t *testing.T) {
 				path = fmt.Sprintf("%s/motifs/%d/variants/%d", product, motif.ID, first.ID)
 				name, variants = first.Size, []Variant{first}
 			}
+			remove := prepareMVP(t, f, http.MethodDelete, path+"/permanent", "concurrent-delete", deletionBody(name, variants...))
+			order := prepareMVP(t, other, http.MethodPost, "/api/orders", "concurrent-order", mvpOrderInput(customer.ID, OrderSelection{VariantID: first.ID, Quantity: 1}))
 			barrier := make(chan struct{})
 			deleted, ordered := make(chan int, 1), make(chan int, 1)
-			go func() {
-				<-barrier
-				deleted <- deleteCatalogFixture(t, f, path, name, "concurrent-delete", variants...).Code
-			}()
-			go func() {
-				<-barrier
-				ordered <- sendMVP(t, f, http.MethodPost, "/api/orders", "concurrent-order",
-					mvpOrderInput(customer.ID, OrderSelection{VariantID: first.ID, Quantity: 1})).Code
-			}()
+			go func() { <-barrier; deleted <- remove().Code }()
+			go func() { <-barrier; ordered <- order().Code }()
 			close(barrier)
 			delCode, orderCode := <-deleted, <-ordered
 			switch {
@@ -880,7 +879,8 @@ func TestInventoryPermanentDeletionRacesOrderCreation(t *testing.T) {
 }
 
 func TestInventoryConcurrentRestockAndCorrection(t *testing.T) {
-	f := newInventoryFixture(t)
+	dbPath := filepath.Join(t.TempDir(), "inventory.db")
+	f, other := openInventoryFixture(t, dbPath), openInventoryFixture(t, dbPath)
 	path := f.createModel()
 	variant := f.createMotif(path, `[{"size":"M","stock":4}]`).Variants[0]
 	restock := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":3,"expected_size":"M"}]}`, variant.ID)
@@ -893,7 +893,7 @@ func TestInventoryConcurrentRestockAndCorrection(t *testing.T) {
 	}()
 	go func() {
 		<-start
-		correctionResult <- f.json(http.MethodPost, path+"/stock", correction, "parallel-correction").Code
+		correctionResult <- other.json(http.MethodPost, path+"/stock", correction, "parallel-correction").Code
 	}()
 	close(start)
 	restockCode, correctionCode := <-restockResult, <-correctionResult

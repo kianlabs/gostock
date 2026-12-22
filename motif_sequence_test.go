@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -117,7 +118,11 @@ func TestPerModelMotifNumberingConcurrent(t *testing.T) {
 				errs <- fmt.Errorf("worker %d: status %d body %s", idx, resp.Code, resp.Body.String())
 				return
 			}
-			motifs := decodeInventoryResponse[[]Motif](t, resp)
+			var motifs []Motif
+			if err := json.Unmarshal(resp.Body.Bytes(), &motifs); err != nil {
+				errs <- err
+				return
+			}
 			if len(motifs) != 1 {
 				errs <- fmt.Errorf("worker %d: got %d motifs", idx, len(motifs))
 				return
