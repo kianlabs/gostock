@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/database"
@@ -146,4 +149,25 @@ func Respond(c *gin.Context, status int, result any, err error) {
 		return
 	}
 	c.JSON(status, result)
+}
+
+func Operation(c *gin.Context, scope string, data any, photoIDs map[int]string) (database.Operation, error) {
+	key := c.GetHeader("Idempotency-Key")
+	if len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
+		return database.Operation{}, InputError("Kunci pengiriman tidak valid.")
+	}
+	op := database.Operation{Scope: scope, Key: key}
+	if key == "" {
+		return op, nil
+	}
+	body, err := json.Marshal(struct {
+		Data   any
+		Photos map[int]string
+	}{Data: data, Photos: photoIDs})
+	if err != nil {
+		return op, err
+	}
+	hash := sha256.Sum256(body)
+	op.Fingerprint = hex.EncodeToString(hash[:])
+	return op, nil
 }

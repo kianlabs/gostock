@@ -44,11 +44,11 @@ Sebelum menjalankan server pertama kali, buat PIN admin dari terminal dengan inp
 ```sh
 read -r -s -p "PIN baru (6 digit): " p1; echo
 read -r -s -p "Konfirmasi PIN: " p2; echo
-printf '%s\n%s\n' "$p1" "$p2" | go run . pin init
+printf '%s\n%s\n' "$p1" "$p2" | go run ./cmd/gostock pin init
 unset p1 p2
 ```
 
-Jalankan `go run .` lalu buka `http://127.0.0.1:8080`. Jika server sudah
+Jalankan `go run ./cmd/gostock` lalu buka `http://127.0.0.1:8080`. Jika server sudah
 berjalan sebelum inisialisasi atau pemulihan pepper, jalankan ulang agar
 server membaca berkas yang baru.
 
@@ -72,10 +72,10 @@ Konfigurasi dibaca dari environment variable:
 
 ```sh
 # Membuat snapshot backup database yang konsisten
-go run . backup <file-tujuan.db>
+go run ./cmd/gostock backup <file-tujuan.db>
 
 # Memverifikasi file backup
-go run . verify-backup <file-backup.db>
+go run ./cmd/gostock verify-backup <file-backup.db>
 ```
 
 Cadangan pepper terenkripsi dibuat dan dipulihkan terpisah dari snapshot
@@ -86,8 +86,8 @@ terpisah dari berkas cadangan maupun backup database. Pemulihan menolak
 menimpa pepper yang masih ada.
 
 ```sh
-go run . pepper backup <file-cadangan>
-go run . pepper restore <file-cadangan>
+go run ./cmd/gostock pepper backup <file-cadangan>
+go run ./cmd/gostock pepper restore <file-cadangan>
 ```
 
 Snapshot berisi database dan foto unggahan. Sesi aktif dihapus dari salinan.
@@ -97,21 +97,21 @@ Uji pemulihan dalam direktori privat terpisah dengan salinan snapshot bernama
 ## Pengujian
 
 Jalankan dari root setelah memasang dependensi frontend sesuai lockfile.
-Tes Go memakai fixture sintetis. Gunakan package `.` agar pemeriksaan tidak
+Tes Go memakai fixture sintetis. Batasi pemeriksaan ke `cmd` dan `internal` agar pemeriksaan tidak
 menjangkau kode Go pihak ketiga di `frontend/node_modules`.
 
 ```sh
 go mod verify
-go vet .
-go test -count=1 -cover .
-go test -count=1 -race .
+go vet ./cmd/... ./internal/...
+go test -count=1 -coverpkg=./cmd/...,./internal/... ./cmd/... ./internal/...
+go test -count=1 -race ./cmd/... ./internal/...
 (cd frontend && npm test && npm run typecheck && npm run lint && npm run build)
 ```
 
 Tes browser bersifat opsional dan memerlukan hasil build terbaru, Playwright
 serta Chromium dan WebKit yang sesuai. Atur `PLAYWRIGHT_MODULE` ke path absolut
 `playwright/index.mjs` yang sudah tersedia, lalu jalankan
-`go test -count=1 -run TestOrderRetryBrowser -v .`. Periksa kedua subtes
+`go test -count=1 -run TestOrderRetryBrowser -v ./internal/server`. Periksa kedua subtes
 berjalan. Tanpa variabel tersebut, tes dilewati. Tes membangun server lokal
 dan memeriksa efek retry langsung di database sementara.
 
@@ -145,10 +145,27 @@ mengonfirmasi refund penuh. Setelah HTTP 409, muat ulang dan tinjau perubahan
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
+## Build binary
+
+Dari root, pilih perintah sesuai target. Jalankan binary bersama hasil build
+`frontend/dist` dari revisi yang sama. Halaman cadangan memakai `web/index.html`.
+Migrasi SQL sudah tertanam dalam binary.
+
+```sh
+go build -o gostock ./cmd/gostock
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o out/android/gostock ./cmd/gostock
+```
+
 ## Struktur proyek
 
-- `*.go` di root: backend (API, database, autentikasi, pesanan, stok)
-- `migrations/`: skema database SQLite
+- `cmd/gostock/` memuat konfigurasi, menjalankan CLI dan mengelola siklus server.
+- `internal/server/` merangkai rute Gin, aset statis dan tes integrasi HTTP.
+- `internal/auth/` mengelola PIN, sesi dan akses privat.
+- `internal/inventory/` menangani katalog, foto, varian, stok dan histori.
+- `internal/orders/`, `customers/` dan `dashboard/` menangani pesanan, pelanggan dan ringkasan toko.
+- `internal/httpapi/` memuat aturan parsing, respons dan fingerprint request.
+- `internal/database/` mengelola SQLite, transaksi, bukti idempotensi dan SQL tersemat di `migrations/`.
+- `internal/backup/` membuat dan memverifikasi snapshot. `internal/privatefile/` menerbitkan berkas tanpa menimpa tujuan.
 - `frontend/`: aplikasi web React + TypeScript
 - `seeds/`: data awal katalog
 

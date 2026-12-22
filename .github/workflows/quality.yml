@@ -16,10 +16,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod verify
-      - run: go vet .
-      - run: go test -count=1 -cover .
-      - run: go test -count=1 -race .
-      - run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o "$RUNNER_TEMP/gostock" .
+      - run: go vet ./cmd/... ./internal/...
+      - run: go test -count=1 -coverpkg=./cmd/...,./internal/... ./cmd/... ./internal/...
+      - run: go test -count=1 -race ./cmd/... ./internal/...
+      - run: go build -o "$RUNNER_TEMP/gostock-linux" ./cmd/gostock
+      - run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o "$RUNNER_TEMP/gostock" ./cmd/gostock
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
