@@ -10,7 +10,15 @@ try {
   const login = await page.request.post("/api/auth/login", { data: { pin: process.env.FIXTURE_PIN } });
   assert.equal(login.status(), 200);
   const tomorrow = new Date(Date.now() + 31 * 3600000).toISOString().slice(0, 10);
-  await page.clock.setFixedTime(new Date(tomorrow + "T16:59:50Z"));
+  const beforeMidnight = Date.parse(tomorrow + "T16:59:50Z");
+  const day = 24 * 3600000;
+  await page.clock.setFixedTime(new Date(beforeMidnight));
+  async function crossMidnight(at) {
+    const previousDate = new Date(at).toISOString().slice(0, 10);
+    await page.clock.setFixedTime(new Date(at + 20000));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByRole("alert").filter({ hasText: `Jadwal ${previousDate} sudah kedaluwarsa` }).waitFor();
+  }
   const writes = [];
   await page.route("**/api/orders", async (route) => {
     const req = route.request();
@@ -34,12 +42,21 @@ try {
     return document.activeElement === input;
   }), false);
   await page.getByText("Hari ini", { exact: true }).click();
-  await button("Simpan pesanan").click();
+  const save = button("Simpan pesanan");
+  assert.ok(await save.isEnabled());
+  await crossMidnight(beforeMidnight);
+  assert.ok(await save.isDisabled());
+  assert.equal(writes.length, 0);
+
+  // Pilih ulang jadwal yang sah, lalu hilangkan respons sebelum pergantian hari berikutnya.
+  await page.clock.setFixedTime(new Date(beforeMidnight + day));
+  await page.getByText("Hari ini", { exact: true }).click();
+  await save.click();
   await button("Coba lagi").waitFor();
   assert.equal(writes[0].status, 201);
   assert.ok(writes[0].key);
-  await page.clock.setFixedTime(new Date(tomorrow + "T17:00:10Z"));
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await crossMidnight(beforeMidnight + day);
+  assert.ok(await button("Coba lagi").isEnabled());
   await button("Coba lagi").click();
   await page.waitForURL(/#\/pesanan\/\d+/);
   assert.equal(writes.length, 2);
