@@ -96,3 +96,45 @@ func TestOverdueOrderCanStillEditOtherFields(t *testing.T) {
 		t.Fatal(fmt.Sprintf("reschedule = %d, want %d", got.FulfillmentAt, tomorrow))
 	}
 }
+
+func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"All Size","stock":5}]`).Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	beforeMidnight := time.Date(2026, 12, 31, 23, 59, 50, 0, warehouseTime)
+	afterMidnight := beforeMidnight.Add(20 * time.Second)
+	input := mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 2})
+	input.KeepUntil = beforeMidnight.Add(time.Hour).Unix()
+	input.FulfillmentAt = time.Date(2026, 12, 31, 23, 59, 0, 0, warehouseTime).Unix()
+	repo := NewProductRepository(f.db)
+	op := inventoryOperation{scope: "orders:create", key: "retry-after-midnight", fingerprint: "same-body"}
+	first, err := repo.createOrder(t.Context(), input, op, beforeMidnight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Response lost, WIB day rolls over: immutable retry must replay, not
+	// revalidate the now-expired schedule and not create a duplicate.
+	replay, err := repo.createOrder(t.Context(), input, op, afterMidnight)
+	if err != nil || replay != first {
+		t.Fatalf("replay = %+v err %v, want %+v", replay, err, first)
+	}
+	var orders, reserved int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orders); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow(`SELECT reserved FROM variants WHERE id=?`, variant.ID).Scan(&reserved); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 || reserved != 2 {
+		t.Fatalf("orders=%d reserved=%d, want 1 and 2 (no duplicate, no oversell)", orders, reserved)
+	}
+	// Never committed + expired schedule: backend rejects so the form unlocks.
+	fresh := inventoryOperation{scope: "orders:create", key: "never-committed", fingerprint: "same-body"}
+	if _, err := repo.createOrder(t.Context(), input, fresh, afterMidnight); err == nil {
+		t.Fatal("uncommitted expired schedule was accepted")
+	}
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orders); err != nil || orders != 1 {
+		t.Fatalf("orders after rejection = %d err %v, want 1", orders, err)
+	}
+}

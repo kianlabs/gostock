@@ -173,11 +173,12 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     }
   }
 
-  function retryGuarded() {
-    if (!existing) {
-      const { at, input: fresh } = freshOrderInput(draft, items);
-      if (rejectIfStale(at, fresh)) return;
-    }
+  // Immutable retry: replay the original payload and idempotency key as-is.
+  // Fresh-submission date validation must not block it after midnight: if the
+  // order already committed, the backend replay returns that same order; if it
+  // never committed, the backend rejection unlocks this form with draft intact.
+  function retryOriginal() {
+    setSubmitError(undefined);
     mutation.retry();
   }
 
@@ -192,7 +193,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     {step === 1 ? <Button className={`${buttonClass} w-[110px]`} disabled={!ready} onClick={() => transitionPage(false, next)}>Lanjut <ArrowRight aria-hidden="true" /></Button> :
       reviewRequired ? <Button className={buttonClass} onClick={reviewItems}>Tinjau ulang</Button> :
       <Button className={`${buttonClass} w-[184px]`} disabled={mutation.busy || (!mutation.retryOnly && (!ready || !canSave))}
-        onClick={mutation.retryOnly ? retryGuarded : submit}>
+        onClick={mutation.retryOnly ? retryOriginal : submit}>
         {mutation.busy ? "Menyimpan pesanan…" : mutation.retryOnly ? "Coba lagi" : existing ? "Tambah barang" : "Simpan pesanan"}
       </Button>}
   </ActionBar>} enterFrom={enterFrom}>
