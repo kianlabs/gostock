@@ -44,6 +44,18 @@ try {
   await page.waitForURL(/#\/pesanan\/\d+/);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
+
+  await page.locator('header a[href="#/pesanan"]').click();
+  const group = page.locator("button[aria-expanded=true]").filter({ hasText: "1 pesanan" });
+  await group.click();
+  const orderLink = page.locator('.app-collapse[aria-hidden="true"] a[href^="#/pesanan/"]');
+  assert.equal(await orderLink.evaluate((link) => {
+    link.focus();
+    return document.activeElement === link;
+  }), false);
+  await page.locator("button[aria-expanded=false]").filter({ hasText: "1 pesanan" }).click();
+  await page.getByRole("link", { name: /Pelanggan Uji/ }).focus();
+  assert.ok(await page.evaluate(() => document.activeElement.matches('a[href^="#/pesanan/"]')));
 } finally {
   await browser.close();
 }
