@@ -302,3 +302,60 @@ func TestAdminForwardedHeadersDoNotChangeTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestServerRouterPrivateOperations(t *testing.T) {
+	admin := newAdminFixture(t)
+	admin.configure(t, authFixturePIN, false)
+	repo := NewProductRepository(admin.db)
+	f := inventoryFixture{t, admin.db, newRouter(repo)}
+	model := f.createModel()
+	v := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
+	c := createMVPCustomer(t, f, CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
+	body, err := json.Marshal(mvpOrderInput(c.ID, OrderSelection{VariantID: v.ID, Quantity: 2}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := newServerRouter(repo, t.TempDir(), admin.auth(t, false))
+	check := func(cookie *http.Cookie, origin string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/orders", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "router-order")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		requireInventoryStatus(t, res, want)
+	}
+	private := func(cookie *http.Cookie) {
+		t.Helper()
+		for _, path := range []string{"/api/customers", model + "/stock", "/api/photos/fixture"} {
+			method := "GET"
+			if path == model+"/stock" {
+				method = "POST"
+			}
+			res := authTestRequest(router, method, path, "", cookie, "")
+			requireInventoryStatus(t, res, 401)
+			if res.Header().Get("Cache-Control") != "private, no-store" {
+				t.Errorf("cache %s", path)
+			}
+		}
+	}
+	private(nil)
+	check(nil, "", 401)
+	session := authTestLogin(t, router, authFixturePIN)
+	check(session, "https://other.example", 403)
+	f.count("SELECT COUNT(*) FROM orders", 0)
+	assertMVPStock(t, f, model, 3, 0)
+	check(session, "", 201)
+	check(session, "", 201)
+	requireInventoryStatus(t, authTestRequest(router, "POST", "/api/auth/lock", "", session, ""), 204)
+	check(session, "", 401)
+	private(session)
+	f.count("SELECT COUNT(*) FROM orders", 1)
+	assertMVPStock(t, f, model, 3, 2)
+}
