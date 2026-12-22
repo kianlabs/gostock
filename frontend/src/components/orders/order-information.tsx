@@ -1,18 +1,18 @@
 import { useState } from "react";
-import { useWibDay } from "./use-wib-day";
 import { deliveries, type Delivery } from "@/api/orders";
 import { addWibDays, chooseScheduleForDay, fulfillmentForDate, scheduleDateLabel } from "./order-schedule";
 import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { parseShippingFee, type OrderFormDraft } from "./order-form-data";
 
-export function OrderInformation({ draft, update, locked, error }: {
+export function OrderInformation({ draft, update, locked, error, day }: {
   draft: OrderFormDraft;
   update: (draft: OrderFormDraft) => void;
   locked: boolean;
   error?: string;
+  day: string;
 }) {
-  const today = useWibDay();
+  const today = day;
   const tomorrow = addWibDays(today, 1);
   const selectedDate = draft.fulfillment ? draft.fulfillment.slice(0, 10) : "";
   const [pendingOther, setPendingOther] = useState(false);

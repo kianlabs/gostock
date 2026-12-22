@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
 import type { Customer } from "./src/api/customers.ts";
-import { fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
+import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
 import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
 const order = (status: Order["status"], fulfillment_at: number) => ({ status, fulfillment_at }) as Order;
@@ -71,6 +71,22 @@ test("a chosen date expires when WIB crosses midnight and must be re-picked", ()
   assert.equal(orderFormError({ ...initialOrderForm, customer, fulfillment: chosen }, after), "Jadwal sudah kedaluwarsa. Pilih ulang tanggal.");
   assert.equal(chooseScheduleForDay(wibDateValue(after), "today"), "2027-01-01T23:59");
   assert.equal(chooseScheduleForDay(wibDateValue(after), "other"), "");
+});
+
+test("parent canSave and submit-time guard use a fresh WIB clock across midnight", () => {
+  const beforeMidnight = Date.UTC(2026, 11, 31, 16, 59, 50) / 1000;
+  const afterMidnight = beforeMidnight + 20;
+  const customer = { id: 1, name: "Uji", phone: "", address: "", notes: "" } satisfies Customer;
+  const chosen = chooseScheduleForDay(wibDateValue(beforeMidnight), "today");
+  const draft = { ...initialOrderForm, customer, note: "titip plastik", fulfillment: chosen };
+  const items = [{ variant_id: 1, quantity: 1 }];
+  assert.ok(buildOrderInput(draft, items, beforeMidnight));
+  assert.equal(freshOrderInput(draft, items, afterMidnight).input, undefined);
+  assert.equal(orderFormError(draft, afterMidnight), "Jadwal sudah kedaluwarsa. Pilih ulang tanggal.");
+  const reselected = { ...draft, fulfillment: chooseScheduleForDay(wibDateValue(afterMidnight), "today") };
+  assert.equal(buildOrderInput(reselected, items, afterMidnight)?.fulfillment_at, wibTimestamp("2027-01-01T23:59"));
+  assert.equal(reselected.customer, customer);
+  assert.equal(reselected.note, "titip plastik");
 });
 
 test("legacy unscheduled order shows no epoch in the edit draft", () => {

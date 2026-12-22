@@ -95,6 +95,11 @@ export function buildOrderInput(draft: OrderFormDraft, items: OrderSelection[], 
   };
 }
 
+// Submit-time guard: reads the actual clock at call time, not the last render.
+export function freshOrderInput(draft: OrderFormDraft, items: OrderSelection[], nowUnix = Math.floor(Date.now() / 1000)) {
+  return { at: nowUnix, input: buildOrderInput(draft, items, nowUnix) };
+}
+
 export function toWibInputValue(unixSeconds: number) {
   // WIB is UTC+7 year-round. datetime-local requires a timezone-free ISO string.
   return new Date((unixSeconds + 7 * 3600) * 1000).toISOString().slice(0, 16);

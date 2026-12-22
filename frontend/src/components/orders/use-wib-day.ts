@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { wibDateValue } from "./order-schedule";
 
-// A slow heartbeat plus focus/visibility events keeps "today" and "tomorrow"
-// honest across a WIB midnight without aggressive polling or a new dependency.
-export function useWibDay() {
-  const [day, setDay] = useState(() => wibDateValue());
+function currentClock() {
+  const now = Date.now() / 1000;
+  return { now, day: wibDateValue(now) };
+}
+
+// A slow heartbeat plus focus/visibility events keeps WIB date and validation
+// time honest across midnight without aggressive polling or a new dependency.
+export function useWibClock() {
+  const [clock, setClock] = useState(currentClock);
   useEffect(() => {
-    const refresh = () => setDay(wibDateValue());
+    const refresh = () => setClock(currentClock());
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -16,5 +21,9 @@ export function useWibDay() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  return day;
+  return clock;
+}
+
+export function useWibDay() {
+  return useWibClock().day;
 }
