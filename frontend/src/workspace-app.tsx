@@ -1,5 +1,6 @@
 import { CheckCircle2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { AdminMenu } from "@/components/auth/admin-menu";
 import { transitionPage } from "@/lib/motion";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
@@ -109,6 +110,25 @@ function ToastHost() {
 
 export default function WorkspaceApp() {
   const [entering, setEntering] = useState(true);
+
+  // Berjalan hanya setelah login PIN (komponen ini di dalam gerbang auth):
+  // sinkronkan langganan notifikasi tanpa pernah meminta izin diam-diam.
+  // Klik notifikasi yang tidak bisa dinavigasi service worker diteruskan ke
+  // sini; perubahan hash tetap melewati penjaga draft.
+  useEffect(() => {
+    void reconcileNotifications().catch(() => undefined);
+    if (!("serviceWorker" in navigator)) return;
+    function onServiceWorkerMessage(event: MessageEvent) {
+      const data = event.data as { type?: unknown; url?: unknown } | null;
+      if (data?.type === "gostock:notification-click") {
+        location.hash = resolveNotificationPath(data.url).slice(1);
+      } else if (data?.type === "gostock:subscription-changed") {
+        void reconcileNotifications().catch(() => undefined);
+      }
+    }
+    navigator.serviceWorker.addEventListener("message", onServiceWorkerMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onServiceWorkerMessage);
+  }, []);
   const hash = useSyncExternalStore(watchHash, readHash);
   const [pathname, query] = (hash.slice(1) || "/beranda").split("?", 2);
   const [, tab, section, action] = pathname.split("/");

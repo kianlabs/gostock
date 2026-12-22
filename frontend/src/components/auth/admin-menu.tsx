@@ -6,12 +6,14 @@ import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { cn, useDialogExit } from "@/lib/utils";
 import { useOverlayBack } from "@/lib/use-overlay-back";
 import { AdminContext } from "./auth-context";
+import { NotificationToggle } from "./notification-toggle";
 
 export function AdminMenu() {
   const admin = useContext(AdminContext);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState(false);
   const sending = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -34,7 +36,7 @@ export function AdminMenu() {
   const context = admin;
 
   function dismiss(after?: () => void): boolean {
-    if (sending.current || closing) return false;
+    if (sending.current || notificationBusy || closing) return false;
     setError(undefined);
     consumeOverlayEntry();
     closeAfterExit(() => {
@@ -72,16 +74,17 @@ export function AdminMenu() {
       )}>
       <header className="mb-[29px] flex items-center justify-between gap-1 px-1.5">
         <h2 id={heading} className="text-[clamp(20px,6.4vw,26px)] font-semibold">Administrator</h2>
-        <Button type="button" size="icon" variant="secondary" aria-label="Tutup" className="size-12 rounded-full border border-border bg-[#25282c]" disabled={busy || closing} onClick={() => dismiss()}>
+        <Button type="button" size="icon" variant="secondary" aria-label="Tutup" className="size-12 rounded-full border border-border bg-[#25282c]" disabled={busy || notificationBusy || closing} onClick={() => dismiss()}>
           <X aria-hidden="true" className="size-3.5!" />
         </Button>
       </header>
       <div className="grid gap-3.5">
-        <AdminAction label="Ganti PIN" icon={KeyRound} disabled={busy || closing} onClick={() => {
+        <NotificationToggle onBusyChange={setNotificationBusy} />
+        <AdminAction label="Ganti PIN" icon={KeyRound} disabled={busy || notificationBusy || closing} onClick={() => {
           void confirmDiscardDraft().then((approved) => { if (approved) dismiss(() => context.openPINChange()); });
         }} />
-        <AdminAction label="Kunci aplikasi" icon={LockKeyhole} disabled={busy || closing} onClick={() => { void end("lock"); }} />
-        <AdminAction label="Keluar" icon={LogOut} disabled={busy || closing} destructive onClick={() => { void end("logout"); }} />
+        <AdminAction label="Kunci aplikasi" icon={LockKeyhole} disabled={busy || notificationBusy || closing} onClick={() => { void end("lock"); }} />
+        <AdminAction label="Keluar" icon={LogOut} disabled={busy || notificationBusy || closing} destructive onClick={() => { void end("logout"); }} />
       </div>
       {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
     </dialog>}

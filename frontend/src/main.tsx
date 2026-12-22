@@ -6,11 +6,15 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { installOverlayBackListener } from "@/lib/use-overlay-back";
 import { guardDraftNavigation } from "@/lib/use-draft-guard";
 import { ConfirmDialogProvider } from "@/lib/confirm-dialog";
+import { registerServiceWorker } from "@/api/notifications";
 import WorkspaceApp from "./workspace-app";
 import "./index.css";
 
 installOverlayBackListener();
 guardDraftNavigation();
+// Registrasi tidak meminta izin notifikasi; izin hanya dari tombol di menu
+// Administrator. Kegagalan registrasi tidak boleh menghalangi aplikasi.
+void registerServiceWorker().catch(() => undefined);
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { retry: 1, retryDelay: 1_000 },
