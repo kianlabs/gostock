@@ -148,8 +148,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     return () => window.removeEventListener("popstate", onPopState);
   }, [mutation]);
 
-  // Re-read the clock immediately before any request: a rollover can happen
-  // between the last render and the click/Enter keystroke.
+  // Hari bisa berganti antara render dan submit.
   function rejectIfStale(at: number, fresh: ReturnType<typeof buildOrderInput>) {
     if (fresh) {
       setSubmitError(undefined);
@@ -173,10 +172,8 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     }
   }
 
-  // Immutable retry: replay the original payload and idempotency key as-is.
-  // Fresh-submission date validation must not block it after midnight: if the
-  // order already committed, the backend replay returns that same order; if it
-  // never committed, the backend rejection unlocks this form with draft intact.
+  // Request pertama mungkin sudah berhasil. Ulangi payload dan kunci asli meski hari WIB berganti.
+  // Jika belum tersimpan, penolakan server membuka kembali formulir dengan draft utuh.
   function retryOriginal() {
     setSubmitError(undefined);
     mutation.retry();

@@ -63,9 +63,7 @@ function installSimulatedBrowser(initialUrls: string[], startCursor: number) {
         if (next === cursor) return;
         cursor = next;
         emit("popstate");
-        // Match Chromium: ConfirmOverlayEntry mounts and pushes its sentinel
-        // (advancing currentEntry.index from 2 to 3) BEFORE the queued
-        // hashchange from go(+1) fires.
+        // Di Chromium, sentinel konfirmasi menggeser indeks dari 2 ke 3 sebelum hashchange tertunda diterima.
         if (delta > 0 && onOpenConfirm) onOpenConfirm();
         if (entries[cursor].href !== prev) {
           queue.push(() => emit("hashchange"));
@@ -133,8 +131,7 @@ async function runScenario(urls: [string, string, string], cancelCount: number) 
     });
   });
 
-  // Cancel N times: each time Back #i opens confirm, sentinel advances
-  // currentEntry.index to 3 BEFORE the delayed hashchange fires at index 3.
+  // Ulangi pembatalan saat indeks sudah bergeser sebelum hashchange.
   for (let i = 0; i < cancelCount; i++) {
     browser.goCalls.length = 0;
     (globalThis.history as { back: () => void }).back();
@@ -154,7 +151,6 @@ async function runScenario(urls: [string, string, string], cancelCount: number) 
     assert.equal(draftGuard.hasUnsavedDraft(), true, "cancel must preserve dirty draft");
   }
 
-  // Final Back -> Approve ("Buang perubahan").
   browser.goCalls.length = 0;
   (globalThis.history as { back: () => void }).back();
   await browser.flush();

@@ -6,8 +6,7 @@ function currentClock() {
   return { now, day: wibDateValue(now) };
 }
 
-// A slow heartbeat plus focus/visibility events keeps WIB date and validation
-// time honest across midnight without aggressive polling or a new dependency.
+// Periksa pergantian hari WIB saat tab kembali aktif dan setiap menit selama terbuka.
 export function useWibClock() {
   const [clock, setClock] = useState(currentClock);
   useEffect(() => {

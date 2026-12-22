@@ -1,10 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-// Central overlay stack: Browser Back closes only the topmost overlay.
-// One shared sentinel history entry (same URL, without catalogParent)
-// represents the whole stack, so nested overlays never create duplicate
-// same-URL entries and closing through the UI consumes the sentinel
-// deterministically before any route traversal runs.
+// Satu sentinel bersama menjaga URL tetap sama. Back hanya menutup overlay teratas.
 interface OverlayEntry {
   id: number;
   attemptClose: () => Promise<boolean>;
@@ -43,9 +39,7 @@ function ensureSentinel() {
   if (stack.length && !sentinelActive) pushSentinel();
 }
 
-// Track URL parameter updates (e.g. Filter pesanan) made while a sentinel
-// entry is on top of history so popping the sentinel restores the latest URL
-// instead of reverting the user's filter selection.
+// Catat perubahan parameter selama sentinel aktif agar filter terbaru bertahan setelah Back.
 export function notifyOverlayUrlReplaced(href: string) {
   if (sentinelActive || consuming) {
     sentinelReplacedHref = href;
@@ -60,8 +54,7 @@ export function isOverlaySentinelConsuming(): boolean {
   return consuming;
 }
 
-// Convert the active overlay sentinel into a forward navigation destination
-// via history.replaceState instead of pushing past it or firing history.back().
+// Gunakan replaceState agar navigasi maju tidak menyisakan sentinel di riwayat.
 export function claimOverlaySentinel(): boolean {
   if (!sentinelActive || consuming || !history.state?.gostockOverlay) return false;
   sentinelActive = false;
@@ -77,10 +70,7 @@ export function whenOverlaySentinelSettled(): Promise<void> {
   });
 }
 
-// Deterministically pop the active sentinel before a committed back
-// navigation, history.go(-n) replay, location.href assignment, or
-// replaceRoute. Entries registered at or before this call will not
-// re-push a sentinel while their outgoing route unmounts.
+// Lepaskan sentinel sebelum navigasi agar jarak history.go tetap sesuai tujuan.
 export function consumeOverlaySentinel(): Promise<void> {
   if (consuming) {
     suppressRestoreBelowId = Math.max(suppressRestoreBelowId, sequence);
@@ -122,8 +112,7 @@ async function handlePopState(event: PopStateEvent) {
   }
   if (onSentinel) {
     event.stopImmediatePropagation();
-    // Forward landed on a sentinel whose overlays are already closed:
-    // step back off the dead entry without leaking popstate to routers.
+    // Jika Forward kembali ke sentinel tanpa overlay, mundur tanpa meneruskan popstate ke router.
     if (!stack.length) {
       consuming = true;
       history.back();
@@ -131,14 +120,13 @@ async function handlePopState(event: PopStateEvent) {
     return;
   }
   if (!stack.length) {
-    // Reconcile stale flags so the next overlay still gets a sentinel.
+    // Bersihkan status lama agar overlay berikutnya mendapat sentinel.
     sentinelActive = false;
     sentinelBaseHref = "";
     sentinelReplacedHref = undefined;
     return;
   }
-  // If browser history jumped to a different URL past the sentinel,
-  // allow normal navigation instead of trapping the user.
+  // Jika navigasi melewati sentinel ke URL lain, teruskan agar pengguna tidak terjebak.
   if (sentinelBaseHref && location.href !== sentinelBaseHref) {
     sentinelActive = false;
     sentinelBaseHref = "";
@@ -155,8 +143,7 @@ async function handlePopState(event: PopStateEvent) {
   }
   const top = stack[stack.length - 1];
   if (top.closing) {
-    // A close attempt (and its confirmation) is already running; restore
-    // the sentinel so this Back press is not lost or doubled.
+    // Selama konfirmasi berjalan, pulihkan sentinel agar Back tidak memicu penutupan ganda.
     pushSentinel();
     return;
   }
@@ -165,7 +152,7 @@ async function handlePopState(event: PopStateEvent) {
   try {
     closed = await top.attemptClose();
   } catch {
-    // A failed close attempt keeps the overlay and its Back protection.
+    // Jika gagal ditutup, overlay tetap memerlukan perlindungan Back.
   } finally {
     top.closing = false;
   }
@@ -212,9 +199,7 @@ export function useOverlayBack(attemptClose: () => Promise<boolean>, enabled = t
     };
   }, [enabled]);
 
-  // Call after a UI-initiated close is approved, before unmounting, so the
-  // sentinel does not linger as a dead history entry. When other overlays
-  // remain, the sentinel stays for them.
+  // Setelah penutupan lewat UI disetujui, lepaskan sentinel sebelum komponen terlepas.
   return function consumeOverlayEntry() {
     const entry = entryRef.current;
     if (entry) {

@@ -9,11 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// publishNewFile publishes src at dst without overwriting an existing file.
-// It uses a hard link first on standard Linux filesystems. On Android/Termux
-// where SELinux blocks link(2) with EACCES, it falls back to kernel-atomic
-// renameat2(RENAME_NOREPLACE) so interrupted operations can never leave a
-// partial file at dst.
+// Publikasikan tanpa menimpa berkas lama. Jika SELinux Android menolak hard link dengan EACCES,
+// gunakan renameat2 dengan RENAME_NOREPLACE agar berkas parsial tidak terlihat.
 func publishNewFile(src, dst string) error {
 	err := os.Link(src, dst)
 	if err == nil || !errors.Is(err, os.ErrPermission) {

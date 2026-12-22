@@ -147,7 +147,7 @@ func validateOrder(input *OrderInput) error {
 	return validateOrderItems(input.Items)
 }
 
-// 15:00 WIB is the next review point. Expiry changes the display, not the reservation.
+// Tinjau kembali pukul 15.00 WIB. Tenggat hanya mengubah tampilan, reservasi tetap aktif.
 func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 	keep, fulfillment := input.KeepUntil, input.FulfillmentAt
 	local := now.In(warehouseTime)
@@ -173,8 +173,7 @@ func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
 	return keep, fulfillment, nil
 }
 
-// A chosen date belongs to the WIB calendar day it was picked for. Once that
-// day has passed the admin must choose again; only the kept reservation stays.
+// Jadwal berlaku sampai akhir hari WIB yang dipilih. Setelah itu pengguna harus memilih ulang.
 func fulfillmentExpired(fulfillment, now int64) bool {
 	return time.Unix(fulfillment, 0).In(warehouseTime).Format("2006-01-02") <
 		time.Unix(now, 0).In(warehouseTime).Format("2006-01-02")

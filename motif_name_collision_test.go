@@ -48,7 +48,7 @@ func TestMotifRenameCannotReuseDisplayedAutoName(t *testing.T) {
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, custom.ID), `{"name":"Motif 001"}`, "rename-clash"), http.StatusConflict)
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":"Motif 001"}`, "rename-self"), http.StatusNoContent)
 
-	// Renaming an auto motif to a custom name keeps its own number when cleared.
+	// Nama khusus tidak melepaskan nomor otomatis.
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":"Bunga Hitam"}`, "rename-auto"), http.StatusNoContent)
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":""}`, "clear-auto"), http.StatusNoContent)
 	cleared := decodeInventoryResponse[Motif](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d", model, auto.ID), "", ""))
@@ -81,7 +81,7 @@ func TestBulkAndClearNameRejectAllocatedCanonicalNames(t *testing.T) {
 	}
 }
 
-func TestJamalReproductionAllocatedNumberCannotBeTakenByCustomName(t *testing.T) {
+func TestAllocatedNumberCannotBeTakenByCustomName(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
 	auto := f.createMotif(model, `[{"size":"All Size","stock":1}]`)
@@ -90,11 +90,11 @@ func TestJamalReproductionAllocatedNumberCannotBeTakenByCustomName(t *testing.T)
 	}
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":"Bunga Hitam"}`, "sr08-rename"), http.StatusNoContent)
 
-	// The canonical name is still owned by the renamed motif's motif_number.
+	// Nomor otomatis tetap milik motif asal meski namanya berubah.
 	body := `[{"name":"Motif 001","variants":[{"size":"All Size","stock":1}]}]`
 	requireInventoryStatus(t, f.json(http.MethodPost, model+"/motifs", body, "sr08-collision"), http.StatusConflict)
 
-	// Clearing the original motif safely restores its own automatic name.
+	// Mengosongkan nama mengembalikan nomor asal.
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("%s/motifs/%d", model, auto.ID), `{"name":""}`, "sr08-clear"), http.StatusNoContent)
 	restored := decodeInventoryResponse[Motif](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d", model, auto.ID), "", ""))
 	if restored.Name != "Motif 001" {

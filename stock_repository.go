@@ -94,7 +94,7 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 	if change.ExpectedSize != "" && change.ExpectedSize != before.Size {
 		return false, fmt.Errorf("%w: periksa kembali ukuran", errInventoryConflict)
 	}
-	// Quick adjustment confirms a physical count, while bulk restock sends only a delta.
+	// Koreksi menetapkan jumlah fisik akhir. Restock mengirim selisih saja.
 	if change.Expected != nil && *change.Expected != before.Stock {
 		return false, fmt.Errorf("%w: muat ulang stok fisik", errInventoryConflict)
 	}

@@ -19,7 +19,6 @@ func (f inventoryFixture) get(path string) *httptest.ResponseRecorder {
 func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 	f := newInventoryFixture(t)
 
-	// Create two models without photos or initial motifs (UX-02).
 	virraResp := f.json(http.MethodPost, "/api/products", `{"name":"Virra Maxy","price":70000}`, "model-virra")
 	requireInventoryStatus(t, virraResp, http.StatusCreated)
 	virra := decodeInventoryResponse[Product](t, virraResp)
@@ -33,7 +32,6 @@ func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 	nanda := decodeInventoryResponse[Product](t, nandaResp)
 	nandaPath := fmt.Sprintf("/api/products/%d", nanda.ID)
 
-	// Bulk create 2 motifs for Virra -> Motif 001, Motif 002.
 	vBulk := f.json(http.MethodPost, virraPath+"/motifs", `[
 		{"name":"","variants":[{"size":"All Size","stock":2}]},
 		{"name":"","variants":[{"size":"All Size","stock":3}]}
@@ -44,13 +42,13 @@ func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 		t.Fatalf("Virra bulk names = %q, %q; want Motif 001, Motif 002", vMotifs[0].Name, vMotifs[1].Name)
 	}
 
-	// Custom name on Virra should not skip numeric sequence.
+	// Nama khusus tidak menghabiskan nomor otomatis.
 	vCustom := f.createMotifNamed(virra.ID, "Bunga Pink", `[{"size":"All Size","stock":1}]`)
 	if vCustom.Name != "Bunga Pink" {
 		t.Fatalf("custom motif name = %q, want Bunga Pink", vCustom.Name)
 	}
 
-	// Nanda Maxy starts independently at Motif 001, Motif 002.
+	// Setiap model memulai urutan sendiri.
 	n1 := f.createMotif(nandaPath, `[{"size":"All Size","stock":2}]`)
 	n2 := f.createMotif(nandaPath, `[{"size":"All Size","stock":4}]`)
 	if n1.Name != "Motif 001" || n2.Name != "Motif 002" {
@@ -60,7 +58,7 @@ func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 		t.Fatalf("global motif IDs should stay unique and monotonic: Virra last=%d, Nanda first=%d", vCustom.ID, n1.ID)
 	}
 
-	// Permanently delete Virra Motif 002; next auto-named motif must be Motif 003 (no reuse of 002).
+	// Nomor motif yang dihapus tidak boleh digunakan ulang.
 	delBody := fmt.Sprintf(`{"name":"Motif 002","variants":[{"id":%d,"size":"All Size","stock":3}]}`, vMotifs[1].Variants[0].ID)
 	requireInventoryStatus(t, f.json(http.MethodDelete, fmt.Sprintf("/api/products/%d/motifs/%d/permanent", virra.ID, vMotifs[1].ID), delBody, "del-virra-2"), http.StatusNoContent)
 
@@ -69,7 +67,7 @@ func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 		t.Fatalf("after deleting Motif 002, next Virra motif = %q, want Motif 003", v3.Name)
 	}
 
-	// Clearing auto-named motif keeps its own number without burning a new one.
+	// Mengosongkan nama otomatis mempertahankan nomor asal.
 	patchBody := `{"name":""}`
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("/api/products/%d/motifs/%d", virra.ID, v3.ID), patchBody, "clear-v3"), http.StatusNoContent)
 	checkV3 := decodeInventoryResponse[Motif](t, f.get(fmt.Sprintf("/api/products/%d/motifs/%d", virra.ID, v3.ID)))
@@ -77,14 +75,14 @@ func TestPerModelMotifNumberingAndNoReuse(t *testing.T) {
 		t.Fatalf("clearing name changed motif number: got %q, want Motif 003", checkV3.Name)
 	}
 
-	// Clearing custom motif allocates Motif 004.
+	// Motif khusus mendapat nomor baru saat namanya dikosongkan.
 	requireInventoryStatus(t, f.json(http.MethodPatch, fmt.Sprintf("/api/products/%d/motifs/%d", virra.ID, vCustom.ID), patchBody, "clear-custom"), http.StatusNoContent)
 	checkCustom := decodeInventoryResponse[Motif](t, f.get(fmt.Sprintf("/api/products/%d/motifs/%d", virra.ID, vCustom.ID)))
 	if checkCustom.Name != "Motif 004" {
 		t.Fatalf("clearing custom name got %q, want Motif 004", checkCustom.Name)
 	}
 
-	// Deleting entire model cleans up product_motif_sequences safely (no FK error).
+	// Penghapusan model juga membersihkan urutan tanpa melanggar foreign key.
 	emptyModelResp := f.json(http.MethodPost, "/api/products", `{"name":"Model Kosong","price":50000}`, "model-empty")
 	requireInventoryStatus(t, emptyModelResp, http.StatusCreated)
 	emptyModel := decodeInventoryResponse[Product](t, emptyModelResp)
@@ -180,7 +178,7 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("schema version = %d, %v; want 7", version, err)
 	}
-	// Existing names untouched.
+	// Migrasi mempertahankan nama lama.
 	var name1, name2 string
 	if err := db.QueryRow("SELECT name FROM motifs WHERE id=1").Scan(&name1); err != nil || name1 != "Motif 001" {
 		t.Fatalf("motif 1 name = %q, %v", name1, err)
@@ -188,7 +186,7 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 	if err := db.QueryRow("SELECT name FROM motifs WHERE id=2").Scan(&name2); err != nil || name2 != "Motif 002" {
 		t.Fatalf("motif 2 name = %q, %v", name2, err)
 	}
-	// Seeded sequences prevent collisions.
+	// Urutan awal mencegah benturan dengan nomor lama.
 	var seq1, seq2 int
 	if err := db.QueryRow("SELECT last_number FROM product_motif_sequences WHERE product_id=1").Scan(&seq1); err != nil || seq1 != 1 {
 		t.Fatalf("seq1 = %d, %v; want 1", seq1, err)

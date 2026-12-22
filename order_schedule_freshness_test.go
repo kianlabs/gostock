@@ -113,8 +113,7 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Response lost, WIB day rolls over: immutable retry must replay, not
-	// revalidate the now-expired schedule and not create a duplicate.
+	// Setelah hari WIB berganti, replay harus mengembalikan pesanan lama tanpa validasi ulang atau duplikasi.
 	replay, err := repo.createOrder(t.Context(), input, op, afterMidnight)
 	if err != nil || replay != first {
 		t.Fatalf("replay = %+v err %v, want %+v", replay, err, first)
@@ -129,7 +128,7 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	if orders != 1 || reserved != 2 {
 		t.Fatalf("orders=%d reserved=%d, want 1 and 2 (no duplicate, no oversell)", orders, reserved)
 	}
-	// Never committed + expired schedule: backend rejects so the form unlocks.
+	// Jika belum tersimpan, jadwal kedaluwarsa ditolak agar formulir terbuka kembali.
 	fresh := inventoryOperation{scope: "orders:create", key: "never-committed", fingerprint: "same-body"}
 	if _, err := repo.createOrder(t.Context(), input, fresh, afterMidnight); err == nil {
 		t.Fatal("uncommitted expired schedule was accepted")

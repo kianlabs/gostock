@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Repository tests use the route table directly with their isolated databases.
+// Tes repository memakai rute langsung dengan database terisolasi.
 func newRouter(repo *ProductRepository, frontend ...string) *gin.Engine {
 	return buildRouter(repo, nil, frontend...)
 }
@@ -27,7 +27,7 @@ func newServerRouter(repo *ProductRepository, frontend string, auth *adminAuth) 
 
 func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *gin.Engine {
 	router := gin.New()
-	// The loopback tunnel is not a source of client identity.
+	// Alamat loopback tunnel tidak membuktikan identitas klien.
 	if err := router.SetTrustedProxies(nil); err != nil {
 		panic(err)
 	}
@@ -88,10 +88,7 @@ func buildRouter(repo *ProductRepository, auth *adminAuth, frontend ...string) *
 	return router
 }
 
-// Vite fingerprints build assets as name-<hash>.ext. Only those files may
-// be cached immutably; everything else revalidates so a deploy is picked up.
-// Explicit types so manifest/font/script MIME never depends on the
-// host mime.types table (unreliable under Termux/Android).
+// Hanya aset Vite dengan hash yang boleh disimpan secara permanen. Validasi ulang berkas lain saat rilis berubah.
 var staticContentTypes = map[string]string{
 	".js":          "text/javascript; charset=utf-8",
 	".css":         "text/css; charset=utf-8",
@@ -119,7 +116,7 @@ func staticFileHandler(file, contentType string) gin.HandlerFunc {
 		}
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Content-Type", contentType)
-		// Empty name keeps ServeContent from overriding the explicit type.
+		// Nama kosong mencegah ServeContent mengganti tipe yang sudah ditetapkan.
 		http.ServeContent(c.Writer, c.Request, "", info.ModTime(), handle)
 	}
 }

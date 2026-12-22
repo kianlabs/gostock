@@ -33,7 +33,7 @@ type inventoryPhoto struct {
 	Thumbnail []byte
 }
 
-// One upload is decoded at a time. Catalog and stock requests can still proceed.
+// Dekode satu unggahan sekaligus tanpa menghambat permintaan katalog dan stok.
 var photoUploadSlot = make(chan struct{}, 1)
 
 func readPhoto(r io.Reader) (*inventoryPhoto, error) {

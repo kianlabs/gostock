@@ -31,7 +31,7 @@ test("phone validation mirrors backend contract", () => {
   assert.equal(normalizePhoneInput("081234567890"), "6281234567890");
   assert.equal(normalizePhoneInput("+62 812-3456-7890"), "6281234567890");
   assert.equal(normalizePhoneInput("+1 415 555 0132"), "14155550132");
-  // Short international numbers the backend accepts (min 8 digits).
+  // Backend menerima nomor internasional mulai delapan digit.
   assert.equal(normalizePhoneInput("+65 1234 567"), "651234567");
   assert.equal(normalizePhoneInput("08123"), undefined);
   assert.equal(normalizePhoneInput("+620812345678"), undefined);

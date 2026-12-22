@@ -24,7 +24,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
         ? document.activeElement : null;
       element.showModal();
     }
-    // Safe action receives initial focus.
+    // Fokus awal pada pilihan yang aman.
     cancelButton.current?.focus({ preventScroll: true });
     return () => {
       if (returnFocus.current?.isConnected) {
@@ -35,10 +35,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     };
   }, [current]);
 
-  // Browser Back cancels the confirmation (topmost overlay) instead of
-  // closing the sheet underneath it. Registration is per request: when a
-  // queued confirmation becomes current, it must register its own overlay
-  // entry, or Back would target the sheet underneath it.
+  // Daftarkan setiap konfirmasi agar Back menutup dialog teratas tanpa menutup panel di bawahnya.
 
   function answer(value: boolean) {
     if (!current) return;

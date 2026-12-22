@@ -78,7 +78,7 @@ func parseOrderPageCursor(raw string) (orderPageCursor, error) {
 	return cursor, nil
 }
 
-// Ranks mirror scheduleRankSQL: overdue active, unscheduled, today, future, history.
+// Ikuti urutan scheduleRankSQL dari pesanan aktif terlambat hingga riwayat.
 func scheduleRank(status string, fulfillment, now, dayStart, dayEnd int64) int {
 	if status != "keep" && status != "prepared" {
 		return 4
@@ -184,7 +184,7 @@ func (r *ProductRepository) listOrders(ctx context.Context, f OrderFilter) (Orde
 		add("o.created_at>=? AND o.created_at<?", f.DayStart, f.DayEnd)
 	}
 
-	// Group totals cover the whole filtered result, not just the current page.
+	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
 		COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id)),0)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
@@ -287,7 +287,7 @@ func (r *ProductRepository) orderDetail(ctx context.Context, id int) (OrderDetai
 	return detail, err
 }
 
-// Derive the label from the current catalog while preserving the order snapshot.
+// Gunakan label katalog terkini tanpa mengubah snapshot pesanan.
 const hideOrderMotifName = `EXISTS (
         SELECT 1 FROM variants v JOIN motifs m ON m.id = v.motif_id
         WHERE v.id = i.variant_id AND m.archived_at IS NULL AND NOT EXISTS (
@@ -342,8 +342,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, pen
 	if pending {
 		pendingFlag = 1
 	}
-	// Preparation totals are computed over every filtered order, not just the
-	// rows on the current page, and must remain independent of the cursor.
+	// Total persiapan mencakup seluruh hasil filter dan tidak bergantung pada halaman.
 	groupRows, err := r.db.QueryContext(ctx, `SELECT
 		CASE WHEN o.fulfillment_at=0 THEN 'unscheduled'
 			ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END AS group_key,
@@ -399,7 +398,7 @@ func (r *ProductRepository) preparation(ctx context.Context, channel string, pen
 		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
 		pageArgs = append(pageArgs, parsed.Rank, parsed.Rank, parsed.Sort, parsed.Rank, parsed.Sort, parsed.NegID)
 	}
-	// Limit orders before joining items. One query covers the whole page of picking rows.
+	// Batasi pesanan sebelum join agar satu query mencakup semua item pada halaman.
 	query := `WITH selected AS (
 		SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.revision,` + rankSQL + ` AS rank_key,` + scheduleSortSQL + ` AS sort_key
 		FROM orders o WHERE ` + strings.Join(pageTests, " AND ") + `

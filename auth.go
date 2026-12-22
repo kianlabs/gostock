@@ -47,8 +47,7 @@ type adminAuth struct {
 	sessionIdle time.Duration
 	now         func() time.Time
 	kdfSlot     chan struct{}
-	// trustCloudflareIP is opt-in: only enable behind the Cloudflare Tunnel,
-	// where the edge overwrites CF-Connecting-IP and the origin is loopback.
+	// Percayai CF-Connecting-IP hanya jika Tunnel menimpa header dan origin tidak dapat diakses langsung.
 	trustCloudflareIP bool
 	limiterMu         sync.Mutex
 	limiter           map[string]*loginBucket
@@ -99,8 +98,7 @@ func newAdminAuth(db *sql.DB, dataDir string, secureCookies bool) (*adminAuth, e
 	}
 	pepper, err := readAdminPepper(dataDir)
 	if err != nil {
-		// The server can show setup instructions for a new database. An
-		// initialized database requires its matching local pepper.
+		// Database baru boleh menampilkan petunjuk awal. Database aktif memerlukan pepper yang cocok.
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
@@ -187,8 +185,7 @@ func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int
 		return cred, nil
 	}
 	if blocked := a.recordClientFailure(client, now); blocked > now.Unix() {
-		// The per-client bucket already throttles this source; still count
-		// toward the persistent global backstop below.
+		// Percobaan yang dibatasi per klien tetap dihitung untuk penguncian global.
 		if err := a.failedAttempt(ctx, cred, now); err != nil {
 			var throttle pinThrottle
 			if errors.As(err, &throttle) {
@@ -201,23 +198,15 @@ func (a *adminAuth) verify(ctx context.Context, pin string, expectedRevision int
 }
 
 func (a *adminAuth) failedAttempt(requestCtx context.Context, cred adminCredential, now time.Time) error {
-	// Count completed verifications even if their HTTP client disconnects.
+	// Catat verifikasi yang selesai meski klien sudah memutus koneksi.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), 2*time.Second)
 	defer cancel()
 
 	cutoff := now.Add(-adminFailureWindow).Unix()
 	threshold := a.maxFailures
 	if a.trustCloudflareIP {
-		// Per-client buckets stop a single source at maxFailures; the
-		// persistent global lock is only a backstop against rotating
-		// sources, so one stranger cannot lock the owner out as easily.
-		// Trade-off: distributed guessing gets 4x attempts per window
-		// before the global lock, in exchange for much weaker lockout
-		// DoS against the owner. The global counter persists in the DB
-		// (survives restart); per-client buckets are in-memory and reset
-		// on restart, which is why the persistent backstop must remain.
-		// This policy only takes effect when the owner explicitly
-		// enables GOSTOCK_TRUST_CLOUDFLARE_IP in production.
+		// Batas global empat kali batas per klien mengurangi risiko pemilik terkunci oleh satu sumber.
+		// Konsekuensinya, penebak dari banyak sumber mendapat lebih banyak kesempatan. SQLite menyimpan hitungan global.
 		threshold = a.maxFailures * 4
 	}
 	var blocked int64
@@ -269,17 +258,10 @@ type loginBucket struct {
 
 const maxLoginBuckets = 1024
 
-// overflowBucketKey is shared by new clients when the limiter map is full
-// of still-active buckets. Record, blocked-check, and clear must all
-// resolve through bucketKey so an overflow client is actually throttled.
+// Saat semua bucket aktif, klien baru berbagi bucket. Gunakan kunci yang sama untuk mencatat dan memeriksa batas.
 const overflowBucketKey = "overflow"
 
-// clientKey identifies the login source for per-client throttling. The
-// Cloudflare header is honored only when explicitly trusted AND the direct
-// peer is loopback (the Cloudflare Tunnel origin binding): a direct
-// request from any other peer can never spoof its identity through the
-// header. Otherwise the direct peer is the bucket, preserving the
-// previous shared behavior behind the tunnel.
+// Gunakan IP Cloudflare hanya jika diaktifkan dan koneksi datang dari loopback.
 func (a *adminAuth) clientKey(r *http.Request) string {
 	peer := peerIP(r.RemoteAddr)
 	if a.trustCloudflareIP && peer != nil && peer.IsLoopback() {
@@ -305,9 +287,7 @@ func peerIP(remoteAddr string) *netip.Addr {
 	return &ip
 }
 
-// bucketKeyLocked resolves the bucket a client actually uses. Callers hold
-// limiterMu. An existing bucket always wins; a new client joins the shared
-// overflow bucket only when the map is at capacity after pruning.
+// Pemanggil memegang limiterMu. Dahulukan bucket klien yang sudah ada.
 func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) string {
 	if _, ok := a.limiter[client]; ok {
 		return client
@@ -316,10 +296,7 @@ func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) s
 		a.pruneLimiter(now)
 	}
 	if len(a.limiter) >= maxLoginBuckets && create {
-		// Evict the oldest unblocked bucket rather than forcing every
-		// new client into a shared overflow bucket an attacker could
-		// block for everyone. Overflow remains only when every bucket
-		// is actively blocked.
+		// Keluarkan bucket tak terblokir yang paling lama agar satu sumber tidak memblokir semua klien baru.
 		oldestKey, oldestAt := "", int64(0)
 		for key, bucket := range a.limiter {
 			if bucket.blockedUntil > now.Unix() {
@@ -340,8 +317,7 @@ func (a *adminAuth) bucketKeyLocked(client string, now time.Time, create bool) s
 	if create {
 		return client
 	}
-	// Not full and no bucket yet: the client is not blocked, but an
-	// overflow block from a previously full map must not leak onto it.
+	// Jika masih ada ruang, blokir lama pada bucket bersama tidak berlaku bagi klien baru.
 	return client
 }
 
@@ -402,7 +378,7 @@ func (a *adminAuth) clearClientFailures(client string) {
 	}
 	a.limiterMu.Lock()
 	defer a.limiterMu.Unlock()
-	// A success must not clear the shared overflow bucket for everyone.
+	// Login berhasil tidak boleh membuka blokir klien lain di bucket bersama.
 	if client != overflowBucketKey {
 		delete(a.limiter, client)
 	}

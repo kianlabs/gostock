@@ -91,9 +91,7 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "web/index.html")
 }
 
-// securePublic means browsers reach us over HTTPS (direct TLS or the
-// Cloudflare Tunnel with secure cookies), so HSTS is safe to send even
-// though the loopback origin itself is plain HTTP.
+// Kirim HSTS hanya untuk HTTPS langsung atau Tunnel dengan cookie aman.
 func withSecurityHeaders(next http.Handler, securePublic bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := w.Header()
@@ -102,8 +100,7 @@ func withSecurityHeaders(next http.Handler, securePublic bool) http.Handler {
 		headers.Set("X-Content-Type-Options", "nosniff")
 		headers.Set("Referrer-Policy", "no-referrer")
 		if r.TLS != nil || securePublic {
-			// Conservative rollout: one day first; raise only after HTTPS
-			// and redirects are verified in production with owner approval.
+			// Batasi sehari sampai HTTPS dan pengalihan terverifikasi serta pemilik menyetujui perpanjangan.
 			headers.Set("Strict-Transport-Security", "max-age=86400")
 		}
 		next.ServeHTTP(w, r)

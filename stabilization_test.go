@@ -14,8 +14,7 @@ import (
 	"time"
 )
 
-// Regression: an explicit variant price of Rp0 used to be accepted and an
-// order could then be handed over for free.
+// Harga varian nol bisa membuat barang diserahkan gratis.
 func TestVariantPriceZeroRejectedEverywhere(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
@@ -30,7 +29,7 @@ func TestVariantPriceZeroRejectedEverywhere(t *testing.T) {
 	response = f.json(http.MethodPatch, fmt.Sprintf("%s/%d", path, variant.ID),
 		`{"size":"M","price":0,"expected":{"size":"M","price":71000,"uses_default_price":true,"stock":2}}`, "")
 	requireInventoryStatus(t, response, http.StatusBadRequest)
-	// Null price still inherits the model price.
+	// Harga null tetap mengikuti harga model.
 	response = f.json(http.MethodPost, path, `{"size":"L","price":null,"stock":1}`, "")
 	requireInventoryStatus(t, response, http.StatusCreated)
 }
@@ -49,7 +48,7 @@ func TestLegacyZeroPriceCannotBeOrderedButHistoryStays(t *testing.T) {
 	requireInventoryStatus(t, response, http.StatusBadRequest)
 	f.count("SELECT COUNT(*) FROM orders", 0)
 	f.count(fmt.Sprintf("SELECT reserved FROM variants WHERE id=%d", variant.ID), 0)
-	// Fixing the legacy variant back to the default price still works.
+	// Harga lama harus bisa dikembalikan ke harga bawaan.
 	path := fmt.Sprintf("%s/motifs/%d/variants/%d", model, motif.ID, variant.ID)
 	response = f.json(http.MethodPatch, path,
 		`{"size":"M","price":null,"expected":{"size":"M","price":0,"uses_default_price":false,"stock":2}}`, "")
@@ -58,25 +57,21 @@ func TestLegacyZeroPriceCannotBeOrderedButHistoryStays(t *testing.T) {
 
 func TestStrictJSONAndContentType(t *testing.T) {
 	f := newInventoryFixture(t)
-	// Unknown field rejected.
 	response := f.json(http.MethodPost, "/api/products", `{"name":"X","price":1000,"subtotal":1}`, "")
 	requireInventoryStatus(t, response, http.StatusBadRequest)
-	// Wrong content type rejected with 415 and an Indonesian message.
 	response = sendInventoryRequest(f.router, http.MethodPost, "/api/products", "text/plain", "",
 		strings.NewReader(`{"name":"X","price":1000}`))
 	requireInventoryStatus(t, response, http.StatusUnsupportedMediaType)
 	if !strings.Contains(response.Body.String(), "Format permintaan harus JSON") {
 		t.Fatalf("415 body = %s", response.Body)
 	}
-	// Charset parameter is fine.
+	// Parameter charset tetap sah.
 	response = sendInventoryRequest(f.router, http.MethodPost, "/api/products", "application/json; charset=utf-8", "",
 		strings.NewReader(`{"name":"X","price":1000}`))
 	requireInventoryStatus(t, response, http.StatusCreated)
-	// Body on a no-body mutation rejected.
 	model := f.createModel()
 	response = f.json(http.MethodDelete, model, `{"force":true}`, "")
 	requireInventoryStatus(t, response, http.StatusBadRequest)
-	// Unknown route/method are JSON Indonesian.
 	response = f.json(http.MethodGet, "/api/tidak-ada", "", "")
 	requireInventoryStatus(t, response, http.StatusNotFound)
 	if !strings.Contains(response.Body.String(), "Alamat tidak ditemukan") {
@@ -156,11 +151,10 @@ func TestPepperBackupRoundTrip(t *testing.T) {
 	if info, _ := os.Stat(backup); info.Mode().Perm() != 0600 {
 		t.Fatalf("backup mode = %v", info.Mode().Perm())
 	}
-	// No overwrite.
 	if err := backupPepper(dataDir, backup, strings.NewReader(passphrase+"\n"+passphrase+"\n")); err == nil {
 		t.Fatal("backup overwrote existing file")
 	}
-	// Restore into a fresh data dir; wrong passphrase fails first.
+	// Uji frasa sandi salah sebelum memulihkan ke direktori kosong.
 	restored := t.TempDir()
 	if err := restorePepper(restored, backup, strings.NewReader("frasa sandi yang salah\n")); err == nil {
 		t.Fatal("restore accepted wrong passphrase")
@@ -172,11 +166,10 @@ func TestPepperBackupRoundTrip(t *testing.T) {
 	if err != nil || !bytes.Equal(got, pepper) {
 		t.Fatalf("restored pepper mismatch: %v", err)
 	}
-	// Restore never replaces an active pepper.
+	// Pemulihan tidak boleh mengganti pepper aktif.
 	if err := restorePepper(restored, backup, strings.NewReader(passphrase+"\n")); err == nil {
 		t.Fatal("restore overwrote active pepper")
 	}
-	// Tampered ciphertext rejected.
 	tampered := filepath.Join(t.TempDir(), "tampered.backup")
 	raw[len(raw)-1] ^= 1
 	if err := os.WriteFile(tampered, raw, 0600); err != nil {
@@ -198,7 +191,7 @@ func TestPerClientLoginBucket(t *testing.T) {
 	if blocked := auth.recordClientFailure("login:203.0.113.1", now); blocked <= now.Unix() {
 		t.Fatal("fifth failure did not block the client")
 	}
-	// Another client and the PIN-change bucket are unaffected.
+	// Batas klien lain dan perubahan PIN harus tetap terpisah.
 	if auth.clientBlockedUntil("login:203.0.113.2", now) != 0 {
 		t.Fatal("other client blocked")
 	}
@@ -209,7 +202,7 @@ func TestPerClientLoginBucket(t *testing.T) {
 	if auth.clientBlockedUntil("login:203.0.113.1", now) != 0 {
 		t.Fatal("success did not clear bucket")
 	}
-	// Trusted Cloudflare IP only when opted in.
+	// Header Cloudflare hanya berlaku jika diaktifkan.
 	request := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
 	request.RemoteAddr = "127.0.0.1:1234"
 	request.Header.Set("CF-Connecting-IP", "203.0.113.9")
@@ -222,8 +215,7 @@ func TestPerClientLoginBucket(t *testing.T) {
 	}
 }
 
-// CR-03: when the limiter map is full, a new client shares the overflow
-// bucket for recording AND blocked checks, so it is actually throttled.
+// Saat penuh, pencatatan dan pemeriksaan blokir harus memakai bucket bersama yang sama.
 func TestLoginLimiterOverflowConsistent(t *testing.T) {
 	auth := &adminAuth{maxFailures: 5, lockout: 15 * time.Minute, limiter: map[string]*loginBucket{}}
 	now := time.Now()
@@ -236,8 +228,7 @@ func TestLoginLimiterOverflowConsistent(t *testing.T) {
 	if auth.clientBlockedUntil("login:203.0.113.50", now) <= now.Unix() {
 		t.Fatal("new client at capacity recorded failures but is not blocked")
 	}
-	// Eviction, not a shared bucket: another new client is not blocked
-	// by the first one's failures.
+	// Setelah penggantian bucket, kegagalan klien lama tidak boleh memblokir klien baru.
 	if auth.clientBlockedUntil("login:203.0.113.51", now) != 0 {
 		t.Fatal("unrelated new client blocked through shared overflow")
 	}
@@ -248,7 +239,7 @@ func TestLoginLimiterOverflowConsistent(t *testing.T) {
 	if auth.clientBlockedUntil("login:203.0.113.50", now) != 0 {
 		t.Fatal("success did not clear own bucket")
 	}
-	// Pruning removes expired buckets and frees capacity.
+	// Bersihkan bucket kedaluwarsa untuk membuka kapasitas.
 	later := now.Add(31 * time.Minute)
 	auth.recordClientFailure("login:198.51.100.7", later)
 	if _, ok := auth.limiter["login:198.51.100.7"]; !ok {
@@ -256,7 +247,7 @@ func TestLoginLimiterOverflowConsistent(t *testing.T) {
 	}
 }
 
-// CR-07: the Cloudflare header is trusted only from a loopback peer.
+// Header Cloudflare hanya dipercaya dari koneksi loopback.
 func TestClientKeyTrustedProxyBoundary(t *testing.T) {
 	auth := &adminAuth{trustCloudflareIP: true}
 	cases := []struct{ remote, header, want string }{
@@ -281,11 +272,10 @@ func TestClientKeyTrustedProxyBoundary(t *testing.T) {
 	}
 }
 
-// CR-09: a data part with an unexpected filename is not the JSON contract.
+// Nama berkas tak terduga pada bagian data melanggar kontrak JSON.
 func TestMultipartDataFilenameContract(t *testing.T) {
 	f := newInventoryFixture(t)
-	// Browser Blob shape (filename="blob") is exercised by every fixture
-	// multipart call; here an arbitrary filename must be rejected.
+	// Fixture memakai nama bawaan Blob. Pastikan nama berkas sembarang ditolak.
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreatePart(textproto.MIMEHeader{

@@ -56,7 +56,7 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
   useEffect(() => { releaseRef.current = releaseDraft; }, [releaseDraft]);
 
   async function reload() {
-    // A conflict already triggers a catalog refresh. Only retry a failed refresh.
+    // Konflik sudah memicu pemuatan ulang katalog. Ulangi hanya jika pemuatan gagal.
     const previous = queryClient.getQueryState(productsQueryKey);
     if (previous?.status !== "success" || previous.isInvalidated) {
       await queryClient.refetchQueries({ queryKey: productsQueryKey });

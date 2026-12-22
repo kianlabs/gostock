@@ -64,12 +64,12 @@ func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
 			t.Fatalf("group %q = %+v, want count %d qty %d (all: %+v)", key, group, want[0], want[1], list.Groups)
 		}
 	}
-	// Active overdue orders must not be counted again in their calendar-date group.
+	// Pesanan aktif terlambat tidak boleh dihitung lagi dalam grup tanggalnya.
 	if group := groups[todayKey]; group.Count != 1 || group.Quantity != 1 {
 		t.Fatalf("overdue order duplicated into today's group: %+v", group)
 	}
 
-	// A later page changes the visible orders but not the group totals.
+	// Pergantian halaman tidak mengubah total grup.
 	dayStart, dayEnd := warehouseDay(list.ServerNow)
 	first := list.Orders[0]
 	cursor := orderPageCursor{

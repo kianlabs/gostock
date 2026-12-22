@@ -285,8 +285,7 @@ func TestMVPOrderClientSuppliedPricesNeverBecomeSnapshots(t *testing.T) {
 	  "customer_id":%d,"owner":"Kyan","channel":"btc","payment_status":"unpaid","payment_method":"cash",
 	  "shipping_fee":500000,"subtotal":1,"items":[{"variant_id":%d,"quantity":1,"unit_price":1}]
 	}`, customer.ID, variant.ID)
-	// Strict JSON: client-supplied price fields are rejected outright, so
-	// they can never become snapshots.
+	// Tolak harga dari klien agar snapshot selalu berasal dari server.
 	response := f.json(http.MethodPost, "/api/orders", body, "price-from-catalog")
 	requireInventoryStatus(t, response, http.StatusBadRequest)
 	f.count("SELECT COUNT(*) FROM orders", 0)
@@ -352,7 +351,6 @@ func TestOrderContextualErrorsServerNowAndHistoryFilter(t *testing.T) {
 		t.Fatalf("missing server_now on GET /api/orders/preparation: %+v", prepRes)
 	}
 
-	// Verify server-side stock history type filter.
 	histRes := decodeInventoryResponse[StockHistory](t, f.json(http.MethodGet, fmt.Sprintf("%s/motifs/%d/history?type=keep", model, motif.ID), "", ""))
 	if len(histRes.Movements) != 1 || histRes.Movements[0].Reason != "keep" {
 		t.Fatalf("expected 1 keep movement, got %+v", histRes.Movements)

@@ -42,7 +42,7 @@ type CreateProductRequest struct {
 	InitialMotif  *MotifInput      `json:"initial_motif,omitempty"`
 }
 
-// Preserve the original single-motif request and its idempotency fingerprint.
+// Pertahankan format satu motif lama beserta fingerprint idempotensinya.
 func (input CreateProductRequest) motifs() []MotifInput {
 	if input.InitialMotif != nil {
 		return []MotifInput{*input.InitialMotif}

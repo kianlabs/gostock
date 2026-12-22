@@ -55,5 +55,5 @@ function Button({
 }
 
 export { Button }
-// eslint-disable-next-line react-refresh/only-export-components -- Keep the shadcn variant helper available to callers.
+// eslint-disable-next-line react-refresh/only-export-components -- Pemanggil juga memakai helper varian shadcn.
 export { buttonVariants }

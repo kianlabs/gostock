@@ -95,13 +95,13 @@ export function buildOrderInput(draft: OrderFormDraft, items: OrderSelection[], 
   };
 }
 
-// Submit-time guard: reads the actual clock at call time, not the last render.
+// Periksa jam saat submit karena hari bisa berganti setelah render.
 export function freshOrderInput(draft: OrderFormDraft, items: OrderSelection[], nowUnix = Math.floor(Date.now() / 1000)) {
   return { at: nowUnix, input: buildOrderInput(draft, items, nowUnix) };
 }
 
 export function toWibInputValue(unixSeconds: number) {
-  // WIB is UTC+7 year-round. datetime-local requires a timezone-free ISO string.
+  // WIB selalu UTC+7. Input datetime-local memerlukan ISO tanpa zona waktu.
   return new Date((unixSeconds + 7 * 3600) * 1000).toISOString().slice(0, 16);
 }
 
@@ -117,7 +117,7 @@ export function infoDraft(order: OrderInfo) {
 export function reviewedInfo(before: OrderInfo, latest: OrderInfo, draft: ReturnType<typeof infoDraft>) {
   const fresh = infoDraft(latest);
   const paid = latest.payment_status === "paid";
-  // Preserve intentional edits. Untouched fields must not revert another admin's changes.
+  // Kirim hanya edit yang disengaja agar perubahan admin lain tetap utuh.
   return {
     channel: draft.channel === before.channel || (paid && latest.shipping_fee > 0 && draft.channel === "btc") ? fresh.channel : draft.channel,
     address: draft.address === before.delivery_address ? fresh.address : draft.address,
@@ -128,8 +128,8 @@ export function reviewedInfo(before: OrderInfo, latest: OrderInfo, draft: Return
 }
 
 export function scheduleChange(previous: number, input: string) {
-  // Legacy orders have no schedule; an empty edit of that field is not a change.
+  // Jadwal kosong pada pesanan lama tidak dihitung sebagai perubahan.
   if (previous <= 0 && input === "") return undefined;
-  // Do not truncate seconds or revalidate a past schedule during an unrelated edit.
+  // Pertahankan detik dan lewati validasi jadwal lama saat mengedit kolom lain.
   return input === toWibInputValue(previous) ? undefined : wibTimestamp(input) ?? null;
 }

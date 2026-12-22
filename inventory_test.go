@@ -262,7 +262,7 @@ func TestInventoryValidationAndBulkAtomicity(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM motifs", 0)
 	f.count("SELECT COUNT(*) FROM inventory_photos", 0)
 
-	// Force the second insert to fail after the first motif has written variants and history.
+	// Gagalkan insert kedua setelah motif pertama mencatat varian dan histori.
 	if _, err := f.db.Exec(`
 		CREATE TRIGGER test_reject_second_motif BEFORE INSERT ON motifs
 		WHEN NEW.name = 'Gagal di SQLite' BEGIN
@@ -557,7 +557,7 @@ func TestInventoryIncompleteUploadRejectsTheForm(t *testing.T) {
 	if _, err := file.Write([]byte("partial upload")); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate a truncated multipart request without the closing boundary.
+	// Simulasikan multipart terputus sebelum batas akhir.
 	response := sendInventoryRequest(f.router, http.MethodPost, "/api/products", form.FormDataContentType(), "truncated", &body)
 	requireInventoryStatus(t, response, http.StatusBadRequest)
 	f.count("SELECT COUNT(*) FROM products", 0)
@@ -577,7 +577,7 @@ func TestInventoryThumbnailOrientationFallsBackForInvalidMetadata(t *testing.T) 
 		{6, 180, 120},
 		{9, 120, 180},
 	} {
-		// A single little-endian EXIF orientation tag in a JPEG APP1 segment.
+		// Tag orientasi EXIF little-endian dalam segmen APP1 JPEG.
 		header := []byte{0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0,
 			'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0,
 			0x12, 0x01, 3, 0, 1, 0, 0, 0, tc.orientation, 0, 0, 0, 0, 0, 0, 0}
@@ -646,7 +646,7 @@ func TestInventoryQuickAdjustmentAndRestockSnapshot(t *testing.T) {
 		body := fmt.Sprintf(`{"reason":"barang_masuk","changes":[{"variant_id":%d,"quantity":2%s}]}`, id, extra)
 		return f.json(http.MethodPost, path, body, key)
 	}
-	// A quick adjustment confirms a final physical count. A restock is a delta.
+	// Koreksi menetapkan jumlah akhir, sedangkan restock menambah stok.
 	requireInventoryStatus(t, post(`,"expected_physical":3`, "quick"), http.StatusOK)
 	requireInventoryStatus(t, post(`,"expected_physical":3`, "quick"), http.StatusOK)
 	requireInventoryStatus(t, post(`,"expected_physical":3`, "stale"), http.StatusConflict)

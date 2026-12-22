@@ -220,8 +220,7 @@ func removeCatalogRows(ctx context.Context, tx *sql.Tx, target deletionTarget, w
 	return nil
 }
 
-// Keep a high-water mark in the durable inventory operation store. Reusing a
-// deleted ID would let old catalog links, forms and receipts target its replacement.
+// Simpan ID tertinggi agar tautan, formulir dan retry lama tidak menyasar entitas pengganti.
 func rememberDeletedID(ctx context.Context, tx *sql.Tx, table string, id int) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO inventory_requests (scope,key,fingerprint,response)
 		VALUES ('catalog:deleted-id', ?, '', ?)
@@ -230,8 +229,7 @@ func rememberDeletedID(ctx context.Context, tx *sql.Tx, table string, id int) er
 	return err
 }
 
-// Keep used keys reserved and reject a replay if its original catalog targets
-// have since been removed. Discarding a receipt could run the old write again.
+// Pertahankan kunci yang sudah dipakai. Tolak replay jika tujuan sudah dihapus agar mutasi tidak terulang.
 func requireReplayTargets(ctx context.Context, tx *sql.Tx, table string, ids []int) error {
 	if len(ids) == 0 {
 		return nil

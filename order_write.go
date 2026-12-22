@@ -142,7 +142,7 @@ func (r *ProductRepository) changeOrder(ctx context.Context, id int, action Orde
 		if action.ExpectedRevision != revision {
 			return orderConflict("Versi pesanan tidak sesuai. Tinjau pesanan terbaru sebelum melanjutkan.")
 		}
-		// Older orders could be handed over before payment was recorded.
+		// Pesanan lama bisa sudah diserahkan sebelum pembayaran dicatat.
 		if status != "keep" && status != "prepared" && !(status == "completed" && payment == "unpaid" && action.Action == "pay") {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
@@ -373,7 +373,7 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 }
 
 func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) error {
-	// Consolidate repeated variants appended at different prices without changing item snapshots.
+	// Gabungkan kuantitas varian berulang tanpa mengubah snapshot harga tiap baris.
 	rows, err := tx.QueryContext(ctx, `SELECT v.id,v.size,v.stock,v.reserved,SUM(i.quantity)
 		FROM order_items i JOIN variants v ON v.id=i.variant_id WHERE i.order_id=? GROUP BY v.id ORDER BY v.id`, id)
 	if err != nil {

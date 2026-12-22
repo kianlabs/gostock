@@ -22,7 +22,7 @@ function watchHash(notify: () => void) {
     const to = next.split("/");
     if (next === path) return notify();
     if (from[1] === "stok" && to[1] === "stok") {
-      notify(); // Catalog owns its pushState and history transitions.
+      notify(); // Katalog mengelola pushState dan perpindahan riwayat sendiri.
       return;
     }
     transitionPage(to.length < from.length, notify, from.length <= 2 && to.length <= 2);

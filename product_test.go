@@ -113,7 +113,6 @@ func TestProductHandler(t *testing.T) {
 		t.Fatalf("expected 3 variants for first motif, got %d", len(decoded[0].Motifs[0].Variants))
 	}
 
-	// 5. Validasi Available masing-masing ukuran (M, L, XL)
 	variants := decoded[0].Motifs[0].Variants
 
 	if variants[0].Available != 2 {
@@ -282,7 +281,7 @@ func TestCreateProductHandlerRejectsMultipleJSONDocuments(t *testing.T) {
 	}
 }
 
-// A busy catalog has about 10 models, 50 motifs per model and four sizes per motif.
+// Beban katalog mencakup sepuluh model dengan 50 motif dan empat ukuran per motif.
 func BenchmarkProductCatalog(b *testing.B) {
 	db, err := openDatabase(filepath.Join(b.TempDir(), "catalog.db"))
 	if err != nil {

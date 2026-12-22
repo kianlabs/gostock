@@ -136,7 +136,7 @@ func (r *ProductRepository) saveCustomer(ctx context.Context, id int, input Cust
 			if expected != nil && current != *expected {
 				return fmt.Errorf("%w: data pelanggan berubah. Muat ulang sebelum mengedit.", errInventoryConflict)
 			}
-			// Stored numbers already include the country code (including +81, +82, etc.).
+			// Nomor tersimpan sudah mencakup kode negara, termasuk 81 dan 82.
 			if input.Phone == current.Phone {
 				input.Phone = "+" + input.Phone
 			}

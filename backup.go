@@ -42,7 +42,7 @@ func backupDatabase(ctx context.Context, source, destination string) error {
 	if err != nil {
 		return fmt.Errorf("create snapshot staging directory: %w", err)
 	}
-	// Only the directory created for this attempt is removed on success or failure.
+	// Bersihkan hanya direktori milik percobaan ini.
 	defer os.RemoveAll(staging)
 	snapshot := filepath.Join(staging, "snapshot.db")
 	if err := snapshotDatabase(ctx, sourcePath, snapshot); err != nil {

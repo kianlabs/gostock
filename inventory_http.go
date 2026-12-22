@@ -54,8 +54,7 @@ func requireJSONContentType(c *gin.Context) error {
 	return nil
 }
 
-// requireNoBody rejects a payload on mutations that take none, so a stray
-// or smuggled body is never silently ignored.
+// Tolak payload pada endpoint tanpa body agar data tambahan tidak diabaikan diam-diam.
 func requireNoBody(c *gin.Context) error {
 	if c.Request.Body == nil || c.Request.ContentLength == 0 {
 		return nil
@@ -101,10 +100,7 @@ func readInventoryForm(c *gin.Context, output any, maxPhotos int) (map[int]*inve
 			return nil, requestReadError(err)
 		}
 		name := part.FormName()
-		// Browsers send a Blob part with the default filename "blob"
-		// (FormData.set with a Blob and no filename); an explicit empty
-		// filename is the other shape our frontend may produce. Any
-		// other filename is not the JSON data contract.
+		// FormData mengirim nama bawaan "blob" untuk Blob. Nama berkas kosong eksplisit berbeda dari parameter yang tidak dikirim.
 		if name == "data" && !hasData && (part.FileName() == "" || part.FileName() == "blob") {
 			media, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {

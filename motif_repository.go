@@ -16,7 +16,7 @@ func (r *ProductRepository) CheckMotifDefaults(ctx context.Context, productID in
 	return err
 }
 
-// Recheck the chosen poster inside the write transaction, even after a successful preview.
+// Cek ulang poster dalam transaksi karena hasil pratinjau bisa kedaluwarsa.
 func readMotifDefaults(row *sql.Row, inputs []MotifInput) (int, sql.NullString, error) {
 	var price int
 	var photoID sql.NullString
@@ -48,8 +48,7 @@ func (r *ProductRepository) CreateMotifs(ctx context.Context, productID int, inp
 		if err != nil {
 			return err
 		}
-		// A legacy single motif may only have a model cover. Keep that photo
-		// on the original row when it becomes part of a gallery.
+		// Saat beralih ke galeri, motif lama tetap memakai sampul model jika belum memiliki foto sendiri.
 		if modelPhotoID.Valid {
 			_, err = tx.ExecContext(ctx, `UPDATE motifs SET photo_id = ?
 				WHERE product_id = ? AND archived_at IS NULL AND photo_id IS NULL AND image_url = ''
@@ -91,8 +90,7 @@ func canonicalMotifNumber(name string) (int, bool) {
 	return number, true
 }
 
-// A custom display name may already use an auto number. Skip those codes so an
-// automatic name never collides with a name shown anywhere in the same model.
+// Lewati nomor yang sudah dipakai sebagai nama khusus dalam model ini.
 func nextMotifNumber(ctx context.Context, tx *sql.Tx, productID int) (int, error) {
 	for attempts := 0; attempts < 10000; attempts++ {
 		var seq int
@@ -115,8 +113,7 @@ func nextMotifNumber(ctx context.Context, tx *sql.Tx, productID int) (int, error
 	return 0, fmt.Errorf("allocate motif number: no free code")
 }
 
-// A canonical name is owned by a motif_number even while its display name is
-// custom. Reject any other motif taking that name or that allocated number.
+// Nomor otomatis tetap milik motif asal meski namanya berubah.
 func requireAvailableMotifName(ctx context.Context, tx *sql.Tx, productID, motifID int, name string, owned sql.NullInt64) error {
 	number, canonical := canonicalMotifNumber(name)
 	if !canonical {
@@ -333,7 +330,7 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 			if current.Reserved > 0 {
 				return fmt.Errorf("%w: ukuran yang sedang di-Keep tidak dapat diganti", errInventoryConflict)
 			}
-			// A rename would also relabel stock another admin just counted.
+			// Penggantian nama juga mengubah label stok yang baru dihitung admin lain.
 			if expected := input.Expected; expected != nil && expected.Stock != nil && *expected.Stock != current.Stock {
 				return fmt.Errorf("%w: periksa stok fisik sebelum mengganti ukuran", errInventoryConflict)
 			}

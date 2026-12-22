@@ -43,7 +43,7 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
   function submit(request: Request) {
     if (sending.current) return;
     sending.current = true;
-    // Invalidate shared data even after navigation, but only redirect the submitting screen.
+    // Segarkan cache bersama setelah navigasi. Hanya layar pengirim yang boleh mengalihkan pengguna.
     mutation.mutate(request, { onSuccess: ({ id }) => {
       releaseDraft();
       onSaved?.(id);
@@ -54,7 +54,7 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
     submit({ path, body, key: generateRequestKey() });
   }
   function retry() {
-    // The first request may already have committed. Never rebuild it from a refreshed form.
+    // Request sebelumnya mungkin sudah berhasil. Gunakan payload retry asli.
     if (retryOnly && variables) submit(variables);
   }
   return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: conflict(error), reset: () => { if (!retryOnly) mutation.reset(); }, confirmDiscard: releaseDraft.confirmDiscard };

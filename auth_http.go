@@ -67,7 +67,7 @@ func (a *adminAuth) protect(c *gin.Context) {
 		c.Next()
 		return
 	}
-	// Polling and image requests must not keep an unattended session open.
+	// Polling dan pemuatan gambar tidak memperpanjang sesi yang ditinggalkan.
 	method := c.Request.Method
 	touch := method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 	entry, err := a.session(c, touch)

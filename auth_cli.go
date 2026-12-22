@@ -52,8 +52,7 @@ func createOrReadAdminPepper(dataDir string) ([]byte, error) {
 	pepper = make([]byte, adminPepperBytes)
 	rand.Read(pepper)
 
-	// Publish a fully written key only once. Concurrent initialization shares
-	// the same published file; a partial write cannot become the active key.
+	// Terbitkan kunci lengkap sekali saja agar inisialisasi serentak memakai berkas yang sama.
 	file, err := os.CreateTemp(dataDir, ".admin-pin-*")
 	if err != nil {
 		return nil, err
@@ -72,7 +71,7 @@ func createOrReadAdminPepper(dataDir string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	// Persist the directory entry before storing a hash derived from the key.
+	// Pastikan entri direktori tersimpan sebelum mencatat hash yang bergantung pada kunci ini.
 	dir, err := os.Open(dataDir)
 	if err != nil {
 		return nil, err
@@ -160,10 +159,8 @@ func recordAdminEvent(ctx context.Context, tx *sql.Tx, event string, now int64) 
 	return err
 }
 
-// Encrypted pepper backup: Argon2id-derived key + AES-256-GCM. The
-// passphrase arrives on stdin (never argv, never printed); the backup file
-// is published without overwriting and restored only when no pepper exists,
-// so recovery can never silently replace the active key.
+// Cadangan pepper memakai Argon2id dan AES-256-GCM. Baca frasa sandi hanya dari stdin.
+// Jangan menimpa cadangan atau mengganti pepper aktif saat pemulihan.
 const pepperBackupMagic = "GOSTOCK-PEPPER-BACKUP-v1\n"
 
 func readPassphrase(input io.Reader, confirm bool) ([]byte, error) {
@@ -269,8 +266,7 @@ func restorePepper(dataDir, source string, input io.Reader) error {
 	return publishPrivateFile(filepath.Join(dataDir, adminPepperName), pepper)
 }
 
-// publishPrivateFile writes payload to a temp file in the destination
-// directory and publishes it without overwriting an existing file.
+// Gunakan berkas sementara di direktori tujuan agar publikasi atomik tanpa menimpa berkas lama.
 func publishPrivateFile(destination string, payload []byte) error {
 	dir := filepath.Dir(destination)
 	file, err := os.CreateTemp(dir, ".gostock-private-*")

@@ -47,8 +47,7 @@ function useOrderList(params: URLSearchParams) {
   const filters = params.toString();
   const day = useWibDay();
   return useInfiniteQuery({
-    // A new WIB day starts a fresh page sequence: stale cursors and group
-    // classifications are dropped while search/filter parameters stay intact.
+    // Saat hari WIB berganti, buang cursor dan grup lama, tetapi pertahankan pencarian dan filter.
     queryKey: [...ordersKey, "list", filters, day],
     queryFn: ({ signal, pageParam }) => {
       const query = new URLSearchParams(filters);
@@ -70,7 +69,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
   const [date, setDate] = useState(params.get("date") ?? "");
   const [filter, setFilter] = useState(false);
 
-  // Sync filters when the hash changes externally (e.g. Back/Forward or Dashboard link).
+  // Back, Forward, atau tautan dashboard bisa mengubah filter lewat hash.
   if (paramKey !== prevParamKey) {
     setPrevParamKey(paramKey);
     const nextQ = params.get("q") ?? "";
@@ -105,7 +104,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
       }
     }, 0);
     return () => window.clearTimeout(timer);
-    // Only sync deferred search edits; discrete filter changes call updateHash directly.
+    // Hanya pencarian tertunda yang perlu disinkronkan. Filter lain langsung memanggil updateHash.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term]);
 

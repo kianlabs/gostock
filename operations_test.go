@@ -259,7 +259,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Case 1: Restore WITH admin-pin.pepper -> existing PIN works, old sessions cleared.
+	// Pepper yang cocok mempertahankan PIN, tetapi sesi lama harus dicabut.
 	withPepperDir := t.TempDir()
 	withPepperDBPath := filepath.Join(withPepperDir, "gostock.db")
 	if err := os.WriteFile(withPepperDBPath, backupBytes, 0600); err != nil {
@@ -288,7 +288,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 		t.Fatalf("verify initial PIN after restore with pepper failed: %v", err)
 	}
 
-	// Case 2: Restore WITHOUT admin-pin.pepper -> fails closed, pin reset recovers.
+	// Tanpa pepper, akses ditolak sampai PIN dipulihkan.
 	withoutPepperDir := t.TempDir()
 	withoutPepperDBPath := filepath.Join(withoutPepperDir, "gostock.db")
 	if err := os.WriteFile(withoutPepperDBPath, backupBytes, 0600); err != nil {

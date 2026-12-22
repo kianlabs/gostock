@@ -178,7 +178,7 @@ func TestAdminPersistentLockoutAndSessionExpiry(t *testing.T) {
 			t.Fatalf("attempt %d: want %d, got %d: %s", i+1, want, response.Code, response.Body.String())
 		}
 	}
-	// Reconstruct the server to verify that throttling is stored in SQLite.
+	// Batas percobaan global harus bertahan setelah server dimulai ulang.
 	a = fixture.auth(t, false)
 	router = authTestServer(a)
 	res := authTestRequest(router, http.MethodPost, "/api/auth/login", `{"pin":"`+authFixturePIN+`"}`, nil, "")
@@ -254,7 +254,7 @@ func TestAdminFailedAttemptsAreAtomicAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Exercise storage updates independently of the one-at-a-time KDF guard.
+	// Uji pembaruan SQLite terpisah dari pembatasan satu proses KDF.
 	var group sync.WaitGroup
 	outcomes := make(chan error, auth.maxFailures+1)
 	for range cap(outcomes) {
