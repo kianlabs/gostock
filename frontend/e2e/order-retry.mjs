@@ -45,6 +45,33 @@ try {
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
 
+  const edits = [];
+  const detailURL = page.url();
+  await page.route("**/api/orders/*/actions", async (route) => {
+    const req = route.request();
+    const response = await route.fetch();
+    edits.push({ url: req.url(), body: req.postData(), key: req.headers()["idempotency-key"], status: response.status() });
+    // Server sudah menyimpan perubahan, tetapi respons pertama menunjuk pesanan lain.
+    if (edits.length === 1) {
+      const receipt = await response.json();
+      return route.fulfill({ response, json: { id: receipt.id + 1 } });
+    }
+    await route.fulfill({ response });
+  });
+  await button("Edit info").click();
+  const notes = page.getByLabel("Catatan pesanan (opsional)");
+  await notes.fill("Catatan uji");
+  await button("Simpan info").click();
+  await button("Coba lagi").waitFor();
+  assert.equal(page.url(), detailURL);
+  assert.equal(await notes.inputValue(), "Catatan uji");
+  assert.ok(edits[0].key);
+  assert.equal(edits[0].status, 200);
+  await button("Coba lagi").click();
+  await notes.waitFor({ state: "detached" });
+  assert.equal(edits.length, 2);
+  assert.deepEqual(edits[1], edits[0]);
+
   await page.locator('header a[href="#/pesanan"]').click();
   const group = page.locator("button[aria-expanded=true]").filter({ hasText: "1 pesanan" });
   await group.click();

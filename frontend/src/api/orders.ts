@@ -124,7 +124,8 @@ export async function orderWrite(path: string, body: OrderInput | OrderAction, k
     body: JSON.stringify(body),
   });
   if (!receipt || typeof receipt !== "object" || !("id" in receipt) ||
-      typeof receipt.id !== "number" || !Number.isSafeInteger(receipt.id) || receipt.id <= 0) {
+      typeof receipt.id !== "number" || !Number.isSafeInteger(receipt.id) || receipt.id <= 0 ||
+      ("action" in body ? path !== `/api/orders/${receipt.id}/actions` : path !== "/api/orders")) {
     throw new Error("Hasil penyimpanan pesanan belum terkonfirmasi.");
   }
   return { id: receipt.id };

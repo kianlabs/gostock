@@ -29,6 +29,8 @@ func TestOrderRetryBrowser(t *testing.T) {
 				t.Fatalf("%v: %s", err, out)
 			}
 			f.count("SELECT COUNT(*) FROM orders", 1)
+			f.count("SELECT COUNT(*) FROM orders WHERE revision=2 AND notes='Catatan uji'", 1)
+			f.count("SELECT COUNT(*) FROM order_events WHERE kind='edit_info'", 1)
 			f.count("SELECT COUNT(*) FROM stock_movements WHERE order_id IS NOT NULL", 1)
 			assertMVPStock(t, f, model, 3, 1)
 		})
