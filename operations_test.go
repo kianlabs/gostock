@@ -243,6 +243,12 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	f := inventoryFixture{t, db, newRouter(NewProductRepository(db))}
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"M","stock":4}]`).Variants[0]
+	customer := createMVPCustomer(t, f, CustomerInput{Name: "Uji", Phone: "081234567890"})
+	createMVPOrder(t, f, mvpOrderInput(customer.ID, OrderSelection{VariantID: variant.ID, Quantity: 2}), "backup-order")
+
 	backupPath := filepath.Join(t.TempDir(), "backup.db")
 	if err := backupDatabase(ctx, liveDBPath, backupPath); err != nil {
 		t.Fatal(err)
@@ -257,6 +263,14 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	pepperBytes, err := os.ReadFile(filepath.Join(liveDir, adminPepperName))
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	truncated := filepath.Join(t.TempDir(), "truncated.db")
+	if err := os.WriteFile(truncated, backupBytes[:len(backupBytes)/2], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackup(ctx, truncated); err == nil {
+		t.Fatal("accepted truncated backup")
 	}
 
 	// Pepper yang cocok mempertahankan PIN, tetapi sesi lama harus dicabut.
@@ -286,6 +300,24 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	}
 	if _, err := authWithPepper.verify(ctx, syntheticInitialPIN, 0, ""); err != nil {
 		t.Fatalf("verify initial PIN after restore with pepper failed: %v", err)
+	}
+
+	restored := inventoryFixture{t, restoredDB, newRouter(NewProductRepository(restoredDB))}
+	assertMVPStock(t, restored, model, 4, 2)
+	restored.count("SELECT COUNT(*) FROM stock_movements WHERE order_id IS NOT NULL", 1)
+	restored.count("SELECT COUNT(*) FROM order_events", 1)
+	wrongDir := t.TempDir()
+	wrongPepper := bytes.Clone(pepperBytes)
+	wrongPepper[0] ^= 1
+	if err := os.WriteFile(filepath.Join(wrongDir, adminPepperName), wrongPepper, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := newAdminAuth(restoredDB, wrongDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wrong.verify(ctx, syntheticInitialPIN, 0, ""); !errors.Is(err, errPINMismatch) {
+		t.Fatalf("wrong pepper: %v", err)
 	}
 
 	// Tanpa pepper, akses ditolak sampai PIN dipulihkan.
