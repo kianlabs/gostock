@@ -142,6 +142,17 @@ func (s *Service) deliver(ctx context.Context, delivery dueDelivery) {
 	cancel()
 	now := s.now()
 	attempts := delivery.attempts + 1
+	// Log terstruktur kegagalan: hanya kategori, percobaan, dan kode status.
+	// Endpoint, kunci, dan payload tidak pernah dicatat; pesan galat mentah
+	// transport memuat URL endpoint lengkap.
+	switch {
+	case sendErr != nil:
+		log.Printf("notifikasi: pengiriman gagal category=%s attempt=%d status=%d",
+			sendFailureCategory(sendErr), attempts, status)
+	case status < 200 || status >= 300:
+		log.Printf("notifikasi: pengiriman gagal category=%s attempt=%d status=%d",
+			sendCategoryHTTP, attempts, status)
+	}
 
 	switch {
 	case sendErr == nil && status >= 200 && status < 300:

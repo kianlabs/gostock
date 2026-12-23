@@ -64,6 +64,7 @@ Konfigurasi dibaca dari environment variable:
 | `GOSTOCK_DATA_DIR` | Folder data (database SQLite dan berkas PIN) |
 | `GOSTOCK_FRONTEND_DIR` | Folder hasil build frontend |
 | `GOSTOCK_SECURE_COOKIES` | Isi `1` bila diakses lewat HTTPS |
+| `GOSTOCK_PUSH_DNS_SERVER` | Server DNS khusus pengirim Web Push, format `IP:port` (mis. `1.1.1.1:53`). Kosong memakai resolver sistem. Isi di lingkungan tanpa `/etc/resolv.conf` (mis. Termux di Android) agar resolusi host penyedia push tidak gagal; nilai tidak valid menghentikan startup. Akar CA TLS mengikuti sistem dan menghormati `SSL_CERT_FILE` (di Termux arahkan ke `$PREFIX/etc/tls/cert.pem`) |
 | `GOSTOCK_TLS_CERT_FILE` | Berkas sertifikat TLS (opsional) |
 | `GOSTOCK_TLS_KEY_FILE` | Berkas kunci TLS (opsional) |
 | `GOSTOCK_TRUST_CLOUDFLARE_IP` | Isi `1` hanya di belakang Cloudflare Tunnel (origin loopback) agar batas percobaan PIN berlaku per alamat IP pengunjung. Header IP hanya dipercaya dari peer loopback; permintaan langsung dari peer lain tidak dapat memalsukan identitas. Mengaktifkan opsi ini juga menaikkan ambang kunci global persisten menjadi 4× batas per-IP: tebakan terdistribusi mendapat lebih banyak percobaan per jendela, sebagai gantinya orang asing jauh lebih sulit mengunci pemilik. Aktifkan hanya dengan persetujuan pemilik |
