@@ -1,28 +1,8 @@
 import { Bell, BellOff } from "lucide-react";
 import { useId } from "react";
 import type { NotificationStatus } from "@/api/notifications";
+import { notificationStatusDescription } from "@/lib/notification-bell";
 import { cn } from "@/lib/utils";
-
-function statusDescription(status: NotificationStatus | undefined, busy: boolean): string {
-  if (busy) return "Memproses…";
-  if (!status) return "Memeriksa status notifikasi di perangkat ini…";
-  if (status.support === "ios-install-required") {
-    return "Di iPhone, ketuk Bagikan lalu “Tambah ke Layar Utama”. Buka GoStock dari ikon itu untuk mengaktifkan notifikasi.";
-  }
-  if (status.support === "unsupported") {
-    return "Browser ini belum mendukung notifikasi. Coba Chrome atau Safari versi terbaru.";
-  }
-  if (status.permission === "denied") {
-    return "Izin notifikasi ditolak. Aktifkan lewat pengaturan browser atau situs, lalu kembali ke sini.";
-  }
-  if (status.enabled) {
-    return "Aktif di perangkat ini. Pesanan baru dan perubahan penting akan muncul sebagai notifikasi.";
-  }
-  if (status.permission === "granted") {
-    return "Izin sudah diberikan, tetapi notifikasi perangkat ini nonaktif.";
-  }
-  return "Dapatkan pemberitahuan saat ada pesanan baru atau perubahan pesanan.";
-}
 
 export function NotificationToggle({ status, busy, message, error, onToggle }: {
   status: NotificationStatus | undefined;
@@ -71,7 +51,7 @@ export function NotificationToggle({ status, busy, message, error, onToggle }: {
         </button>
       </div>
       <p id={descriptionId} className="mt-2 text-sm text-muted-foreground">
-        {statusDescription(status, busy)}
+        {notificationStatusDescription(status, busy)}
       </p>
       {message && <p role="status" className="mt-2 text-sm text-ready">{message}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
