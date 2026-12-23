@@ -137,8 +137,16 @@ func runServer(ctx context.Context, dataDir string) error {
 	if err != nil {
 		return err
 	}
+	// Pengirim push membaca GOSTOCK_PUSH_DNS_SERVER (kosong = resolver
+	// sistem; di Termux diisi server DNS eksplisit karena /etc/resolv.conf
+	// tidak ada). Nilai tidak valid menghentikan startup.
+	pushSender, err := notifications.NewSenderFromEnv(vapidKeys,
+		os.Getenv("GOSTOCK_VAPID_SUBJECT"))
+	if err != nil {
+		return err
+	}
 	notificationService := notifications.NewService(db, vapidKeys,
-		os.Getenv("GOSTOCK_VAPID_SUBJECT"), nil)
+		os.Getenv("GOSTOCK_VAPID_SUBJECT"), pushSender)
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() {
