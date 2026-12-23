@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { inventoryRequest } from "@/api/inventory";
+import { apiRequest } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,9 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
   const submitting = useRef(false);
   const client = useQueryClient();
   const archive = useMutation({
-    mutationFn: () => inventoryRequest(path, { method: "DELETE" }),
+    // Offline: jangan antre diam-diam, gagalkan agar sheet bisa ditutup.
+    networkMode: "always",
+    mutationFn: () => apiRequest(path, { method: "DELETE" }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: productsQueryKey });
       onArchived();

@@ -1,5 +1,5 @@
 import type { Motif, Variant } from "@/types/product";
-import { inventoryRequest } from "./inventory";
+import { apiRequest } from "./inventory";
 
 export interface MotifVariantInput {
   size: string;
@@ -33,7 +33,7 @@ export function createMotifs(productId: number, motifs: NewMotif[], key: string)
   motifs.forEach(({ photo }, index) => {
     if (photo) body.set(`photo_${index}`, photo);
   });
-  return inventoryRequest<Motif[]>(motifPath(productId), {
+  return apiRequest<Motif[]>(motifPath(productId), {
     method: "POST",
     headers: { "Idempotency-Key": key },
     body,
@@ -45,7 +45,7 @@ export function updateMotif(productId: number, motifId: number, name: string, ex
   const expectedPayload = { name: expected.name, image_url: expected.image_url };
   body.set("data", new Blob([JSON.stringify({ name, expected: expectedPayload })], { type: "application/json" }), "");
   if (photo) body.set("photo_0", photo);
-  return inventoryRequest(motifPath(productId, motifId), { method: "PATCH", body });
+  return apiRequest(motifPath(productId, motifId), { method: "PATCH", body });
 }
 
 export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Pick<Variant, "size" | "price" | "uses_default_price" | "stock"> }, variantId?: number) {
@@ -63,7 +63,7 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
       },
     } : {}),
   };
-  return inventoryRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
+  return apiRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
     method: variantId === undefined ? "POST" : "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -71,7 +71,7 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
 }
 
 export function previewMotifs(productId: number, motifs: NewMotif[]) {
-  return inventoryRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
+  return apiRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: motifData(motifs),

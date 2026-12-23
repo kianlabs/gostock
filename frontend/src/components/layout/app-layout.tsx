@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { cn } from "@/lib/utils";
+import { activeTabFromHash } from "@/lib/navigation";
 import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
 
 interface AppLayoutProps {
@@ -12,6 +13,8 @@ interface AppLayoutProps {
 }
 
 export function AppLayout({ children, mainClassName, navigation, footer, enterFrom }: AppLayoutProps) {
+  // Layar detail tidak selalu mengirim navigation; tab aktif ikut hash.
+  const nav = navigation ?? { activeTab: activeTabFromHash(window.location.hash) };
   const mainId = useId();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -33,7 +36,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
       >
         Langsung ke konten
       </a>
-      <DesktopSidebar {...navigation} admin={<HeaderActions />} />
+      <DesktopSidebar {...nav} admin={<HeaderActions />} />
       <div className="mx-auto min-w-0 w-full max-w-md flex-1 md:mx-0 md:max-w-none">
         <main
           id={mainId}
@@ -47,7 +50,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
         >
           {children}
         </main>
-        {footer === undefined ? <div className="md:hidden"><BottomNav {...navigation} /></div> : footer}
+        {footer === undefined ? <div className="md:hidden"><BottomNav {...nav} /></div> : footer}
       </div>
     </div>
   );

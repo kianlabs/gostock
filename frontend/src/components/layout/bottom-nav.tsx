@@ -1,5 +1,6 @@
 import { House, Package, ShoppingBag, Users } from "lucide-react";
 import type { ReactNode } from "react";
+import type { NavigationTab } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 const navigationItems = [
@@ -10,8 +11,6 @@ const navigationItems = [
 ] as const;
 
 const tabHrefs = { home: "#/beranda", stok: "#/stok", orders: "#/pesanan", customers: "#/pelanggan" };
-
-type NavigationTab = (typeof navigationItems)[number]["id"];
 
 export interface BottomNavProps {
   activeTab?: NavigationTab;

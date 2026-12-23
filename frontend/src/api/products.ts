@@ -1,5 +1,5 @@
 import type { MotifVariantInput } from "./motifs";
-import { inventoryRequest, InventoryRequestError } from "./inventory";
+import { apiRequest, InventoryRequestError } from "./inventory";
 import type { Product } from "@/types/product";
 
 export const productsQueryKey = ["products"] as const;
@@ -7,7 +7,7 @@ export const productsQueryKey = ["products"] as const;
 export class ProductValidationError extends Error {}
 
 export function fetchProducts(signal?: AbortSignal): Promise<Product[]> {
-  return inventoryRequest<Product[]>("/api/products", { signal }, 15_000);
+  return apiRequest<Product[]>("/api/products", { signal }, 15_000);
 }
 
 export interface ProductInput {
@@ -41,7 +41,7 @@ export async function createProduct(input: ProductInput, key: string): Promise<P
   let product: Product;
   try {
     const form = productForm(input);
-    product = await inventoryRequest<Product>(
+    product = await apiRequest<Product>(
       "/api/products",
       { method: "POST", ...form, headers: { ...form.headers, "Idempotency-Key": key } },
       input.motifs || input.photo ? 90_000 : 15_000,

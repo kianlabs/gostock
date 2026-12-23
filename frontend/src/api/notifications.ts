@@ -1,5 +1,5 @@
 import { getDeviceId } from "../lib/device-id.ts";
-import { inventoryRequest } from "./inventory.ts";
+import { apiRequest } from "./inventory.ts";
 
 // Modul notifikasi Web Push: izin hanya diminta dari tindakan eksplisit
 // pengguna (enableNotifications). Rekonsiliasi saat aplikasi dibuka tidak
@@ -184,7 +184,7 @@ async function existingRegistration(): Promise<ServiceWorkerRegistration | undef
 }
 
 async function fetchVapidPublicKey(): Promise<string> {
-  const config = await inventoryRequest<{ vapid_public_key?: unknown }>(
+  const config = await apiRequest<{ vapid_public_key?: unknown }>(
     "/api/notifications/config",
     { cache: "no-store" },
     15_000,
@@ -196,7 +196,7 @@ async function fetchVapidPublicKey(): Promise<string> {
 }
 
 async function saveSubscription(subscription: PushSubscription): Promise<void> {
-  const result = await inventoryRequest<{ enabled?: unknown }>("/api/notifications/subscriptions", {
+  const result = await apiRequest<{ enabled?: unknown }>("/api/notifications/subscriptions", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(serializeSubscription(subscription, getDeviceId())),
@@ -207,7 +207,7 @@ async function saveSubscription(subscription: PushSubscription): Promise<void> {
 }
 
 async function disableOnServer(): Promise<void> {
-  const result = await inventoryRequest<{ enabled?: unknown }>("/api/notifications/subscriptions/disable", {
+  const result = await apiRequest<{ enabled?: unknown }>("/api/notifications/subscriptions/disable", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ device_id: getDeviceId() }),

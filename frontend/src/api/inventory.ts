@@ -32,7 +32,7 @@ export function generateRequestKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function inventoryRequest<T = void>(path: string, init?: RequestInit, timeoutMs = 90_000): Promise<T> {
+export async function apiRequest<T = void>(path: string, init?: RequestInit, timeoutMs = 90_000): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { ...init, signal: combineSignals(init?.signal, timeoutMs) });
@@ -55,7 +55,7 @@ export function deleteCatalogEntry(path: string, confirmation: {
   name: string;
   variants: { id: number; size: string; stock: number }[];
 }, key: string) {
-  return inventoryRequest(`${path}/permanent`, {
+  return apiRequest(`${path}/permanent`, {
     method: "DELETE",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(confirmation),
