@@ -20,17 +20,24 @@ import (
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-// New membangun handler production. Layanan notifikasi opsional; tanpa
-// layanan eksplisit dipakai kunci sementara (tes), sedangkan proses utama
-// selalu menyerahkan layanan berkunci persisten.
-func New(db *sql.DB, frontend string, auth *auth.Admin, notifier ...*notifications.Service) http.Handler {
+// New membangun handler production. Notifier wajib berkunci persisten dan
+// frontend hasil build wajib ada; keduanya gagal keras saat startup agar
+// deploy rusak tidak terlihat sehat.
+func New(db *sql.DB, frontend string, auth *auth.Admin, notifier *notifications.Service) http.Handler {
 	if auth == nil {
 		panic("server requires administrator authentication")
 	}
-	return buildRouter(db, auth, []string{frontend}, notifier...)
+	if notifier == nil {
+		panic("server requires notification service")
+	}
+	index := filepath.Join(frontend, "index.html")
+	if info, err := os.Stat(index); err != nil || !info.Mode().IsRegular() {
+		panic("server requires built frontend index.html")
+	}
+	return buildRouter(db, auth, []string{frontend}, notifier)
 }
 
-func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier ...*notifications.Service) *gin.Engine {
+func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *notifications.Service) *gin.Engine {
 	router := gin.New()
 	// Alamat loopback tunnel tidak membuktikan identitas klien.
 	if err := router.SetTrustedProxies(nil); err != nil {
@@ -69,13 +76,10 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier ...*n
 	router.GET("/", home)
 	router.GET("/health", gin.WrapF(healthHandler(db)))
 
-	var notificationService *notifications.Service
-	if len(notifier) > 0 {
-		notificationService = notifier[0]
+	if notifier == nil {
+		panic("server requires notification service")
 	}
-	if notificationService == nil {
-		notificationService = notifications.NewEphemeral(db)
-	}
+	notificationService := notifier
 	inventory.Register(router, db)
 	customers.Register(router, db)
 	orders.Register(router, db, notificationService)

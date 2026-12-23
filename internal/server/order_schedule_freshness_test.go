@@ -9,6 +9,7 @@ import (
 
 	"github.com/kianlabs/gostock/internal/customers"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -34,7 +35,7 @@ func TestOrderGroupClassificationRefreshesAcrossWIBMidnight(t *testing.T) {
 		VALUES(1,1,'Uji','Motif 001','M',2,70000)`); err != nil {
 		t.Fatal(err)
 	}
-	repo := orders.New(f.db)
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	beforePage, err := repo.List(context.Background(), orders.OrderFilter{Now: beforeMidnight.Unix()})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +95,7 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
 	input.KeepUntil = beforeMidnight.Add(time.Hour).Unix()
 	input.FulfillmentAt = time.Date(2026, 12, 31, 23, 59, 0, 0, orders.WIB).Unix()
-	repo := orders.New(f.db)
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	op := database.Operation{Scope: "orders:create", Key: "retry-after-midnight", Fingerprint: "same-body"}
 	first, err := repo.Create(t.Context(), input, op, beforeMidnight)
 	if err != nil {

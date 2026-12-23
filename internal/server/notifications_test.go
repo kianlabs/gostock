@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -142,7 +143,7 @@ func TestNotificationEventsFromOrderMutations(t *testing.T) {
 // Endpoint notifikasi berada di balik autentikasi PIN yang sama.
 func TestNotificationEndpointsRequireAuth(t *testing.T) {
 	f := newInventoryFixture(t)
-	router := buildRouter(f.db, testAdmin(t, f.db, false), nil)
+	router := buildRouter(f.db, testAdmin(t, f.db, false), nil, notifications.NewEphemeral(f.db))
 	for _, probe := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/notifications/config", ""},
 		{http.MethodPut, "/api/notifications/subscriptions", `{"device_id":"` + notificationDeviceA + `"}`},

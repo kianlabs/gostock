@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 )
 
 func TestReadSnapshotAllowsWALWriter(t *testing.T) {
@@ -22,7 +23,7 @@ func TestReadSnapshotAllowsWALWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
-	repo := New(db)
+	repo := New(db, notifications.NewEphemeral(db))
 	func() {
 		conn, release, err := repo.readSnapshot(t.Context())
 		if err != nil {

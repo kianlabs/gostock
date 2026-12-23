@@ -77,8 +77,7 @@ func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
 	}
 }
 
-// NewEphemeral membuat layanan berkunci sementara untuk tes dan router tanpa
-// direktori data. Langganan yang dibuat terhadap kunci ini tidak bertahan
+// NewEphemeral hanya untuk tes: kunci sementara, langganan tidak bertahan
 // melewati restart proses.
 func NewEphemeral(db *sql.DB) *Service {
 	private, public, err := webpush.GenerateVAPIDKeys()

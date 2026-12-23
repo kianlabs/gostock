@@ -15,6 +15,7 @@ import (
 	"github.com/kianlabs/gostock/internal/customers"
 	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/inventory"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -482,7 +483,7 @@ func TestOrderSameSecondEdits(t *testing.T) {
 	model := f.createModel()
 	v := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
 	c := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
-	repo := orders.New(f.db)
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	now := time.Date(2026, 12, 20, 14, 59, 42, 0, orders.WIB)
 	order, err := repo.Create(t.Context(), mvpOrderInput(c.ID, orders.OrderSelection{VariantID: v.ID, Quantity: 2}), database.Operation{}, now)
 	if err != nil {

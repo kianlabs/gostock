@@ -20,21 +20,17 @@ type Repository struct {
 	notifier *notifications.Service
 }
 
-// New membuat repository pesanan. Tanpa layanan notifikasi eksplisit,
-// peristiwa tetap dicatat ke outbox dengan layanan sementara; worker proses
-// utama yang mengirimnya.
-func New(db *sql.DB, notifier ...*notifications.Service) *Repository {
-	repo := &Repository{db: db}
-	if len(notifier) > 0 && notifier[0] != nil {
-		repo.notifier = notifier[0]
-	} else {
-		repo.notifier = notifications.NewEphemeral(db)
+// Notifier wajib: fallback kunci sementara menyembunyikan kesalahan wiring
+// dan membuat langganan mati setiap restart.
+func New(db *sql.DB, notifier *notifications.Service) *Repository {
+	if notifier == nil {
+		panic("orders requires notification service")
 	}
-	return repo
+	return &Repository{db: db, notifier: notifier}
 }
 
-func Register(router *gin.Engine, db *sql.DB, notifier ...*notifications.Service) {
-	repo := New(db, notifier...)
+func Register(router *gin.Engine, db *sql.DB, notifier *notifications.Service) {
+	repo := New(db, notifier)
 	h := orderHTTP{repo: repo}
 	orders := router.Group("/api/orders")
 	orders.GET("", h.list)
