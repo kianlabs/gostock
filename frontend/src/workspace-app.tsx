@@ -1,7 +1,7 @@
 import { CheckCircle2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
-import { AdminMenu } from "@/components/auth/admin-menu";
+import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
@@ -153,7 +153,7 @@ export default function WorkspaceApp() {
       }
       break;
     case "siapkan": screen = <PreparationScreen params={params} />; break;
-    default: screen = <DashboardScreen admin={<AdminMenu />} />; break;
+    default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 
   return (

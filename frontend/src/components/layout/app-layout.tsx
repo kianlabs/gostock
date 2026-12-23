@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { AdminMenu } from "@/components/auth/admin-menu";
+import { HeaderActions } from "@/components/auth/header-actions";
 import { cn } from "@/lib/utils";
 import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
 
@@ -33,7 +33,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
       >
         Langsung ke konten
       </a>
-      <DesktopSidebar {...navigation} admin={<AdminMenu />} />
+      <DesktopSidebar {...navigation} admin={<HeaderActions />} />
       <div className="mx-auto min-w-0 w-full max-w-md flex-1 md:mx-0 md:max-w-none">
         <main
           id={mainId}
