@@ -1,3 +1,4 @@
+// Detail pesanan: aksi bayar/siap/serah terima/batal dan tambah-kurangi barang.
 import { orderItemName, orderOwnerName } from "@/api/orders";
 import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { MessageCircle, Pencil, Plus } from "lucide-react";

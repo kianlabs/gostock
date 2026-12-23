@@ -38,7 +38,6 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 	}
 	defer rows.Close()
 
-	// Gunakan ulang tujuan Scan dan simpan salinannya dalam hasil.
 	var product Product
 	var motifID, variantID sql.NullInt64
 	var motifName, motifImageURL, variantSize sql.NullString

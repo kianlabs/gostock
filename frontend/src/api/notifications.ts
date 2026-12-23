@@ -1,3 +1,4 @@
+// Rekonsiliasi langganan Web Push: izin browser, service worker, dan server harus sepakat.
 import { getDeviceId } from "../lib/device-id.ts";
 import { apiRequest } from "./inventory.ts";
 

@@ -65,7 +65,7 @@ type Service struct {
 }
 
 // NewService membuat layanan dengan kunci VAPID yang sudah dimuat. Sender nil
-// memakai pengirim Web Push sungguhan. Subject kosong memakai URL production.
+// memakai pengirim Web Push sungguhan. Subject kosong memakai bawaan.
 func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
 	if subject == "" {
 		subject = defaultSubject
@@ -257,7 +257,7 @@ func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]
 	return items, nil
 }
 
-// Register memasang endpoint kontrak antar-track. Autentikasi ditangani
+// Register memasang endpoint notifikasi. Autentikasi ditangani
 // middleware auth yang melindungi semua /api/*.
 func (s *Service) Register(router *gin.Engine) {
 	group := router.Group("/api/notifications")

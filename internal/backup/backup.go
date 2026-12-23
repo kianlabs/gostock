@@ -14,6 +14,7 @@ import (
 	"github.com/kianlabs/gostock/internal/privatefile"
 )
 
+// Create snapshot konsisten; sesi dan pengiriman pending dibuang dari salinan.
 func Create(ctx context.Context, source, destination string) error {
 	directory, err := filepath.EvalSymlinks(filepath.Dir(destination))
 	if err != nil {
@@ -116,6 +117,7 @@ func clearBackupSessions(ctx context.Context, snapshot string) error {
 	return nil
 }
 
+// Verify membandingkan definisi skema persis dengan migrasi resmi versinya.
 func Verify(ctx context.Context, path string) error {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {

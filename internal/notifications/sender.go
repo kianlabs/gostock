@@ -182,7 +182,7 @@ type ipResolver interface {
 }
 
 // pushTransportConfig menyuntikkan ketergantungan jaringan untuk tes. Nilai
-// nol berarti perilaku production: resolver sistem, dial TCP langsung, dan
+// nol berarti perilaku bawaan: resolver sistem, dial TCP langsung, dan
 // akar CA sistem (yang di Linux/Termux menghormati SSL_CERT_FILE, sehingga
 // berkas CA dapat diperbarui tanpa rebuild).
 type pushTransportConfig struct {

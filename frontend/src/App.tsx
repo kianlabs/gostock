@@ -1,3 +1,4 @@
+// Routing hash katalog stok; layar pesanan/pelanggan ada di workspace-app.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchProducts, productsQueryKey } from "@/api/products";
