@@ -5,7 +5,7 @@ import { deliveries, fetchPreparation, orderNumber, ordersKey, type Delivery, ty
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { actionClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
@@ -134,7 +134,8 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum menandai siap.</p>
       <Button className={actionClass} disabled={result.isError || result.isFetching} onClick={mutation.reset}>Tinjau ulang</Button>
     </div>}
-    {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{
+    {result.isError && result.data && <RefetchErrorBanner message="Daftar persiapan gagal diperbarui." onRetry={() => { void result.refetch(); }} />}
+    {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError && !result.data ? <CatalogState status={{
       kind: "error", message: "Daftar persiapan gagal dimuat.", onRetry: () => { void result.refetch(); },
     }} /> : !groups.length ? <CatalogState status={{
       kind: "empty",

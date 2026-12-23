@@ -16,6 +16,7 @@ dari penjualan berlebih (oversell).
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
+- Notifikasi Web Push per perangkat untuk aktivitas pesanan dari perangkat lain
 
 ## Teknologi
 
@@ -67,6 +68,11 @@ Konfigurasi dibaca dari environment variable:
 | `GOSTOCK_PUSH_DNS_SERVER` | Server DNS khusus pengirim Web Push, format `IP:port` (mis. `1.1.1.1:53`). Kosong memakai resolver sistem. Isi di lingkungan tanpa `/etc/resolv.conf` (mis. Termux di Android) agar resolusi host penyedia push tidak gagal; nilai tidak valid menghentikan startup. Akar CA TLS mengikuti sistem dan menghormati `SSL_CERT_FILE` (di Termux arahkan ke `$PREFIX/etc/tls/cert.pem`) |
 | `GOSTOCK_TLS_CERT_FILE` | Berkas sertifikat TLS (opsional) |
 | `GOSTOCK_TLS_KEY_FILE` | Berkas kunci TLS (opsional) |
+| `GOSTOCK_PIN_MAX_ATTEMPTS` | Percobaan PIN salah sebelum dikunci, bawaan `5`, rentang 3–10 |
+| `GOSTOCK_PIN_LOCKOUT` | Lama kunci PIN, bawaan `15m`, rentang `1m`–`1h` |
+| `GOSTOCK_SESSION_MAX_AGE` | Umur maksimum sesi, bawaan `12h`, rentang `1m`–`168h` |
+| `GOSTOCK_SESSION_IDLE` | Sesi kedaluwarsa setelah diam, bawaan `30m`, rentang `1m`–`24h` |
+| `GOSTOCK_VAPID_SUBJECT` | Subjek VAPID Web Push (URL atau `mailto:`), bawaan `https://stok.kianlabs.my.id` |
 | `GOSTOCK_TRUST_CLOUDFLARE_IP` | Isi `1` hanya di belakang Cloudflare Tunnel (origin loopback) agar batas percobaan PIN berlaku per alamat IP pengunjung. Header IP hanya dipercaya dari peer loopback; permintaan langsung dari peer lain tidak dapat memalsukan identitas. Mengaktifkan opsi ini juga menaikkan ambang kunci global persisten menjadi 4× batas per-IP: tebakan terdistribusi mendapat lebih banyak percobaan per jendela, sebagai gantinya orang asing jauh lebih sulit mengunci pemilik. Aktifkan hanya dengan persetujuan pemilik |
 
 ## Backup
@@ -91,7 +97,7 @@ go run ./cmd/gostock pepper backup <file-cadangan>
 go run ./cmd/gostock pepper restore <file-cadangan>
 ```
 
-Snapshot berisi database dan foto unggahan. Sesi aktif dihapus dari salinan.
+Snapshot berisi database dan foto unggahan. Sesi aktif dan pengiriman notifikasi yang masih tertunda dihapus dari salinan. Langganan push ikut tersimpan di snapshot, jadi perlakukan file backup sebagai data rahasia.
 Uji pemulihan dalam direktori privat terpisah dengan salinan snapshot bernama
 `gostock.db` dan pepper yang cocok. Jangan menimpa database yang sedang aktif.
 
@@ -118,20 +124,28 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 008 menambahkan notifikasi Web Push: langganan per perangkat di
+`push_subscriptions`, peristiwa di `notification_outbox`, dan pengiriman
+per perangkat di `notification_deliveries`. Kunci VAPID persisten disimpan
+terpisah di direktori data dengan izin 0600, di luar Git dan di luar snapshot
+database; bila berkas kunci hilang, kunci baru dibuat dan langganan lama
+tidak valid sampai perangkat mendaftar ulang.
+
 Skema 007 menyimpan urutan nomor motif per model di
 `product_motif_sequences`. Kolom `motifs.motif_number` boleh kosong untuk
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
-Sebelum upgrade dari 006, hentikan penulisan, buat dan verifikasi snapshot,
-serta amankan pepper secara terpisah. Simpan binary dan frontend versi lama
-bersama snapshot 006. Setelah migrasi, periksa nomor motif dan verifikasi
-snapshot baru. Verifier membandingkan seluruh definisi objek SQLite aplikasi
-dengan hasil migrasi resmi sesuai versi snapshot (001–007). Objek tambahan
-atau definisi SQL manual yang berbeda dapat ditolak. Pada skema 007,
-verifier juga memeriksa batas urutan motif.
-Untuk rollback gunakan pasangan aplikasi dan snapshot 006 di lokasi bersih.
-Jika ada transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
-
+Sebelum upgrade dari 007, hentikan penulisan, buat dan verifikasi snapshot,
+serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
+frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
+motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
+objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
+(001–008). Objek tambahan atau definisi SQL manual yang berbeda dapat
+ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
+pada skema 008, snapshot tidak boleh berisi pengiriman notifikasi tertunda.
+Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
+gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
+transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
 
 Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
 Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.
@@ -169,6 +183,7 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o out/android/gostock ./cmd/go
 - `internal/httpapi/` memuat aturan parsing, respons dan fingerprint request.
 - `internal/database/` mengelola SQLite, transaksi, bukti idempotensi dan SQL tersemat di `migrations/`.
 - `internal/backup/` membuat dan memverifikasi snapshot. `internal/privatefile/` menerbitkan berkas tanpa menimpa tujuan.
+- `internal/notifications/` mengelola langganan Web Push, outbox, worker pengiriman, dan kunci VAPID.
 - `frontend/`: aplikasi web React + TypeScript
 - `seeds/`: data awal katalog
 

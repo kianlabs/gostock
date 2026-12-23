@@ -3,7 +3,9 @@ package notifications
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,6 +122,28 @@ func TestWorkerGoneSubscriptionCleanup(t *testing.T) {
 		if got := countRows(t, db, "SELECT COUNT(*) FROM notification_deliveries"); got != 0 {
 			t.Fatalf("status %d: pengiriman langganan mati tidak ikut terhapus", status)
 		}
+	}
+}
+
+func TestWorkerGoneKeepsRenewedEndpoint(t *testing.T) {
+	var service *Service
+	sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
+		// Perangkat memperbarui endpoint saat pengiriman lama masih jalan.
+		if _, err := service.db.Exec(
+			"UPDATE push_subscriptions SET endpoint=? WHERE device_id=?",
+			"https://fcm.googleapis.com/fcm/send/baru", deviceA); err != nil {
+			t.Fatal(err)
+		}
+		return http.StatusGone, 0, nil
+	}}
+	service, sqlDB := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/lama")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countRows(t, sqlDB, "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint LIKE '%/baru'"); got != 1 {
+		t.Fatalf("endpoint baru ikut terhapus oleh 410 endpoint lama")
 	}
 }
 
@@ -307,5 +331,158 @@ func TestWorkerShutdownDuringSendReschedules(t *testing.T) {
 	}
 	if status, attempts, _ := deliveryStatus(t, service, deviceA); status != "pending" || attempts != 1 {
 		t.Fatalf("pengiriman terputus = %s attempts=%d, seharusnya pending/1", status, attempts)
+	}
+}
+
+// Batas aktif 10 perangkat: perangkat ke-11 ditolak, perpanjangan
+// perangkat yang sudah aktif tetap lolos saat batas penuh, dan langganan
+// nonaktif baru dibersihkan setelah lewat 90 hari (tepat 90 hari masih
+// dipertahankan).
+func TestSubscriptionCapAndDisabledPurge(t *testing.T) {
+	service, db := newTestService(t, &mockSender{})
+	now := time.Unix(1_800_000_000, 0)
+	service.now = func() time.Time { return now }
+	for i := 0; i < 10; i++ {
+		device := "11111111-1111-4111-8111-1111111111" + string(rune('0'+i/10)) + string(rune('0'+i%10))
+		subscribe(t, service, device, "https://fcm.googleapis.com/fcm/send/cap"+device[len(device)-2:])
+	}
+	p256dh, auth := validKeys(t)
+	err := service.UpsertSubscription(t.Context(), Subscription{
+		DeviceID: deviceB, Endpoint: "https://fcm.googleapis.com/fcm/send/lebih",
+		P256dh: p256dh, Auth: auth,
+	})
+	if err == nil {
+		t.Fatal("langganan ke-11 seharusnya ditolak")
+	}
+	// Perangkat yang sudah aktif tetap bisa memperbarui endpoint.
+	subscribe(t, service, "11111111-1111-4111-8111-111111111100", "https://fcm.googleapis.com/fcm/send/cap00-baru")
+	if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1"); got != 10 {
+		t.Fatalf("langganan aktif = %d, seharusnya tetap 10", got)
+	}
+	if err := service.DisableSubscription(t.Context(), "11111111-1111-4111-8111-111111111100"); err != nil {
+		t.Fatal(err)
+	}
+	setDisabledAge := func(age time.Duration) {
+		t.Helper()
+		if _, err := db.Exec("UPDATE push_subscriptions SET updated_at=? WHERE enabled=0",
+			now.Add(-age).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Belum lewat 90 hari dan tepat 90 hari: masih dipertahankan.
+	for _, age := range []time.Duration{90*24*time.Hour - time.Second, 90 * 24 * time.Hour} {
+		setDisabledAge(age)
+		if err := service.cleanupRetention(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE enabled=0"); got != 1 {
+			t.Fatalf("langganan nonaktif berumur %v ikut terhapus", age)
+		}
+	}
+	// Lewat 90 hari: dibersihkan.
+	setDisabledAge(90*24*time.Hour + time.Second)
+	if err := service.cleanupRetention(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE enabled=0"); got != 0 {
+		t.Fatalf("langganan nonaktif lewat 90 hari tidak dibersihkan: %d", got)
+	}
+}
+
+// Pemindahan endpoint aktif ke device_id baru (pasang ulang/clear storage)
+// dan perpanjangan perangkat aktif tidak menambah jumlah aktif, jadi tetap
+// lolos saat batas penuh maupun saat data lama sudah melewati batas.
+// Pendaftaran yang benar-benar menambah aktif tetap ditolak.
+func TestSubscriptionCapTransferAndLegacyRenewal(t *testing.T) {
+	service, db := newTestService(t, &mockSender{})
+	for i := 0; i < 10; i++ {
+		device := fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
+		subscribe(t, service, device, fmt.Sprintf("https://fcm.googleapis.com/fcm/send/cap%02d", i))
+	}
+	activeCount := func() int {
+		return countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1")
+	}
+	// Batas penuh: endpoint aktif yang sama dari device_id baru berpindah
+	// kepemilikan, jumlah aktif tetap 10 dan baris lama hilang.
+	subscribe(t, service, deviceB, "https://fcm.googleapis.com/fcm/send/cap00")
+	if got := activeCount(); got != 10 {
+		t.Fatalf("langganan aktif setelah pemindahan = %d, seharusnya tetap 10", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE device_id=?",
+		"11111111-1111-4111-8111-000000000000"); got != 0 {
+		t.Fatalf("baris perangkat lama masih ada setelah pemindahan: %d", got)
+	}
+	// Data lama di atas batas: sisipkan langsung melewati cap.
+	for i := 0; i < 2; i++ {
+		if _, err := db.Exec(`INSERT INTO push_subscriptions
+			(device_id,endpoint,p256dh,auth,enabled,created_at,updated_at)
+			VALUES (?,?,?,?,1,0,0)`,
+			fmt.Sprintf("11111111-1111-4111-8111-%012d", 100+i),
+			fmt.Sprintf("https://fcm.googleapis.com/fcm/send/legacy%d", i),
+			"legacy", "legacy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := activeCount(); got != 12 {
+		t.Fatalf("langganan aktif lama = %d, seharusnya 12", got)
+	}
+	// Perpanjangan perangkat yang sudah aktif tetap lolos di atas batas.
+	subscribe(t, service, deviceB, "https://fcm.googleapis.com/fcm/send/cap00-baru")
+	if got := activeCount(); got != 12 {
+		t.Fatalf("langganan aktif setelah perpanjangan = %d, seharusnya tetap 12", got)
+	}
+	// Pemindahan endpoint aktif juga tetap lolos di atas batas.
+	subscribe(t, service, deviceC, "https://fcm.googleapis.com/fcm/send/cap01")
+	if got := activeCount(); got != 12 {
+		t.Fatalf("langganan aktif setelah pemindahan lama = %d, seharusnya tetap 12", got)
+	}
+	// Perangkat yang benar-benar baru tetap ditolak di atas batas.
+	p256dh, auth := validKeys(t)
+	err := service.UpsertSubscription(t.Context(), Subscription{
+		DeviceID: deviceA, Endpoint: "https://fcm.googleapis.com/fcm/send/benar-benar-baru",
+		P256dh: p256dh, Auth: auth,
+	})
+	if err == nil {
+		t.Fatal("perangkat baru di atas batas seharusnya ditolak")
+	}
+	if got := activeCount(); got != 12 {
+		t.Fatalf("langganan aktif setelah penolakan = %d, seharusnya tetap 12", got)
+	}
+}
+
+// Registrasi bersamaan tidak boleh menembus batas 10 perangkat aktif.
+func TestSubscriptionCapConcurrentRegistration(t *testing.T) {
+	service, db := newTestService(t, &mockSender{})
+	p256dh, auth := validKeys(t)
+	const attempts = 25
+	results := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results <- service.UpsertSubscription(context.Background(), Subscription{
+				DeviceID: fmt.Sprintf("11111111-1111-4111-8111-%012d", i),
+				Endpoint: fmt.Sprintf("https://fcm.googleapis.com/fcm/send/serentak-%d", i),
+				P256dh:   p256dh, Auth: auth,
+			})
+		}(i)
+	}
+	wg.Wait()
+	close(results)
+	accepted, rejected := 0, 0
+	for err := range results {
+		if err == nil {
+			accepted++
+		} else {
+			rejected++
+		}
+	}
+	if accepted != 10 || rejected != attempts-10 {
+		t.Fatalf("registrasi serentak diterima=%d ditolak=%d, seharusnya 10/%d",
+			accepted, rejected, attempts-10)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1"); got != 10 {
+		t.Fatalf("langganan aktif = %d, seharusnya 10", got)
 	}
 }

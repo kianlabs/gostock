@@ -58,13 +58,11 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 				return err
 			}
 		}
-		// Pesanan yang dibuat sudah lunas cukup satu notifikasi pesanan baru
-		// yang menyebut lunas; peristiwa pembayaran hanya untuk transisi
-		// belum lunas menjadi lunas pada pesanan yang sudah ada.
+		// Pesanan yang langsung lunas cukup notifikasi pesanan masuk;
+		// peristiwa pembayaran hanya untuk pelunasan pesanan lama.
 		if err := r.notifier.EnqueueTx(ctx, tx, notifications.Event{
 			OrderID: int64(receipt.ID), Type: notifications.OrderCreated,
 			Items: selectionDeltas(input.Items), SourceDeviceID: input.SourceDeviceID,
-			Paid: input.PaymentStatus == "paid",
 		}, now); err != nil {
 			return err
 		}
@@ -156,6 +154,14 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 	return err
 }
 
+// Change satu transaksi untuk semua aksi pesanan:
+// pay: unpaid->paid, termasuk completed yang belum lunas.
+// prepare: keep->prepared | complete: prepared+paid->completed
+// cancel: keep/prepared->cancelled (lunas wajib konfirmasi refund)
+// add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
+// reduce_item: hanya keep/prepared yang belum lunas.
+// add_items dan reduce_item mengembalikan prepared menjadi keep.
+// Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
 func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
 	committed := false

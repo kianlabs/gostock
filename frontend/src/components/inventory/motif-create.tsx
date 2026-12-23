@@ -1,3 +1,4 @@
+// Tambah motif satu per satu atau massal, foto dan varian dalam satu kiriman.
 import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";

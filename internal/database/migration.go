@@ -41,6 +41,7 @@ var Migrations = [...]string{
 	notificationsSchema,
 }
 
+// Migrate jalan satu transaksi dan menolak database dari versi lebih baru.
 func Migrate(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {

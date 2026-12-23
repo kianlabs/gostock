@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/auth"
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -19,7 +22,23 @@ const authFixturePIN = "670219"
 
 // Tes repository memakai rute langsung dengan database terisolasi.
 func newRouter(db *sql.DB, frontend ...string) *gin.Engine {
-	return buildRouter(db, nil, frontend)
+	return buildRouter(db, nil, frontend, notifications.NewEphemeral(db))
+}
+
+// testFrontendDir membuat frontend build minimal agar server.New tidak
+// menolak startup seperti di production.
+func testFrontendDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"index.html", "sw.js", "manifest.webmanifest", "favicon-v2.svg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func testAdmin(t *testing.T, db *sql.DB, secure bool) *auth.Admin {
@@ -60,7 +79,7 @@ func authTestLogin(t *testing.T, router http.Handler, pin string) *http.Cookie {
 
 func TestAdminForwardedHeadersDoNotChangeTrust(t *testing.T) {
 	f := newInventoryFixture(t)
-	router := buildRouter(f.db, testAdmin(t, f.db, true), nil)
+	router := buildRouter(f.db, testAdmin(t, f.db, true), nil, notifications.NewEphemeral(f.db))
 	router.GET("/test-client", func(c *gin.Context) { c.String(200, c.ClientIP()) })
 	for _, path := range []string{"/test-client", "/api/orders", "/api/photos/invalid", "/catalog/posters/test.jpg"} {
 		req := httptest.NewRequest("GET", path, nil)
@@ -90,7 +109,7 @@ func TestServerRouterPrivateOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := New(f.db, t.TempDir(), admin)
+	router := New(f.db, testFrontendDir(t), admin, notifications.NewEphemeral(f.db))
 	check := func(cookie *http.Cookie, origin string, want int) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/api/orders", bytes.NewReader(body))
@@ -133,4 +152,22 @@ func TestServerRouterPrivateOperations(t *testing.T) {
 	private(session)
 	f.count("SELECT COUNT(*) FROM orders", 1)
 	assertMVPStock(t, f, model, 3, 2)
+}
+
+func TestServerNewRequiresFrontendAndNotifier(t *testing.T) {
+	f := newInventoryFixture(t)
+	admin := testAdmin(t, f.db, false)
+	for name, build := range map[string]func(){
+		"frontend hilang": func() { New(f.db, t.TempDir(), admin, notifications.NewEphemeral(f.db)) },
+		"notifier nil":    func() { New(f.db, testFrontendDir(t), admin, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("server.New seharusnya panic")
+				}
+			}()
+			build()
+		})
+	}
 }

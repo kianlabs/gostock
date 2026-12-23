@@ -148,7 +148,7 @@
     transition-duration: var(--press);
   }
 
-  /* Respons pegas FigCraft selama waktu stabilisasi (m=1, k=290, c=34). */
+  /* Respons pegas selama waktu stabilisasi (m=1, k=290, c=34). */
   @supports (animation-timing-function: linear(0, 1)) {
     .app-sheet-enter, .app-menu-enter {
       --spring: linear(0, .049 5%, .158 10%, .417 20%, .638 30%, .79 40%,

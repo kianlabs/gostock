@@ -11,6 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Open membuat berkas database 0600 bila belum ada, lalu Connect WAL.
 func Open(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
@@ -46,6 +47,8 @@ func SecureFile(path string) error {
 	return nil
 }
 
+// Connect satu koneksi saja: SQLite satu penulis, transaksi immediate
+// mengunci sejak awal agar cek stok dan tulis tidak balapan.
 func Connect(ctx context.Context, path, mode string, wal bool) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -57,6 +60,9 @@ func Connect(ctx context.Context, path, mode string, wal bool) (*sql.DB, error) 
 	}
 	if wal {
 		options.Add("_pragma", "journal_mode(WAL)")
+		// FULL: transaksi yang sudah diakui sukses tidak hilang saat listrik
+		// mati mendadak. Di A5 commit terukur beberapa ms, masih aman.
+		options.Add("_pragma", "synchronous(FULL)")
 	}
 	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())

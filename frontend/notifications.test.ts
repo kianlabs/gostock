@@ -6,7 +6,6 @@ import {
   disableNotifications,
   enableNotifications,
   getNotificationStatus,
-  notificationOrderPath,
   reconcileNotifications,
   reconciliationDecision,
   registerServiceWorker,
@@ -179,7 +178,6 @@ test("payload langganan dan jalur klik sesuai kontrak backend", () => {
   assert.equal(payload.endpoint, "https://fcm.googleapis.com/fcm/send/abc");
   assert.equal(Buffer.from(payload.keys.p256dh, "base64url").length, 65);
   assert.equal(Buffer.from(payload.keys.auth, "base64url").length, 16);
-  assert.equal(notificationOrderPath(42), "/#/pesanan/42");
   assert.equal(resolveNotificationPath("/#/pesanan/42"), "/#/pesanan/42");
   assert.equal(resolveNotificationPath("https://jahat.example/#/pesanan/42"), "/#/pesanan");
   assert.equal(resolveNotificationPath("/#/pesanan/0"), "/#/pesanan");

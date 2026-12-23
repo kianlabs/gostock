@@ -1,4 +1,4 @@
-import { inventoryRequest } from "./inventory.ts";
+import { apiRequest } from "./inventory.ts";
 
 export interface CustomerInput {
   name: string;
@@ -38,16 +38,16 @@ export function toCustomerPayload(input: CustomerInput, expected?: Customer) {
 export function fetchCustomers(q: string, after = 0, signal?: AbortSignal) {
   const params = new URLSearchParams({ q });
   if (after) params.set("after", String(after));
-  return inventoryRequest<{ customers: CustomerSummary[]; next: number }>(`/api/customers?${params}`, { signal }, 15_000);
+  return apiRequest<{ customers: CustomerSummary[]; next: number }>(`/api/customers?${params}`, { signal }, 15_000);
 }
 
 export function fetchCustomer(id: number, signal?: AbortSignal) {
-  return inventoryRequest<Customer>(`/api/customers/${id}`, { signal }, 15_000);
+  return apiRequest<Customer>(`/api/customers/${id}`, { signal }, 15_000);
 }
 
 export function saveCustomer(input: CustomerInput, expected?: Customer) {
   const id = expected?.id;
-  return inventoryRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
+  return apiRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
     method: id ? "PATCH" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(toCustomerPayload(input, expected)),

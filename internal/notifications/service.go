@@ -31,13 +31,23 @@ import (
 )
 
 const (
-	defaultSubject   = "https://stok.kianlabs.my.id"
-	workerInterval   = 10 * time.Second
-	workerBatchSize  = 20
-	maxAttempts      = 6
-	stalePendingAge  = time.Hour
+	defaultSubject  = "https://stok.kianlabs.my.id"
+	workerInterval  = 10 * time.Second
+	workerBatchSize = 20
+	maxAttempts     = 6
+	stalePendingAge = time.Hour
+	// retentionAge membatasi peristiwa terminal di outbox; langganan
+	// nonaktif punya masa simpan sendiri yang lebih panjang di bawah.
 	retentionAge     = 30 * 24 * time.Hour
 	registrationBody = 4096
+	// Langganan nonaktif baru dihapus setelah lewat 90 hari nonaktif;
+	// tepat 90 hari masih dipertahankan (lihat cleanupRetention).
+	disabledSubscriptionRetentionAge = 90 * 24 * time.Hour
+	// Batas perangkat owner+Mama; mencegah fanout tak terkendali.
+	// Perpanjangan perangkat yang sudah aktif dan pemindahan endpoint
+	// aktif ke device_id baru tidak menambah jumlah aktif, jadi tetap
+	// lolos saat batas penuh (termasuk data lama yang sudah melewatinya).
+	maxActiveSubscriptions = 10
 )
 
 // retryBackoff adalah jeda setelah percobaan ke-1..ke-5 gagal; percobaan
@@ -63,7 +73,7 @@ type Service struct {
 }
 
 // NewService membuat layanan dengan kunci VAPID yang sudah dimuat. Sender nil
-// memakai pengirim Web Push sungguhan. Subject kosong memakai URL production.
+// memakai pengirim Web Push sungguhan. Subject kosong memakai bawaan.
 func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
 	if subject == "" {
 		subject = defaultSubject
@@ -77,8 +87,7 @@ func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
 	}
 }
 
-// NewEphemeral membuat layanan berkunci sementara untuk tes dan router tanpa
-// direktori data. Langganan yang dibuat terhadap kunci ini tidak bertahan
+// NewEphemeral hanya untuk tes: kunci sementara, langganan tidak bertahan
 // melewati restart proses.
 func NewEphemeral(db *sql.DB) *Service {
 	private, public, err := webpush.GenerateVAPIDKeys()
@@ -123,6 +132,26 @@ func (s *Service) UpsertSubscription(ctx context.Context, subscription Subscript
 	deviceID := strings.ToLower(subscription.DeviceID)
 	now := s.now().Unix()
 	return database.Transact(ctx, s.db, func(tx *sql.Tx) error {
+		// Cek batas di transaksi yang sama sebelum endpoint lama dihapus:
+		// tolak hanya pendaftaran yang benar-benar menambah langganan
+		// aktif melewati batas. Perpanjangan perangkat yang sudah aktif
+		// dan pemindahan endpoint milik baris aktif lain (mis. pasang
+		// ulang aplikasi sehingga device_id berganti) jumlah aktifnya
+		// tetap, jadi tidak boleh terkunci batas, termasuk bila data
+		// lama sudah melewati batas.
+		var active, selfActive, endpointActiveOther int
+		if err := tx.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1),
+			EXISTS(SELECT 1 FROM push_subscriptions
+				WHERE device_id=? AND enabled=1),
+			EXISTS(SELECT 1 FROM push_subscriptions
+				WHERE endpoint=? AND device_id<>? AND enabled=1)`,
+			deviceID, endpoint, deviceID).Scan(&active, &selfActive, &endpointActiveOther); err != nil {
+			return fmt.Errorf("hitung langganan aktif: %w", err)
+		}
+		if active >= maxActiveSubscriptions && selfActive == 0 && endpointActiveOther == 0 {
+			return httpapi.InputError("Terlalu banyak perangkat notifikasi aktif.")
+		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM push_subscriptions WHERE endpoint=? AND device_id<>?",
 			endpoint, deviceID); err != nil {
@@ -248,7 +277,7 @@ func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]
 	return items, nil
 }
 
-// Register memasang endpoint kontrak antar-track. Autentikasi ditangani
+// Register memasang endpoint notifikasi. Autentikasi ditangani
 // middleware auth yang melindungi semua /api/*.
 func (s *Service) Register(router *gin.Engine) {
 	group := router.Group("/api/notifications")

@@ -1,4 +1,4 @@
-import { inventoryRequest } from "./inventory";
+import { apiRequest } from "./inventory";
 
 export interface DashboardSummary {
   ready: number;
@@ -15,5 +15,5 @@ export interface DashboardSummary {
 
 export const dashboardKey = ["dashboard"] as const;
 export function fetchDashboardSummary(signal?: AbortSignal) {
-  return inventoryRequest<DashboardSummary>("/api/dashboard", { signal }, 15_000);
+  return apiRequest<DashboardSummary>("/api/dashboard", { signal }, 15_000);
 }

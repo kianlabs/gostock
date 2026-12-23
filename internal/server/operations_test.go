@@ -14,6 +14,7 @@ import (
 	"github.com/kianlabs/gostock/internal/backup"
 	"github.com/kianlabs/gostock/internal/customers"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -23,7 +24,7 @@ func TestDBAwareHealthAndSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := SecurityHeaders(healthHandler(db), false)
+	handler := SecurityHeaders(healthHandler(db, nil), false)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if w.Code != http.StatusServiceUnavailable {
@@ -132,7 +133,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAdminAuth with pepper failed: %v", err)
 	}
-	authTestLogin(t, New(restoredDB, t.TempDir(), authWithPepper), syntheticInitialPIN)
+	authTestLogin(t, New(restoredDB, testFrontendDir(t), authWithPepper, notifications.NewEphemeral(restoredDB)), syntheticInitialPIN)
 
 	restored := inventoryFixture{t, restoredDB, newRouter(restoredDB)}
 	assertMVPStock(t, restored, model, 4, 2)
@@ -148,7 +149,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireInventoryStatus(t, authTestRequest(New(restoredDB, t.TempDir(), wrong), "POST", "/api/auth/login", `{"pin":"`+syntheticInitialPIN+`"}`, nil, ""), 401)
+	requireInventoryStatus(t, authTestRequest(New(restoredDB, testFrontendDir(t), wrong, notifications.NewEphemeral(restoredDB)), "POST", "/api/auth/login", `{"pin":"`+syntheticInitialPIN+`"}`, nil, ""), 401)
 
 	// Tanpa pepper, akses ditolak sampai PIN dipulihkan.
 	withoutPepperDir := t.TempDir()
@@ -174,7 +175,7 @@ func TestBackupAndPepperRecoveryIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAdminAuth after pin reset failed: %v", err)
 	}
-	authTestLogin(t, New(recoveredDB, t.TempDir(), authRecovered), syntheticRecoveredPIN)
+	authTestLogin(t, New(recoveredDB, testFrontendDir(t), authRecovered, notifications.NewEphemeral(recoveredDB)), syntheticRecoveredPIN)
 	var recoveredEvents int
 	if err := recoveredDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_security_events WHERE kind='pin_recovered'").Scan(&recoveredEvents); err != nil || recoveredEvents != 1 {
 		t.Fatalf("expected 1 pin_recovered event, got %d (%v)", recoveredEvents, err)

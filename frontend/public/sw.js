@@ -79,7 +79,6 @@ self.addEventListener("notificationclick", (event) => {
         await client.navigate(targetUrl);
         return;
       } catch {
-        // Lanjut ke pesan ke halaman di bawah.
       }
     }
     client.postMessage({ type: "gostock:notification-click", url: path });

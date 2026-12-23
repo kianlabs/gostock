@@ -27,9 +27,6 @@ type Event struct {
 	// Nilai tidak valid dinormalisasi menjadi kosong dan tidak mengecualikan
 	// perangkat mana pun.
 	SourceDeviceID string
-	// Paid menandai pesanan yang dibuat dalam keadaan sudah lunas, agar tidak
-	// ada peristiwa pembayaran terpisah untuk pesanan yang sama.
-	Paid bool
 	// TotalAmount adalah total tagihan (subtotal + ongkir) untuk peristiwa
 	// pembayaran/pembatalan. Nol berarti dibaca dari baris pesanan.
 	TotalAmount int64

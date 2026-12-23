@@ -10,6 +10,8 @@
 *.sqlite3
 *.sqlite3-*
 *.pepper
+vapid-keys.json
+*.enc
 *.pem
 *.key
 /uploads/
@@ -23,3 +25,9 @@ dist/
 /gostock.exe
 *.test
 *.log
+coverage.out
+/out/
+.DS_Store
+AGENTS.md
+CLAUDE.md
+GEMINI.md

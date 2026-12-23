@@ -1,5 +1,5 @@
 import { getDeviceId } from "../lib/device-id.ts";
-import { inventoryRequest } from "./inventory.ts";
+import { apiRequest } from "./inventory.ts";
 
 export type Delivery = "btc" | "courier" | "direct";
 export type Payment = "cash" | "transfer";
@@ -107,19 +107,19 @@ export interface PreparationPage {
 }
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return inventoryRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
+  return apiRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
-  return inventoryRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);
+  return apiRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);
 }
 export function fetchPreparation(channel: string, before: string, pending: boolean, signal?: AbortSignal) {
   const params = new URLSearchParams({ channel });
   if (before) params.set("before", before);
   if (pending) params.set("pending", "1");
-  return inventoryRequest<PreparationPage>(`/api/orders/preparation?${params}`, { signal }, 15_000);
+  return apiRequest<PreparationPage>(`/api/orders/preparation?${params}`, { signal }, 15_000);
 }
 export async function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
-  const receipt = await inventoryRequest<unknown>(path, {
+  const receipt = await apiRequest<unknown>(path, {
     method: "POST",
     // ID perangkat yang sama pada retry agar perangkat sumber tetap
     // dikecualikan dari notifikasi peristiwanya sendiri.

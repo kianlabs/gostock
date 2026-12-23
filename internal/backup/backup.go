@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/kianlabs/gostock/internal/privatefile"
 )
 
+// Create snapshot konsisten; sesi dan pengiriman pending dibuang dari salinan.
 func Create(ctx context.Context, source, destination string) error {
 	directory, err := filepath.EvalSymlinks(filepath.Dir(destination))
 	if err != nil {
@@ -115,6 +117,7 @@ func clearBackupSessions(ctx context.Context, snapshot string) error {
 	return nil
 }
 
+// Verify membandingkan definisi skema persis dengan migrasi resmi versinya.
 func Verify(ctx context.Context, path string) error {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -164,6 +167,7 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot must not contain pending notification deliveries")
 		}
 	}
+	warnInvariantMismatch(ctx, db, version)
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
 		return fmt.Errorf("check snapshot foreign keys: %w", err)
@@ -192,6 +196,8 @@ func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 		return err
 	}
 	defer reference.Close()
+	// :memory: per koneksi; tanpa ini pool bisa membuka database kosong lain.
+	reference.SetMaxOpenConns(1)
 	for _, migration := range database.Migrations[:version] {
 		if _, err := reference.ExecContext(ctx, migration); err != nil {
 			return fmt.Errorf("build schema %03d reference: %w", version, err)
@@ -249,4 +255,24 @@ func verifyMotifSequence(ctx context.Context, db *sql.DB) error {
 		return errors.New("snapshot motif sequence check failed")
 	}
 	return nil
+}
+
+// warnInvariantMismatch hanya memperingatkan, tidak menggagalkan verifikasi:
+// data lama bisa punya drift yang tetap lebih baik dipulihkan daripada ditolak.
+func warnInvariantMismatch(ctx context.Context, db *sql.DB, version int) {
+	if version < 4 {
+		return
+	}
+	var reservedMismatch, subtotalMismatch int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM variants v WHERE v.reserved <> COALESCE((
+		SELECT SUM(i.quantity) FROM order_items i JOIN orders o ON o.id=i.order_id
+		WHERE i.variant_id=v.id AND o.status IN ('keep','prepared')), 0)`).Scan(&reservedMismatch)
+	if err == nil && reservedMismatch > 0 {
+		log.Printf("verify-backup: peringatan %d varian reserved tidak cocok dengan pesanan aktif", reservedMismatch)
+	}
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
+		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`).Scan(&subtotalMismatch)
+	if err == nil && subtotalMismatch > 0 {
+		log.Printf("verify-backup: peringatan %d pesanan subtotal tidak cocok dengan item", subtotalMismatch)
+	}
 }

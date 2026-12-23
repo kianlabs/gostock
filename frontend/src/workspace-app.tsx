@@ -67,7 +67,7 @@ function ToastHost() {
       setExitMs(0);
       setToast(next);
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      autoTimer.current = window.setTimeout(() => dismiss(220), reduced ? 1400 : 1600);
+      autoTimer.current = window.setTimeout(() => dismiss(220), next.href ? 6000 : reduced ? 1400 : 1600);
     });
     return () => {
       unsubscribe();

@@ -54,6 +54,7 @@ type Admin struct {
 	crossOrigin       *http.CrossOriginProtection
 }
 
+// New memvalidasi konfigurasi env; nilai tidak valid menghentikan startup.
 func New(db *sql.DB, dataDir string, secureCookies bool) (*Admin, error) {
 	auth := &Admin{
 		db: db, secure: secureCookies, now: time.Now,

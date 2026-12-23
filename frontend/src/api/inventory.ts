@@ -32,7 +32,7 @@ export function generateRequestKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function inventoryRequest<T = void>(path: string, init?: RequestInit, timeoutMs = 90_000): Promise<T> {
+export async function apiRequest<T = void>(path: string, init?: RequestInit, timeoutMs = 90_000): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { ...init, signal: combineSignals(init?.signal, timeoutMs) });
@@ -48,14 +48,18 @@ export async function inventoryRequest<T = void>(path: string, init?: RequestIni
     throw new InventoryRequestError(response.status, message);
   }
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new InventoryRequestError(0, "Respons server tidak terbaca. Coba lagi.");
+  }
 }
 
 export function deleteCatalogEntry(path: string, confirmation: {
   name: string;
   variants: { id: number; size: string; stock: number }[];
 }, key: string) {
-  return inventoryRequest(`${path}/permanent`, {
+  return apiRequest(`${path}/permanent`, {
     method: "DELETE",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(confirmation),

@@ -9,7 +9,7 @@ import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Field, fieldClass } from "@/components/layout/mvp-ui";
+import { actionClass, Field, fieldClass, RefetchErrorBanner } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
 import { useOrderTime } from "./use-order-time";
@@ -185,13 +185,16 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
-  if (result.isError) return <CatalogState status={{ kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />;
+  if (result.isError && !result.data) return <CatalogState status={{ kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />;
+  const refetchBanner = result.isError
+    ? <RefetchErrorBanner message="Pesanan gagal diperbarui." onRetry={() => { void result.refetch(); }} />
+    : null;
   const orders = result.data.pages.flatMap((page) => page.orders);
   const more = result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
     onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>;
   if (showCustomer) {
-    if (!orders.length) return <CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
-      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} />;
+    if (!orders.length) return <>{refetchBanner}<CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
+      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} /></>;
     const reference = serverNow ?? now;
     const groups = [...(result.data.pages[0]?.groups ?? [])];
     const byKey = new Map<string, Order[]>();
@@ -207,7 +210,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
     }
     const today = wibDateValue(reference);
     const tomorrow = addWibDays(today, 1);
-    return <ul ref={list} className="app-list-enter grid gap-2">
+    return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2">
       {groups.map((item) => {
         const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
         const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
@@ -235,7 +238,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
         </li>;
       })}
       {more && <li>{more}</li>}
-    </ul>;
+    </ul></>;
   }
   const group = (entries: Order[]) => <ul className="grid divide-y">
     {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={false} /></li>)}
@@ -243,6 +246,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const active = orders.filter((order) => order.status === "keep" || order.status === "prepared");
   const previous = orders.filter((order) => order.status === "completed" || order.status === "cancelled");
   return <>
+    {refetchBanner}
     <h2 className="mt-2 font-semibold">Pesanan aktif</h2>
     {active.length ? group(active) : <p className="text-sm text-muted-foreground">Belum ada pesanan aktif.</p>}
     <h2 className="mt-2 font-semibold">Riwayat pesanan</h2>

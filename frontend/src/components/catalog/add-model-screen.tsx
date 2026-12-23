@@ -3,7 +3,7 @@ import { inventoryInteger } from "@/components/inventory/motif-draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
-import { generateRequestKey, InventoryRequestError, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
+import { generateRequestKey, InventoryRequestError, apiRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,7 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
   const mutation = useMutation({
     mutationFn: async ({ input, key }: { input: ProductInput; key: string }) => {
       if (!product) return createProduct(input, key);
-      await inventoryRequest(`/api/products/${product.id}`, { method: "PATCH", ...productForm(input, baseline) });
+      await apiRequest(`/api/products/${product.id}`, { method: "PATCH", ...productForm(input, baseline) });
       return { ...product, name: input.name, price: input.price };
     },
     retry: false,

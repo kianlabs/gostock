@@ -240,20 +240,37 @@ func (r *ProductRepository) UpdateMotif(ctx context.Context, productID, motifID 
 	})
 }
 
+// ArchiveMotif mengarsipkan motif. Idempoten berbasis state seperti
+// ArchiveProduct: motif yang sudah terarsip di bawah produk ini
+// mengembalikan sukses tanpa mengubah archived_at. Motif yang tidak ada
+// atau milik produk lain tetap ErrNoRows, dan motif aktif di bawah produk
+// yang sudah terarsip juga ErrNoRows seperti sebelumnya. Aturan stok nol
+// hanya berlaku selagi motif masih aktif.
 func (r *ProductRepository) ArchiveMotif(ctx context.Context, productID, motifID int) error {
 	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
-		if _, err := activeMotifPrice(ctx, tx, productID, motifID); err != nil {
+		var motifArchivedAt, productArchivedAt sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT m.archived_at, p.archived_at
+			FROM motifs m JOIN products p ON p.id = m.product_id
+			WHERE p.id = ? AND m.id = ?`, productID, motifID).
+			Scan(&motifArchivedAt, &productArchivedAt)
+		if err != nil {
 			return err
 		}
+		if motifArchivedAt.Valid {
+			return nil
+		}
+		if productArchivedAt.Valid {
+			return sql.ErrNoRows
+		}
 		var hasStock bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM variants WHERE motif_id = ? AND stock > 0)", motifID).Scan(&hasStock)
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM variants WHERE motif_id = ? AND stock > 0)", motifID).Scan(&hasStock)
 		if err != nil {
 			return err
 		}
 		if hasStock {
 			return fmt.Errorf("%w: arsip hanya untuk motif dengan stok fisik nol", database.ErrConflict)
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE motifs SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", motifID)
+		_, err = tx.ExecContext(ctx, "UPDATE motifs SET archived_at = CURRENT_TIMESTAMP WHERE id = ? AND archived_at IS NULL", motifID)
 		return err
 	})
 }

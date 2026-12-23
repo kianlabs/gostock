@@ -102,20 +102,30 @@ func (r *ProductRepository) UpdateProduct(ctx context.Context, id int, input Cre
 	})
 }
 
+// ArchiveProduct mengarsipkan produk. Idempoten berbasis state: produk
+// yang sudah terarsip mengembalikan sukses tanpa mengubah archived_at,
+// jadi percobaan ulang setelah respons hilang tidak berakhir 404. Produk
+// yang benar-benar tidak ada tetap ErrNoRows. Aturan bisnis (semua motif
+// harus terarsip) hanya berlaku selagi produk masih aktif.
 func (r *ProductRepository) ArchiveProduct(ctx context.Context, id int) error {
 	return database.Transact(ctx, r.db, func(tx *sql.Tx) error {
-		if _, err := activeProductPrice(ctx, tx, id); err != nil {
+		var archivedAt sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT archived_at FROM products WHERE id = ?", id).Scan(&archivedAt)
+		if err != nil {
 			return err
 		}
+		if archivedAt.Valid {
+			return nil
+		}
 		var hasMotifs bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM motifs WHERE product_id = ? AND archived_at IS NULL)", id).Scan(&hasMotifs)
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM motifs WHERE product_id = ? AND archived_at IS NULL)", id).Scan(&hasMotifs)
 		if err != nil {
 			return err
 		}
 		if hasMotifs {
 			return fmt.Errorf("%w: arsipkan motif aktif terlebih dahulu", database.ErrConflict)
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE products SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", id)
+		_, err = tx.ExecContext(ctx, "UPDATE products SET archived_at = CURRENT_TIMESTAMP WHERE id = ? AND archived_at IS NULL", id)
 		return err
 	})
 }

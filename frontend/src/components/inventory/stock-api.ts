@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { dashboardKey } from "@/api/dashboard";
-import { generateRequestKey, inventoryRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
+import { generateRequestKey, apiRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 
 export const stockReasons = {
@@ -57,7 +57,7 @@ export function fetchStockHistory(productId: number, motifId: number, before: nu
   if (type && type !== "all") params.set("type", type);
   const query = params.toString();
   const path = `/api/products/${productId}/motifs/${motifId}/history`;
-  return inventoryRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal }, 15_000);
+  return apiRequest<HistoryPage>(query ? `${path}?${query}` : path, { signal }, 15_000);
 }
 
 const isAmbiguous = isUncertainMutationError;
@@ -97,7 +97,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     retry: false,
     networkMode: "always",
     mutationFn: ({ productId, body, key }: NonNullable<typeof lastRequest.current>) =>
-      inventoryRequest<{ updated: number }>(`/api/products/${productId}/stock`, {
+      apiRequest<{ updated: number }>(`/api/products/${productId}/stock`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": key },
         body,

@@ -1,4 +1,4 @@
-import { combineSignals } from "./inventory";
+import { combineSignals } from "./inventory.ts";
 
 export interface AuthSession {
   configured: boolean;
@@ -43,7 +43,11 @@ async function authRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
     throw new AuthError(response.status, typeof details?.code === "string" ? details.code : "", message, wait);
   }
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new AuthError(0, "network", "Respons server tidak terbaca. Coba lagi.", 0);
+  }
 }
 
 export function fetchAdminSession(signal?: AbortSignal) {

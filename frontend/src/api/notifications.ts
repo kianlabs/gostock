@@ -1,10 +1,10 @@
+// Rekonsiliasi langganan Web Push: izin browser, service worker, dan server
+// harus sepakat. Izin hanya diminta dari tindakan eksplisit pengguna
+// (enableNotifications); rekonsiliasi saat aplikasi dibuka tidak pernah
+// meminta izin dan hanya menyinkronkan langganan yang sudah ada atau yang
+// memang pernah diaktifkan di perangkat ini.
 import { getDeviceId } from "../lib/device-id.ts";
-import { inventoryRequest } from "./inventory.ts";
-
-// Modul notifikasi Web Push: izin hanya diminta dari tindakan eksplisit
-// pengguna (enableNotifications). Rekonsiliasi saat aplikasi dibuka tidak
-// pernah meminta izin dan hanya menyinkronkan langganan yang sudah ada atau
-// yang memang pernah diaktifkan di perangkat ini.
+import { apiRequest } from "./inventory.ts";
 
 export type NotificationSupport = "supported" | "unsupported" | "ios-install-required";
 export type NotificationIntent = "enabled" | "disabled" | "unknown";
@@ -107,10 +107,6 @@ function writeIntent(intent: NotificationIntent) {
   }
 }
 
-export function notificationOrderPath(orderId: number): string {
-  return `/#/pesanan/${orderId}`;
-}
-
 // Hanya jalur detail pesanan internal yang boleh dibuka dari notifikasi.
 export function resolveNotificationPath(value: unknown): string {
   return typeof value === "string" && /^\/#\/pesanan\/[1-9]\d*$/.test(value)
@@ -184,7 +180,7 @@ async function existingRegistration(): Promise<ServiceWorkerRegistration | undef
 }
 
 async function fetchVapidPublicKey(): Promise<string> {
-  const config = await inventoryRequest<{ vapid_public_key?: unknown }>(
+  const config = await apiRequest<{ vapid_public_key?: unknown }>(
     "/api/notifications/config",
     { cache: "no-store" },
     15_000,
@@ -196,7 +192,7 @@ async function fetchVapidPublicKey(): Promise<string> {
 }
 
 async function saveSubscription(subscription: PushSubscription): Promise<void> {
-  const result = await inventoryRequest<{ enabled?: unknown }>("/api/notifications/subscriptions", {
+  const result = await apiRequest<{ enabled?: unknown }>("/api/notifications/subscriptions", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(serializeSubscription(subscription, getDeviceId())),
@@ -207,7 +203,7 @@ async function saveSubscription(subscription: PushSubscription): Promise<void> {
 }
 
 async function disableOnServer(): Promise<void> {
-  const result = await inventoryRequest<{ enabled?: unknown }>("/api/notifications/subscriptions/disable", {
+  const result = await apiRequest<{ enabled?: unknown }>("/api/notifications/subscriptions/disable", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ device_id: getDeviceId() }),

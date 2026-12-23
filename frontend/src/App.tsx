@@ -1,3 +1,4 @@
+// Routing hash katalog stok; layar pesanan/pelanggan ada di workspace-app.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchProducts, productsQueryKey } from "@/api/products";
@@ -67,10 +68,11 @@ function App() {
     />;
   }
 
+  const refetchNotice = catalog.isError && catalog.data ? "Daftar stok gagal diperbarui. Menampilkan data terakhir." : undefined;
   let status: CatalogStatus | undefined;
-  if (catalog.isPending || (catalog.isError && catalog.isFetching)) {
+  if (catalog.isPending || (catalog.isError && !catalog.data && catalog.isFetching)) {
     status = { kind: "loading" };
-  } else if (catalog.isError) {
+  } else if (catalog.isError && !catalog.data) {
     status = {
       kind: "error",
       message: "Daftar stok gagal dimuat.",
@@ -140,7 +142,7 @@ function App() {
         search={{ value: route.modelSearch, onChange: setSearch }}
         status={status}
         addModelLink={linkTo({ kind: "create", modelSearch: route.modelSearch })}
-        notice={notice}
+        notice={notice ?? refetchNotice}
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
       />
@@ -230,7 +232,7 @@ function App() {
         motifLink={(motifId) => linkTo({ ...route, kind: "detail", view: undefined, motifId })}
         navigation={navigation}
         enterFrom={enterFrom}
-        notice={notice}
+        notice={notice ?? refetchNotice}
         onManageModel={product ? () => openDialog("manage") : undefined}
         onFirstStock={() => addFirstStock(route.productId)}
         onAddMotif={product ? () => openDialog("add-motif") : undefined}
@@ -274,7 +276,7 @@ function App() {
       status={status ?? (detail ? undefined : { kind: "empty", message: "Motif tidak ditemukan." })}
       enterFrom={enterFrom}
       backLink={linkTo(parent, true)}
-      notice={notice}
+      notice={notice ?? refetchNotice}
       onStockHistory={motif ? () => navigate({ ...detailRoute, view: "history" }) : undefined}
       onAdjustStock={motif?.variants.length ? (mode) => openStock(motif.id, 0, mode) : undefined}
       onRestock={motif?.variants.length ? () => navigate({ ...galleryRoute, view: "restock" }) : undefined}

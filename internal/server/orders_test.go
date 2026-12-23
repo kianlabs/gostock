@@ -15,6 +15,7 @@ import (
 	"github.com/kianlabs/gostock/internal/customers"
 	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/inventory"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -252,6 +253,38 @@ func competeForLastUnit(t *testing.T, f, other inventoryFixture) {
 	f.count("SELECT COUNT(*) FROM stock_movements WHERE order_id IS NOT NULL", 1)
 }
 
+func TestMVPOrderConcurrentSameIdempotencyKey(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
+	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
+	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	result := make(chan int, 2)
+	var group sync.WaitGroup
+	for range 2 {
+		group.Go(func() {
+			<-start
+			result <- sendInventoryRequest(f.router, http.MethodPost, "/api/orders", "application/json", "same-key-concurrent", bytes.NewReader(encoded)).Code
+		})
+	}
+	close(start)
+	group.Wait()
+	close(result)
+	for status := range result {
+		if status != http.StatusCreated {
+			t.Fatalf("status concurrent same-key = %d, seharusnya 201", status)
+		}
+	}
+	assertMVPStock(t, f, model, 3, 2)
+	f.count("SELECT COUNT(*) FROM orders", 1)
+	f.count("SELECT COUNT(*) FROM notification_outbox WHERE event_type='order_created'", 1)
+}
+
 func TestMVPOrderAddPaidItemsAndCompleteOnlyTheRecordedQuantity(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
@@ -482,7 +515,7 @@ func TestOrderSameSecondEdits(t *testing.T) {
 	model := f.createModel()
 	v := f.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
 	c := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
-	repo := orders.New(f.db)
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	now := time.Date(2026, 12, 20, 14, 59, 42, 0, orders.WIB)
 	order, err := repo.Create(t.Context(), mvpOrderInput(c.ID, orders.OrderSelection{VariantID: v.ID, Quantity: 2}), database.Operation{}, now)
 	if err != nil {
