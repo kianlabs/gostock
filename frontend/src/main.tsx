@@ -12,8 +12,8 @@ import "./index.css";
 
 installOverlayBackListener();
 guardDraftNavigation();
-// Registrasi tidak meminta izin notifikasi; izin hanya dari tombol di menu
-// Administrator. Kegagalan registrasi tidak boleh menghalangi aplikasi.
+// Registrasi tidak meminta izin notifikasi; izin hanya dari lonceng di
+// header. Kegagalan registrasi tidak boleh menghalangi aplikasi.
 void registerServiceWorker().catch(() => undefined);
 const queryClient = new QueryClient({
   defaultOptions: {
