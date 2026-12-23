@@ -57,6 +57,9 @@ func Connect(ctx context.Context, path, mode string, wal bool) (*sql.DB, error) 
 	}
 	if wal {
 		options.Add("_pragma", "journal_mode(WAL)")
+		// FULL: transaksi yang sudah diakui sukses tidak hilang saat listrik
+		// mati mendadak. Di A5 commit terukur beberapa ms, masih aman.
+		options.Add("_pragma", "synchronous(FULL)")
 	}
 	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
