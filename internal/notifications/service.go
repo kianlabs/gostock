@@ -38,6 +38,8 @@ const (
 	stalePendingAge  = time.Hour
 	retentionAge     = 30 * 24 * time.Hour
 	registrationBody = 4096
+	// Batas longgar untuk perangkat owner+Mama; mencegah fanout tak terkendali.
+	maxActiveSubscriptions = 20
 )
 
 // retryBackoff adalah jeda setelah percobaan ke-1..ke-5 gagal; percobaan
@@ -122,6 +124,14 @@ func (s *Service) UpsertSubscription(ctx context.Context, subscription Subscript
 	deviceID := strings.ToLower(subscription.DeviceID)
 	now := s.now().Unix()
 	return database.Transact(ctx, s.db, func(tx *sql.Tx) error {
+		var active int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions
+			WHERE enabled=1 AND device_id<>?`, deviceID).Scan(&active); err != nil {
+			return fmt.Errorf("hitung langganan aktif: %w", err)
+		}
+		if active >= maxActiveSubscriptions {
+			return httpapi.InputError("Terlalu banyak perangkat notifikasi aktif.")
+		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM push_subscriptions WHERE endpoint=? AND device_id<>?",
 			endpoint, deviceID); err != nil {

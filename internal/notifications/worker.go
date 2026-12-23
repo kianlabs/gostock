@@ -223,6 +223,10 @@ func (s *Service) expireStalePending(ctx context.Context, cutoff time.Time) erro
 // tidak disentuh.
 func (s *Service) cleanupRetention(ctx context.Context) error {
 	cutoff := s.now().Add(-retentionAge).Unix()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions
+		WHERE enabled=0 AND updated_at<?`, cutoff); err != nil {
+		return fmt.Errorf("bersihkan langganan nonaktif lama: %w", err)
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM notification_outbox
 		WHERE created_at<? AND id NOT IN
 			(SELECT outbox_id FROM notification_deliveries WHERE status='pending')`,
