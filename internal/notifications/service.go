@@ -44,8 +44,9 @@ const (
 	// tepat 90 hari masih dipertahankan (lihat cleanupRetention).
 	disabledSubscriptionRetentionAge = 90 * 24 * time.Hour
 	// Batas perangkat owner+Mama; mencegah fanout tak terkendali.
-	// Perpanjangan perangkat yang sudah aktif tidak dihitung sebagai
-	// perangkat baru, jadi tetap lolos saat batas penuh.
+	// Perpanjangan perangkat yang sudah aktif dan pemindahan endpoint
+	// aktif ke device_id baru tidak menambah jumlah aktif, jadi tetap
+	// lolos saat batas penuh (termasuk data lama yang sudah melewatinya).
 	maxActiveSubscriptions = 10
 )
 
@@ -131,12 +132,24 @@ func (s *Service) UpsertSubscription(ctx context.Context, subscription Subscript
 	deviceID := strings.ToLower(subscription.DeviceID)
 	now := s.now().Unix()
 	return database.Transact(ctx, s.db, func(tx *sql.Tx) error {
-		var active int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions
-			WHERE enabled=1 AND device_id<>?`, deviceID).Scan(&active); err != nil {
+		// Cek batas di transaksi yang sama sebelum endpoint lama dihapus:
+		// tolak hanya pendaftaran yang benar-benar menambah langganan
+		// aktif melewati batas. Perpanjangan perangkat yang sudah aktif
+		// dan pemindahan endpoint milik baris aktif lain (mis. pasang
+		// ulang aplikasi sehingga device_id berganti) jumlah aktifnya
+		// tetap, jadi tidak boleh terkunci batas, termasuk bila data
+		// lama sudah melewati batas.
+		var active, selfActive, endpointActiveOther int
+		if err := tx.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1),
+			EXISTS(SELECT 1 FROM push_subscriptions
+				WHERE device_id=? AND enabled=1),
+			EXISTS(SELECT 1 FROM push_subscriptions
+				WHERE endpoint=? AND device_id<>? AND enabled=1)`,
+			deviceID, endpoint, deviceID).Scan(&active, &selfActive, &endpointActiveOther); err != nil {
 			return fmt.Errorf("hitung langganan aktif: %w", err)
 		}
-		if active >= maxActiveSubscriptions {
+		if active >= maxActiveSubscriptions && selfActive == 0 && endpointActiveOther == 0 {
 			return httpapi.InputError("Terlalu banyak perangkat notifikasi aktif.")
 		}
 		if _, err := tx.ExecContext(ctx,

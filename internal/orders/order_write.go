@@ -155,9 +155,12 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 }
 
 // Change satu transaksi untuk semua aksi pesanan:
-// pay: unpaid->paid | prepare: keep->prepared | complete: prepared+paid->completed
+// pay: unpaid->paid, termasuk completed yang belum lunas.
+// prepare: keep->prepared | complete: prepared+paid->completed
 // cancel: keep/prepared->cancelled (lunas wajib konfirmasi refund)
-// add_items/reduce_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
+// add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
+// reduce_item: hanya keep/prepared yang belum lunas.
+// add_items dan reduce_item mengembalikan prepared menjadi keep.
 // Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
 func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
