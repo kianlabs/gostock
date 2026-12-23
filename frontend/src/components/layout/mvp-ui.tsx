@@ -76,3 +76,11 @@ export function ActionBar({ children, className }: { children: ReactNode; classN
     {children}
   </div></div>;
 }
+
+// Refetch gagal tapi data lama masih ada: tampilkan banner, jangan sembunyikan data.
+export function RefetchErrorBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-search bg-destructive/10 px-3 py-2 text-sm text-destructive">
+    <span>{message} Menampilkan data terakhir.</span>
+    <Button type="button" variant="secondary" className="h-11 shrink-0 rounded-full px-4" onClick={onRetry}>Coba lagi</Button>
+  </div>;
+}
