@@ -86,12 +86,14 @@ func TestStaticCacheAndManifestMIME(t *testing.T) {
 	f := newInventoryFixture(t)
 	dir := t.TempDir()
 	for name, content := range map[string]string{
-		"index.html":               "<html></html>",
-		"manifest.webmanifest":     "{}",
-		"favicon.svg":              "<svg/>",
-		"assets/index-AbCd1234.js": "x",
-		"assets/plain.js":          "x",
-		"catalog/poster.jpg":       "x",
+		"index.html":                      "<html></html>",
+		"manifest.webmanifest":            "{}",
+		"favicon-v2.svg":                  "<svg/>",
+		"assets/index-AbCd1234.js":        "x",
+		"assets/apple-touch-icon-v2.png":  "x",
+		"assets/icon-maskable-512-v2.png": "x",
+		"assets/plain.js":                 "x",
+		"catalog/poster.jpg":              "x",
 	} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -109,7 +111,9 @@ func TestStaticCacheAndManifestMIME(t *testing.T) {
 		{"/assets/index-AbCd1234.js", "public, max-age=31536000, immutable", "text/javascript; charset=utf-8"},
 		{"/assets/plain.js", "no-cache", "text/javascript; charset=utf-8"},
 		{"/manifest.webmanifest", "no-cache", "application/manifest+json; charset=utf-8"},
-		{"/favicon.svg", "no-cache", "image/svg+xml"},
+		{"/favicon-v2.svg", "no-cache", "image/svg+xml"},
+		{"/assets/apple-touch-icon-v2.png", "no-cache", "image/png"},
+		{"/assets/icon-maskable-512-v2.png", "no-cache", "image/png"},
 	} {
 		response := sendInventoryRequest(router, http.MethodGet, test.path, "", "", nil)
 		requireInventoryStatus(t, response, http.StatusOK)

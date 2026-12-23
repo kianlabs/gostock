@@ -2,8 +2,8 @@
 // tidak ada cache: data terautentikasi tidak pernah disimpan di perangkat
 // oleh service worker, dan aplikasi selalu membaca data terbaru dari server.
 
-const ICON_URL = "/assets/icon-192.png";
-const BADGE_URL = "/assets/badge-96.png";
+const ICON_URL = "/assets/icon-192-v2.png";
+const BADGE_URL = "/assets/badge-96-v2.png";
 const FALLBACK_PATH = "/#/pesanan";
 
 // Hanya jalur detail pesanan internal yang boleh dibuka dari notifikasi,

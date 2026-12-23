@@ -60,8 +60,8 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier ...*n
 			catalog := staticDirHandler(filepath.Join(frontend[0], "catalog"), false, "private, no-store")
 			router.GET("/catalog/*filepath", catalog)
 			router.HEAD("/catalog/*filepath", catalog)
-			router.GET("/favicon.svg", staticFileHandler(filepath.Join(frontend[0], "favicon.svg"), "image/svg+xml"))
-			router.HEAD("/favicon.svg", staticFileHandler(filepath.Join(frontend[0], "favicon.svg"), "image/svg+xml"))
+			router.GET("/favicon-v2.svg", staticFileHandler(filepath.Join(frontend[0], "favicon-v2.svg"), "image/svg+xml"))
+			router.HEAD("/favicon-v2.svg", staticFileHandler(filepath.Join(frontend[0], "favicon-v2.svg"), "image/svg+xml"))
 			router.GET("/manifest.webmanifest", staticFileHandler(filepath.Join(frontend[0], "manifest.webmanifest"), "application/manifest+json; charset=utf-8"))
 			router.HEAD("/manifest.webmanifest", staticFileHandler(filepath.Join(frontend[0], "manifest.webmanifest"), "application/manifest+json; charset=utf-8"))
 		}
@@ -117,7 +117,7 @@ var staticContentTypes = map[string]string{
 	".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
-var hashedAssetName = regexp.MustCompile(`-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+var hashedAssetName = regexp.MustCompile(`-[A-Za-z0-9_]{8,}\.[A-Za-z0-9]+$`)
 
 func staticFileHandler(file, contentType string) gin.HandlerFunc {
 	return func(c *gin.Context) {
