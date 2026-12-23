@@ -30,7 +30,12 @@ func newRouter(db *sql.DB, frontend ...string) *gin.Engine {
 func testFrontendDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>GoStock</title>"), 0o600); err != nil {
+	for _, name := range []string{"index.html", "sw.js", "manifest.webmanifest", "favicon-v2.svg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return dir

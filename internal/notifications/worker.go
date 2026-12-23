@@ -164,7 +164,7 @@ func (s *Service) deliver(ctx context.Context, delivery dueDelivery) {
 		// tertundanya. Frontend mendaftarkan ulang bila pengguna membuka
 		// aplikasi dan izin masih diberikan.
 		if _, err := s.db.ExecContext(ctx,
-			"DELETE FROM push_subscriptions WHERE id=? AND endpoint=?", delivery.subscriptionID, current.Endpoint); err != nil {
+			"DELETE FROM push_subscriptions WHERE id=? AND endpoint=? AND p256dh=? AND auth=?", delivery.subscriptionID, current.Endpoint, current.P256dh, current.Auth); err != nil {
 			log.Printf("notifikasi: hapus langganan mati gagal: %v", err)
 		}
 	case errors.Is(sendErr, errPermanentSend):

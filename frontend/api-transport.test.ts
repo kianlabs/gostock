@@ -49,3 +49,9 @@ test("authRequest error membawa status, code, dan retry_after", async () => {
   await assert.rejects(fetchAdminSession(), (error: unknown) =>
     error instanceof AuthError && error.status === 429 && error.code === "locked" && error.retryAfter === 60);
 });
+
+test("sukses non-JSON jadi error terbaca, bukan SyntaxError mentah", async () => {
+  stubFetch(async () => new Response("<html>proxy</html>", { status: 200 }));
+  await assert.rejects(apiRequest("/api/orders"), (error: unknown) =>
+    error instanceof InventoryRequestError && error.status === 0);
+});

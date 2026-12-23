@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { apiRequest } from "@/api/inventory";
+import { apiRequest, InventoryRequestError, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,11 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
       await client.invalidateQueries({ queryKey: productsQueryKey });
       onArchived();
     },
+    onError: async (error) => {
+      if (isInventoryConflict(error) || (error instanceof InventoryRequestError && error.status === 404)) {
+        await client.invalidateQueries({ queryKey: productsQueryKey });
+      }
+    },
     onSettled: () => { submitting.current = false; },
   });
 
@@ -51,11 +56,11 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
         {kind === "produk" ? "Semua motif harus sudah diarsipkan." : "Stok fisik harus nol. Riwayat stok akan tetap tersimpan."}
       </p>
       <PendingNotice pending={archive.isPending} label={`Mengarsipkan ${kind}…`} className="mt-3" />
-      {archive.error && <p role="alert" className="mt-3 text-sm text-destructive">{archive.error.message}</p>}
+      {archive.error && <p role="alert" className="mt-3 text-sm text-destructive">{isUncertainMutationError(archive.error) ? "Hasil pengarsipan belum terkonfirmasi. Coba lagi untuk memeriksa." : archive.error.message}</p>}
       <div className="mt-5 grid grid-cols-2 gap-2">
         <Button variant="secondary" className="h-11 rounded-full" disabled={archive.isPending} onClick={onClose}>Batal</Button>
         <Button variant="destructive" className="h-11 rounded-full" disabled={archive.isPending} onClick={submit}>
-          {archive.isPending ? "Mengarsipkan…" : "Arsipkan"}
+          {archive.isPending ? "Mengarsipkan…" : isUncertainMutationError(archive.error) ? "Coba lagi" : "Arsipkan"}
         </Button>
       </div>
     </> : <div className="mt-5 grid gap-2">

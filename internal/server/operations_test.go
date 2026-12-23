@@ -24,7 +24,7 @@ func TestDBAwareHealthAndSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := SecurityHeaders(healthHandler(db), false)
+	handler := SecurityHeaders(healthHandler(db, nil), false)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if w.Code != http.StatusServiceUnavailable {

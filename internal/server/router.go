@@ -30,9 +30,13 @@ func New(db *sql.DB, frontend string, auth *auth.Admin, notifier *notifications.
 	if notifier == nil {
 		panic("server requires notification service")
 	}
-	index := filepath.Join(frontend, "index.html")
-	if info, err := os.Stat(index); err != nil || !info.Mode().IsRegular() {
-		panic("server requires built frontend index.html")
+	for _, name := range []string{"index.html", "sw.js", "manifest.webmanifest", "favicon-v2.svg"} {
+		if info, err := os.Stat(filepath.Join(frontend, name)); err != nil || !info.Mode().IsRegular() {
+			panic("server requires built frontend " + name)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(frontend, "assets")); err != nil || !info.IsDir() {
+		panic("server requires built frontend assets")
 	}
 	return buildRouter(db, auth, []string{frontend}, notifier)
 }
@@ -74,7 +78,7 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *noti
 		}
 	}
 	router.GET("/", home)
-	router.GET("/health", gin.WrapF(healthHandler(db)))
+	router.GET("/health", gin.WrapF(healthHandler(db, frontend)))
 
 	if notifier == nil {
 		panic("server requires notification service")
@@ -105,7 +109,7 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *noti
 	router.RedirectFixedPath = false
 
 	router.HEAD("/", home)
-	router.HEAD("/health", gin.WrapF(healthHandler(db)))
+	router.HEAD("/health", gin.WrapF(healthHandler(db, frontend)))
 
 	return router
 }

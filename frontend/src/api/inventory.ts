@@ -48,7 +48,11 @@ export async function apiRequest<T = void>(path: string, init?: RequestInit, tim
     throw new InventoryRequestError(response.status, message);
   }
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new InventoryRequestError(0, "Respons server tidak terbaca. Coba lagi.");
+  }
 }
 
 export function deleteCatalogEntry(path: string, confirmation: {

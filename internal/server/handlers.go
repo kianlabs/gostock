@@ -5,14 +5,22 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 )
 
-func healthHandler(db *sql.DB) http.HandlerFunc {
+func healthHandler(db *sql.DB, frontend []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
+		if len(frontend) > 0 {
+			if info, err := os.Stat(filepath.Join(frontend[0], "index.html")); err != nil || !info.Mode().IsRegular() {
+				http.Error(w, "Frontend belum tersedia.", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		var ready bool
 		err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='products')").Scan(&ready)
 		if err != nil || !ready {

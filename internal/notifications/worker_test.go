@@ -134,10 +134,6 @@ func TestWorkerGoneKeepsRenewedEndpoint(t *testing.T) {
 		}
 		return http.StatusGone, 0, nil
 	}}
-	var db interface {
-		QueryRow(string, ...any) interface{ Scan(...any) error }
-	}
-	_ = db
 	service, sqlDB := newTestService(t, sender)
 	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/lama")
 	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
