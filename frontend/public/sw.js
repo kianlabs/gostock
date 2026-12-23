@@ -32,7 +32,9 @@ self.addEventListener("push", (event) => {
   const title = typeof payload.title === "string" && payload.title.trim()
     ? payload.title.trim()
     : "GoStock";
-  const body = typeof payload.body === "string" && payload.body.trim()
+  // Body string kosong memang disengaja (pesanan masuk hanya satu kalimat
+  // judul); fallback hanya untuk payload rusak/tanpa body.
+  const body = typeof payload.body === "string"
     ? payload.body.trim()
     : "Ada pembaruan pesanan.";
   const path = resolveNotificationPath(payload.url);

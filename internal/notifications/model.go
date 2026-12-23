@@ -27,9 +27,8 @@ type Event struct {
 	// Nilai tidak valid dinormalisasi menjadi kosong dan tidak mengecualikan
 	// perangkat mana pun.
 	SourceDeviceID string
-	// Paid menandai pesanan yang dibuat dalam keadaan sudah lunas, agar isi
-	// notifikasi pesanan baru menyebutkannya tanpa peristiwa pembayaran
-	// terpisah.
+	// Paid menandai pesanan yang dibuat dalam keadaan sudah lunas, agar tidak
+	// ada peristiwa pembayaran terpisah untuk pesanan yang sama.
 	Paid bool
 	// TotalAmount adalah total tagihan (subtotal + ongkir) untuk peristiwa
 	// pembayaran/pembatalan. Nol berarti dibaca dari baris pesanan.
@@ -79,11 +78,10 @@ func buildPayload(event Event) Payload {
 	}
 	switch event.Type {
 	case OrderCreated:
-		payload.Title = "Pesanan baru"
-		payload.Body = customer + ": " + summary
-		if event.Paid {
-			payload.Body += " · sudah lunas"
-		}
+		// Keputusan pemilik: pesanan masuk hanya satu kalimat ini, tanpa
+		// nama barang, total pcs, atau keterangan lunas.
+		payload.Title = "Pesanan masuk atas nama " + customer
+		payload.Body = ""
 	case OrderItemsAdded:
 		payload.Title = "Barang ditambahkan"
 		payload.Body = customer + ": +" + summary
