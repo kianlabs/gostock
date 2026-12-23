@@ -20,6 +20,7 @@ import (
 	"github.com/kianlabs/gostock/internal/auth"
 	"github.com/kianlabs/gostock/internal/backup"
 	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/server"
 )
 
@@ -129,8 +130,32 @@ func runServer(ctx context.Context, dataDir string) error {
 	if err != nil {
 		return err
 	}
+	// Kunci VAPID persisten di direktori data (0600, di luar Git dan terpisah
+	// dari cadangan basis data). Bila berkas hilang, kunci baru dibuat dan
+	// langganan lama tidak valid; rekonsiliasi frontend mendaftarkan ulang.
+	vapidKeys, err := notifications.LoadOrCreateKeys(dataDir)
+	if err != nil {
+		return err
+	}
+	notificationService := notifications.NewService(db, vapidKeys,
+		os.Getenv("GOSTOCK_VAPID_SUBJECT"), nil)
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		_ = notificationService.RunWorker(workerCtx)
+	}()
 	log.Printf("GoStock mendengarkan di %s", settings.addr)
-	return serve(ctx, settings, server.New(db, settings.frontendDir, admin))
+	serveErr := serve(ctx, settings, server.New(db, settings.frontendDir, admin, notificationService))
+	// Worker berhenti dan pengiriman yang sedang berjalan diselesaikan
+	// terbatas sebelum basis data ditutup oleh defer di atas.
+	stopWorker()
+	select {
+	case <-workerDone:
+	case <-time.After(15 * time.Second):
+		log.Printf("worker notifikasi tidak berhenti dalam 15 detik")
+	}
+	return serveErr
 }
 
 func runCommand(ctx context.Context, args []string, input io.Reader) error {

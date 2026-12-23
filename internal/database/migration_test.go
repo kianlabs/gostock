@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
+func TestMigrationFromV6PreservesExistingMotifNames(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +28,11 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := Migrate(db); err != nil {
-		t.Fatalf("migrate v6->v7: %v", err)
+		t.Fatalf("Migrasi dari versi 6 gagal: %v", err)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
-		t.Fatalf("schema version = %d, %v; want 7", version, err)
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("Versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 	// Migrasi mempertahankan nama lama.
 	var name1, name2 string
@@ -49,5 +49,68 @@ func TestMigrationV6ToV7PreservesExistingMotifNames(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT last_number FROM product_motif_sequences WHERE product_id=2").Scan(&seq2); err != nil || seq2 != 2 {
 		t.Fatalf("seq2 = %d, %v; want 2", seq2, err)
+	}
+}
+
+func TestMigrationV7ToV8PreservesDataAndAddsNotifications(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 7; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 7"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO products(id,name,price) VALUES (1,'Virra',70000);
+		INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
+			VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,9999999999,100,9999999999,100);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrasi v7 ke v8 gagal: %v", err)
+	}
+	var version, orders int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
+		t.Fatalf("versi skema = %d, %v; seharusnya 8", version, err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM orders").Scan(&orders); err != nil || orders != 1 {
+		t.Fatalf("data pesanan hilang saat migrasi: %d, %v", orders, err)
+	}
+	for _, table := range []string{"push_subscriptions", "notification_outbox", "notification_deliveries"} {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", table).Scan(&exists); err != nil || !exists {
+			t.Fatalf("tabel %s tidak ada setelah migrasi v8", table)
+		}
+	}
+	// Keunikan pengiriman per (outbox, langganan) ditegakkan skema.
+	if _, err := db.Exec(`INSERT INTO push_subscriptions(id,device_id,endpoint,p256dh,auth,created_at,updated_at)
+			VALUES (1,'11111111-1111-4111-8111-111111111111','https://fcm.googleapis.com/a','k','a',100,100);
+		INSERT INTO notification_outbox(id,order_id,event_type,payload,created_at)
+			VALUES (1,1,'order_created','{}',100);
+		INSERT INTO notification_deliveries(outbox_id,subscription_id,next_retry_at,created_at,updated_at)
+			VALUES (1,1,100,100,100);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO notification_deliveries(outbox_id,subscription_id,next_retry_at,created_at,updated_at)
+		VALUES (1,1,100,100,100)`); err == nil {
+		t.Fatal("pengiriman ganda untuk outbox+langganan yang sama diterima")
+	}
+	// Menghapus langganan membersihkan pengirimannya (cascade).
+	if _, err := db.Exec("DELETE FROM push_subscriptions WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	var deliveries int
+	if err := db.QueryRow("SELECT COUNT(*) FROM notification_deliveries").Scan(&deliveries); err != nil || deliveries != 0 {
+		t.Fatalf("pengiriman tidak ikut terhapus: %d, %v", deliveries, err)
 	}
 }

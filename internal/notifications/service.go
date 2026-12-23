@@ -1,0 +1,338 @@
+// Package notifications mengelola langganan Web Push, outbox peristiwa
+// pesanan, dan worker pengiriman.
+//
+// Batas kepercayaan: semua perangkat masuk dengan PIN bersama yang sama,
+// jadi device_id bukan identitas yang terbukti. Nilai itu hanya dipakai
+// untuk (a) mengecualikan perangkat sumber dari siaran peristiwa yang ia
+// buat sendiri, dan hanya bila cocok dengan langganan terdaftar, dan
+// (b) mengaktifkan/menonaktifkan langganan perangkat itu sendiri. Siapa pun
+// yang memegang PIN dan mengetahui device_id perangkat lain dapat
+// menonaktifkan notifikasinya atau menekan siaran ke perangkat itu; itu
+// batas yang diterima dari model PIN bersama, bukan celah baru.
+package notifications
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/SherClockHolmes/webpush-go"
+	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/httpapi"
+)
+
+const (
+	defaultSubject   = "https://stok.kianlabs.my.id"
+	workerInterval   = 10 * time.Second
+	workerBatchSize  = 20
+	maxAttempts      = 6
+	stalePendingAge  = time.Hour
+	retentionAge     = 30 * 24 * time.Hour
+	registrationBody = 4096
+)
+
+// retryBackoff adalah jeda setelah percobaan ke-1..ke-5 gagal; percobaan
+// ke-6 yang gagal menandai pengiriman gagal permanen.
+var retryBackoff = [...]time.Duration{
+	time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour,
+}
+
+type Service struct {
+	db      *sql.DB
+	keys    Keys
+	subject string
+	sender  Sender
+	now     func() time.Time
+
+	wake    chan struct{}
+	running atomic.Bool
+
+	limiterMu     sync.Mutex
+	limiterWindow int64
+	limiterCount  int
+	limiterMax    int
+}
+
+// NewService membuat layanan dengan kunci VAPID yang sudah dimuat. Sender nil
+// memakai pengirim Web Push sungguhan. Subject kosong memakai URL production.
+func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
+	if subject == "" {
+		subject = defaultSubject
+	}
+	if sender == nil {
+		sender = newWebPushSender(keys, subject)
+	}
+	return &Service{
+		db: db, keys: keys, subject: subject, sender: sender,
+		now: time.Now, wake: make(chan struct{}, 1), limiterMax: 60,
+	}
+}
+
+// NewEphemeral membuat layanan berkunci sementara untuk tes dan router tanpa
+// direktori data. Langganan yang dibuat terhadap kunci ini tidak bertahan
+// melewati restart proses.
+func NewEphemeral(db *sql.DB) *Service {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	keys := Keys{Public: public, Private: private}
+	if err != nil {
+		// Pembuatan kunci hanya gagal bila sumber acak sistem gagal; dalam
+		// keadaan itu layanan tanpa kunci tetap mencatat outbox dan worker
+		// menandai pengiriman gagal, bukan menjatuhkan server.
+		log.Printf("notifikasi: kunci VAPID sementara gagal dibuat")
+	}
+	return NewService(db, keys, "", nil)
+}
+
+func (s *Service) PublicKey() string { return s.keys.Public }
+
+// Wake meminta worker memeriksa antrean segera setelah commit mutasi
+// pesanan, tanpa menunggu ticker. Aman dipanggil kapan pun.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// UpsertSubscription mendaftarkan atau memperbarui langganan satu perangkat
+// dan mengaktifkannya. Endpoint yang sama dari perangkat lain berpindah
+// kepemilikan ke perangkat ini (baris lama dihapus beserta pengiriman
+// tertundanya); perangkat yang sama dengan endpoint baru adalah perpanjangan
+// langganan dan memperbarui baris yang sama.
+func (s *Service) UpsertSubscription(ctx context.Context, subscription Subscription) error {
+	if !validDeviceID(subscription.DeviceID) {
+		return httpapi.InputError("ID perangkat tidak valid.")
+	}
+	endpoint, err := validateEndpoint(subscription.Endpoint)
+	if err != nil {
+		return err
+	}
+	p256dh, auth, err := validateKeys(subscription.P256dh, subscription.Auth)
+	if err != nil {
+		return err
+	}
+	deviceID := strings.ToLower(subscription.DeviceID)
+	now := s.now().Unix()
+	return database.Transact(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			"DELETE FROM push_subscriptions WHERE endpoint=? AND device_id<>?",
+			endpoint, deviceID); err != nil {
+			return fmt.Errorf("pindahkan kepemilikan langganan: %w", err)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO push_subscriptions
+			(device_id,endpoint,p256dh,auth,enabled,created_at,updated_at)
+			VALUES (?,?,?,?,1,?,?)
+			ON CONFLICT(device_id) DO UPDATE SET
+				endpoint=excluded.endpoint, p256dh=excluded.p256dh,
+				auth=excluded.auth, enabled=1, updated_at=excluded.updated_at`,
+			deviceID, endpoint, p256dh, auth, now, now)
+		if err != nil {
+			return fmt.Errorf("simpan langganan notifikasi: %w", err)
+		}
+		return nil
+	})
+}
+
+// DisableSubscription menonaktifkan langganan perangkat. Idempoten: perangkat
+// yang belum terdaftar tetap dianggap nonaktif.
+func (s *Service) DisableSubscription(ctx context.Context, deviceID string) error {
+	if !validDeviceID(deviceID) {
+		return httpapi.InputError("ID perangkat tidak valid.")
+	}
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE push_subscriptions SET enabled=0, updated_at=? WHERE device_id=?",
+		s.now().Unix(), strings.ToLower(deviceID))
+	if err != nil {
+		return fmt.Errorf("nonaktifkan langganan notifikasi: %w", err)
+	}
+	return nil
+}
+
+// EnqueueTx mencatat peristiwa dan baris pengiriman untuk setiap langganan
+// aktif selain perangkat sumber, di dalam transaksi mutasi pesanan yang
+// sama. Rollback mutasi berarti tidak ada peristiwa; replay idempoten tidak
+// mencapai titik ini karena repository pesanan berhenti di replay.
+//
+// Snapshot payload dibangun dari data transaksi aktual: nama pelanggan dan
+// total dibaca dari baris pesanan, ringkasan barang dari delta yang
+// diberikan pemanggil atau dari order_items saat ini.
+func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now time.Time) error {
+	if !event.Type.IsValid() || event.OrderID <= 0 {
+		return fmt.Errorf("peristiwa notifikasi tidak valid")
+	}
+	var customerName string
+	var subtotal, shippingFee int64
+	err := tx.QueryRowContext(ctx,
+		"SELECT customer_name, subtotal, shipping_fee FROM orders WHERE id=?",
+		event.OrderID).Scan(&customerName, &subtotal, &shippingFee)
+	if err != nil {
+		return fmt.Errorf("baca pesanan untuk notifikasi: %w", err)
+	}
+	if event.CustomerName == "" {
+		event.CustomerName = customerName
+	}
+	if event.TotalAmount == 0 {
+		event.TotalAmount = subtotal + shippingFee
+	}
+	items, err := s.resolveItems(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	event.Items = items
+	payload, err := json.Marshal(buildPayload(event))
+	if err != nil {
+		return fmt.Errorf("susun payload notifikasi: %w", err)
+	}
+	source := normalizeDeviceID(event.SourceDeviceID)
+	var outboxID int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO notification_outbox
+		(order_id,event_type,source_device_id,payload,created_at)
+		VALUES (?,?,?,?,?) RETURNING id`,
+		event.OrderID, string(event.Type), source, string(payload), now.Unix()).Scan(&outboxID)
+	if err != nil {
+		return fmt.Errorf("catat outbox notifikasi: %w", err)
+	}
+	// Pengecualian perangkat sumber hanya berlaku bila device_id cocok
+	// dengan langganan terdaftar; nilai asing tidak mengecualikan siapa pun.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries
+		(outbox_id,subscription_id,status,attempts,next_retry_at,created_at,updated_at)
+		SELECT ?, id, 'pending', 0, ?, ?, ? FROM push_subscriptions
+		WHERE enabled=1 AND device_id<>?`,
+		outboxID, now.Unix(), now.Unix(), now.Unix(), source); err != nil {
+		return fmt.Errorf("catat pengiriman notifikasi: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]ItemDelta, error) {
+	if len(event.Items) == 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT model_name, SUM(quantity)
+			FROM order_items WHERE order_id=? GROUP BY model_name ORDER BY model_name`,
+			event.OrderID)
+		if err != nil {
+			return nil, fmt.Errorf("baca barang pesanan untuk notifikasi: %w", err)
+		}
+		defer rows.Close()
+		var items []ItemDelta
+		for rows.Next() {
+			var item ItemDelta
+			if err := rows.Scan(&item.ModelName, &item.Quantity); err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return items, rows.Err()
+	}
+	items := make([]ItemDelta, len(event.Items))
+	copy(items, event.Items)
+	for i := range items {
+		if items[i].ModelName != "" || items[i].VariantID <= 0 {
+			continue
+		}
+		err := tx.QueryRowContext(ctx, `SELECT p.name FROM variants v
+			JOIN motifs m ON m.id=v.motif_id JOIN products p ON p.id=m.product_id
+			WHERE v.id=?`, items[i].VariantID).Scan(&items[i].ModelName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("baca nama model untuk notifikasi: %w", err)
+		}
+	}
+	return items, nil
+}
+
+// Register memasang endpoint kontrak antar-track. Autentikasi ditangani
+// middleware auth yang melindungi semua /api/*.
+func (s *Service) Register(router *gin.Engine) {
+	group := router.Group("/api/notifications")
+	group.GET("/config", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"vapid_public_key": s.keys.Public})
+	})
+	group.PUT("/subscriptions", s.registerSubscription)
+	group.POST("/subscriptions/disable", s.disableSubscription)
+}
+
+type subscriptionInput struct {
+	DeviceID string `json:"device_id"`
+	Endpoint string `json:"endpoint"`
+	Keys     struct {
+		P256dh string `json:"p256dh"`
+		Auth   string `json:"auth"`
+	} `json:"keys"`
+}
+
+func (s *Service) registerSubscription(c *gin.Context) {
+	if !s.allowRegistration() {
+		c.Header("Retry-After", "60")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Terlalu banyak permintaan notifikasi. Coba lagi nanti."})
+		return
+	}
+	var input subscriptionInput
+	if err := readLimitedJSON(c, &input); err != nil {
+		httpapi.WriteError(c, err)
+		return
+	}
+	err := s.UpsertSubscription(c.Request.Context(), Subscription{
+		DeviceID: input.DeviceID, Endpoint: input.Endpoint,
+		P256dh: input.Keys.P256dh, Auth: input.Keys.Auth,
+	})
+	if err != nil {
+		httpapi.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"enabled": true})
+}
+
+func (s *Service) disableSubscription(c *gin.Context) {
+	if !s.allowRegistration() {
+		c.Header("Retry-After", "60")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Terlalu banyak permintaan notifikasi. Coba lagi nanti."})
+		return
+	}
+	var input struct {
+		DeviceID string `json:"device_id"`
+	}
+	if err := readLimitedJSON(c, &input); err != nil {
+		httpapi.WriteError(c, err)
+		return
+	}
+	if err := s.DisableSubscription(c.Request.Context(), input.DeviceID); err != nil {
+		httpapi.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"enabled": false})
+}
+
+func readLimitedJSON(c *gin.Context, output any) error {
+	if err := httpapi.RequireJSONContentType(c); err != nil {
+		return err
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, registrationBody)
+	return httpapi.DecodeJSON(c.Request.Body, output)
+}
+
+// allowRegistration adalah pembatas laju global sederhana untuk penulisan
+// langganan. Alamat klien di balik tunnel adalah loopback sehingga batas
+// per-IP tidak bermakna; jumlah perangkat toko kecil dan rekonsiliasi
+// frontend jauh di bawah batas ini.
+func (s *Service) allowRegistration() bool {
+	s.limiterMu.Lock()
+	defer s.limiterMu.Unlock()
+	window := s.now().Unix() / 60
+	if window != s.limiterWindow {
+		s.limiterWindow = window
+		s.limiterCount = 0
+	}
+	if s.limiterCount >= s.limiterMax {
+		return false
+	}
+	s.limiterCount++
+	return true
+}

@@ -1,3 +1,4 @@
+import { getDeviceId } from "../lib/device-id.ts";
 import { inventoryRequest } from "./inventory.ts";
 
 export type Delivery = "btc" | "courier" | "direct";
@@ -120,7 +121,9 @@ export function fetchPreparation(channel: string, before: string, pending: boole
 export async function orderWrite(path: string, body: OrderInput | OrderAction, key: string) {
   const receipt = await inventoryRequest<unknown>(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    // ID perangkat yang sama pada retry agar perangkat sumber tetap
+    // dikecualikan dari notifikasi peristiwanya sendiri.
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key, "X-Device-ID": getDeviceId() },
     body: JSON.stringify(body),
   });
   if (!receipt || typeof receipt !== "object" || !("id" in receipt) ||

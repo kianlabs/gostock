@@ -16,17 +16,21 @@ import (
 	"github.com/kianlabs/gostock/internal/customers"
 	"github.com/kianlabs/gostock/internal/dashboard"
 	"github.com/kianlabs/gostock/internal/inventory"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func New(db *sql.DB, frontend string, auth *auth.Admin) http.Handler {
+// New membangun handler production. Layanan notifikasi opsional; tanpa
+// layanan eksplisit dipakai kunci sementara (tes), sedangkan proses utama
+// selalu menyerahkan layanan berkunci persisten.
+func New(db *sql.DB, frontend string, auth *auth.Admin, notifier ...*notifications.Service) http.Handler {
 	if auth == nil {
 		panic("server requires administrator authentication")
 	}
-	return buildRouter(db, auth, frontend)
+	return buildRouter(db, auth, []string{frontend}, notifier...)
 }
 
-func buildRouter(db *sql.DB, auth *auth.Admin, frontend ...string) *gin.Engine {
+func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier ...*notifications.Service) *gin.Engine {
 	router := gin.New()
 	// Alamat loopback tunnel tidak membuktikan identitas klien.
 	if err := router.SetTrustedProxies(nil); err != nil {
@@ -65,9 +69,25 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend ...string) *gin.Engine {
 	router.GET("/", home)
 	router.GET("/health", gin.WrapF(healthHandler(db)))
 
+	var notificationService *notifications.Service
+	if len(notifier) > 0 {
+		notificationService = notifier[0]
+	}
+	if notificationService == nil {
+		notificationService = notifications.NewEphemeral(db)
+	}
 	inventory.Register(router, db)
 	customers.Register(router, db)
-	orders.Register(router, db)
+	orders.Register(router, db, notificationService)
+	notificationService.Register(router)
+	// Service worker frontend disajikan dari akar agar cakupannya "/".
+	if len(frontend) > 0 {
+		if info, err := os.Stat(filepath.Join(frontend[0], "sw.js")); err == nil && info.Mode().IsRegular() {
+			sw := staticFileHandler(filepath.Join(frontend[0], "sw.js"), "text/javascript; charset=utf-8")
+			router.GET("/sw.js", sw)
+			router.HEAD("/sw.js", sw)
+		}
+	}
 	router.GET("/api/dashboard", dashboard.Handler(db))
 
 	router.HandleMethodNotAllowed = true
