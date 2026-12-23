@@ -123,6 +123,32 @@ func TestWorkerGoneSubscriptionCleanup(t *testing.T) {
 	}
 }
 
+func TestWorkerGoneKeepsRenewedEndpoint(t *testing.T) {
+	var service *Service
+	sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
+		// Perangkat memperbarui endpoint saat pengiriman lama masih jalan.
+		if _, err := service.db.Exec(
+			"UPDATE push_subscriptions SET endpoint=? WHERE device_id=?",
+			"https://fcm.googleapis.com/fcm/send/baru", deviceA); err != nil {
+			t.Fatal(err)
+		}
+		return http.StatusGone, 0, nil
+	}}
+	var db interface {
+		QueryRow(string, ...any) interface{ Scan(...any) error }
+	}
+	_ = db
+	service, sqlDB := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/lama")
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countRows(t, sqlDB, "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint LIKE '%/baru'"); got != 1 {
+		t.Fatalf("endpoint baru ikut terhapus oleh 410 endpoint lama")
+	}
+}
+
 func TestWorkerRetryAfterRespected(t *testing.T) {
 	sender := &mockSender{handler: func(Subscription, []byte, int) (int, time.Duration, error) {
 		return http.StatusTooManyRequests, 30 * time.Minute, nil

@@ -29,18 +29,15 @@ func TestBuildPayloadOrderCreatedSatuKalimat(t *testing.T) {
 	tests := []struct {
 		name     string
 		customer string
-		paid     bool
 		want     string
 	}{
-		{"pelanggan terisi", "  Bu Sari  ", false, "Pesanan masuk atas nama Bu Sari"},
-		{"pelanggan kosong", "   ", false, "Pesanan masuk atas nama Pelanggan"},
-		{"sudah lunas tetap satu kalimat", "Bu Sari", true, "Pesanan masuk atas nama Bu Sari"},
+		{"pelanggan terisi", "  Bu Sari  ", "Pesanan masuk atas nama Bu Sari"},
+		{"pelanggan kosong", "   ", "Pesanan masuk atas nama Pelanggan"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			payload := buildPayload(Event{
 				OrderID: 42, Type: OrderCreated, CustomerName: tt.customer,
-				Paid:  tt.paid,
 				Items: []ItemDelta{{ModelName: "Virra", Quantity: 5}},
 			})
 			if payload.Title != tt.want {

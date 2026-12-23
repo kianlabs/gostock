@@ -192,6 +192,8 @@ func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 		return err
 	}
 	defer reference.Close()
+	// :memory: per koneksi; tanpa ini pool bisa membuka database kosong lain.
+	reference.SetMaxOpenConns(1)
 	for _, migration := range database.Migrations[:version] {
 		if _, err := reference.ExecContext(ctx, migration); err != nil {
 			return fmt.Errorf("build schema %03d reference: %w", version, err)

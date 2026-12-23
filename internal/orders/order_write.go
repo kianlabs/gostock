@@ -58,13 +58,11 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 				return err
 			}
 		}
-		// Pesanan yang dibuat sudah lunas cukup satu notifikasi pesanan baru
-		// yang menyebut lunas; peristiwa pembayaran hanya untuk transisi
-		// belum lunas menjadi lunas pada pesanan yang sudah ada.
+		// Pesanan yang langsung lunas cukup notifikasi pesanan masuk;
+		// peristiwa pembayaran hanya untuk pelunasan pesanan lama.
 		if err := r.notifier.EnqueueTx(ctx, tx, notifications.Event{
 			OrderID: int64(receipt.ID), Type: notifications.OrderCreated,
 			Items: selectionDeltas(input.Items), SourceDeviceID: input.SourceDeviceID,
-			Paid: input.PaymentStatus == "paid",
 		}, now); err != nil {
 			return err
 		}
