@@ -107,10 +107,6 @@ function writeIntent(intent: NotificationIntent) {
   }
 }
 
-export function notificationOrderPath(orderId: number): string {
-  return `/#/pesanan/${orderId}`;
-}
-
 // Hanya jalur detail pesanan internal yang boleh dibuka dari notifikasi.
 export function resolveNotificationPath(value: unknown): string {
   return typeof value === "string" && /^\/#\/pesanan\/[1-9]\d*$/.test(value)

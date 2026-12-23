@@ -1,4 +1,4 @@
-import { combineSignals } from "./inventory";
+import { combineSignals } from "./inventory.ts";
 
 export interface AuthSession {
   configured: boolean;
