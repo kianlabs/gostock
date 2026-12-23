@@ -218,15 +218,18 @@ func (s *Service) expireStalePending(ctx context.Context, cutoff time.Time) erro
 	return nil
 }
 
-// cleanupRetention menghapus peristiwa terminal yang lebih tua dari 30 hari
-// beserta baris pengirimannya (cascade). Peristiwa dengan pengiriman pending
-// tidak disentuh.
+// cleanupRetention menghapus langganan yang sudah nonaktif lebih dari
+// 90 hari (tepat 90 hari dipertahankan: updated_at harus lebih tua dari
+// batas) dan peristiwa terminal yang lebih tua dari 30 hari beserta baris
+// pengirimannya (cascade). Peristiwa dengan pengiriman pending tidak
+// disentuh.
 func (s *Service) cleanupRetention(ctx context.Context) error {
-	cutoff := s.now().Add(-retentionAge).Unix()
+	disabledCutoff := s.now().Add(-disabledSubscriptionRetentionAge).Unix()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions
-		WHERE enabled=0 AND updated_at<?`, cutoff); err != nil {
+		WHERE enabled=0 AND updated_at<?`, disabledCutoff); err != nil {
 		return fmt.Errorf("bersihkan langganan nonaktif lama: %w", err)
 	}
+	cutoff := s.now().Add(-retentionAge).Unix()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM notification_outbox
 		WHERE created_at<? AND id NOT IN
 			(SELECT outbox_id FROM notification_deliveries WHERE status='pending')`,

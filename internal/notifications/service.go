@@ -31,15 +31,22 @@ import (
 )
 
 const (
-	defaultSubject   = "https://stok.kianlabs.my.id"
-	workerInterval   = 10 * time.Second
-	workerBatchSize  = 20
-	maxAttempts      = 6
-	stalePendingAge  = time.Hour
+	defaultSubject  = "https://stok.kianlabs.my.id"
+	workerInterval  = 10 * time.Second
+	workerBatchSize = 20
+	maxAttempts     = 6
+	stalePendingAge = time.Hour
+	// retentionAge membatasi peristiwa terminal di outbox; langganan
+	// nonaktif punya masa simpan sendiri yang lebih panjang di bawah.
 	retentionAge     = 30 * 24 * time.Hour
 	registrationBody = 4096
-	// Batas longgar untuk perangkat owner+Mama; mencegah fanout tak terkendali.
-	maxActiveSubscriptions = 20
+	// Langganan nonaktif baru dihapus setelah lewat 90 hari nonaktif;
+	// tepat 90 hari masih dipertahankan (lihat cleanupRetention).
+	disabledSubscriptionRetentionAge = 90 * 24 * time.Hour
+	// Batas perangkat owner+Mama; mencegah fanout tak terkendali.
+	// Perpanjangan perangkat yang sudah aktif tidak dihitung sebagai
+	// perangkat baru, jadi tetap lolos saat batas penuh.
+	maxActiveSubscriptions = 10
 )
 
 // retryBackoff adalah jeda setelah percobaan ke-1..ke-5 gagal; percobaan
