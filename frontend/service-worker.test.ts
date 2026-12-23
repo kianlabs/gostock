@@ -57,8 +57,8 @@ test("service worker menampilkan notifikasi payload dan menolak URL asing", asyn
   const first = waitableEvent({
     data: {
       json: () => ({
-        title: "Pesanan baru",
-        body: "Sari: Gamis 2 pcs",
+        title: "Pesanan masuk atas nama Sari",
+        body: "",
         order_id: 42,
         event_type: "order_created",
         url: "/#/pesanan/42",
@@ -67,8 +67,8 @@ test("service worker menampilkan notifikasi payload dan menolak URL asing", asyn
   });
   push(first.event);
   await first.done();
-  assert.equal(shown[0].title, "Pesanan baru");
-  assert.equal(shown[0].options.body, "Sari: Gamis 2 pcs");
+  assert.equal(shown[0].title, "Pesanan masuk atas nama Sari");
+  assert.equal(shown[0].options.body, "");
   assert.equal(shown[0].options.icon, "/assets/icon-192-v2.png");
   assert.deepEqual(shown[0].options.data, { url: "/#/pesanan/42" });
 
@@ -117,4 +117,14 @@ test("service worker tanpa cache dan tanpa fetch handler", async () => {
   assert.equal(handlers.has("fetch"), false);
   assert.doesNotMatch(source, /caches\./);
   assert.ok(handlers.has("pushsubscriptionchange"));
+});
+
+test("service worker memakai fallback hanya bila body tidak ada", async () => {
+  const { handlers, shown } = await loadServiceWorker();
+  const push = handlers.get("push");
+  assert.ok(push);
+  const rusak = waitableEvent({ data: { json: () => ({ title: "GoStock" }) } });
+  push(rusak.event);
+  await rusak.done();
+  assert.equal(shown[0].options.body, "Ada pembaruan pesanan.");
 });

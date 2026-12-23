@@ -284,7 +284,7 @@ func TestPayloadForEachEventType(t *testing.T) {
 	}
 	defer rows.Close()
 	wantBody := map[string][]string{
-		"order_created":       {"Bu Sari", "Virra", "Nanda", "total 5 pcs"},
+		"order_created":       {},
 		"order_items_added":   {"Bu Sari", "+Virra 1 pcs"},
 		"order_items_reduced": {"Bu Sari", "-Nanda 1 pcs"},
 		"payment_received":    {"Bu Sari", "lunas Rp373.000", "total 5 pcs"},
@@ -303,6 +303,10 @@ func TestPayloadForEachEventType(t *testing.T) {
 		if payload.OrderID != 1 || payload.EventType != eventType ||
 			payload.URL != "/#/pesanan/1" || payload.Title == "" {
 			t.Errorf("payload %s tidak lengkap: %+v", eventType, payload)
+		}
+		if eventType == "order_created" &&
+			(payload.Title != "Pesanan masuk atas nama Bu Sari" || payload.Body != "") {
+			t.Errorf("payload pesanan masuk = %+v, seharusnya satu kalimat tanpa isi", payload)
 		}
 		for _, fragment := range wantBody[eventType] {
 			if !strings.Contains(payload.Body, fragment) {
