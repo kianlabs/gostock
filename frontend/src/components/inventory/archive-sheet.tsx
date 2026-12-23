@@ -25,7 +25,7 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
   const archive = useMutation({
     // Offline: jangan antre diam-diam, gagalkan agar sheet bisa ditutup.
     networkMode: "always",
-    mutationFn: () => apiRequest(path, { method: "DELETE" }),
+    mutationFn: () => apiRequest(path, { method: "DELETE" }, 15_000),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: productsQueryKey });
       onArchived();

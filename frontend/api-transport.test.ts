@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { apiRequest, InventoryRequestError } from "./src/api/inventory.ts";
 import { fetchAdminSession, AuthError } from "./src/api/auth.ts";
@@ -54,4 +55,12 @@ test("sukses non-JSON jadi error terbaca, bukan SyntaxError mentah", async () =>
   stubFetch(async () => new Response("<html>proxy</html>", { status: 200 }));
   await assert.rejects(apiRequest("/api/orders"), (error: unknown) =>
     error instanceof InventoryRequestError && error.status === 0);
+});
+
+test("arsip katalog memakai timeout 15 detik, bukan bawaan 90 detik", () => {
+  const sheet = readFileSync(
+    new URL("./src/components/inventory/archive-sheet.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(sheet, /apiRequest\(path, \{ method: "DELETE" \}, 15_000\)/);
 });

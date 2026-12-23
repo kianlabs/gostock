@@ -193,8 +193,8 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const more = result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
     onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>;
   if (showCustomer) {
-    if (!orders.length) return <CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
-      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} />;
+    if (!orders.length) return <>{refetchBanner}<CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
+      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} /></>;
     const reference = serverNow ?? now;
     const groups = [...(result.data.pages[0]?.groups ?? [])];
     const byKey = new Map<string, Order[]>();

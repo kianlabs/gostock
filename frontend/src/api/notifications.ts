@@ -1,11 +1,10 @@
-// Rekonsiliasi langganan Web Push: izin browser, service worker, dan server harus sepakat.
+// Rekonsiliasi langganan Web Push: izin browser, service worker, dan server
+// harus sepakat. Izin hanya diminta dari tindakan eksplisit pengguna
+// (enableNotifications); rekonsiliasi saat aplikasi dibuka tidak pernah
+// meminta izin dan hanya menyinkronkan langganan yang sudah ada atau yang
+// memang pernah diaktifkan di perangkat ini.
 import { getDeviceId } from "../lib/device-id.ts";
 import { apiRequest } from "./inventory.ts";
-
-// Modul notifikasi Web Push: izin hanya diminta dari tindakan eksplisit
-// pengguna (enableNotifications). Rekonsiliasi saat aplikasi dibuka tidak
-// pernah meminta izin dan hanya menyinkronkan langganan yang sudah ada atau
-// yang memang pernah diaktifkan di perangkat ini.
 
 export type NotificationSupport = "supported" | "unsupported" | "ios-install-required";
 export type NotificationIntent = "enabled" | "disabled" | "unknown";
