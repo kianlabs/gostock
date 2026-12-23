@@ -69,7 +69,7 @@ test("service worker menampilkan notifikasi payload dan menolak URL asing", asyn
   await first.done();
   assert.equal(shown[0].title, "Pesanan baru");
   assert.equal(shown[0].options.body, "Sari: Gamis 2 pcs");
-  assert.equal(shown[0].options.icon, "/assets/icon-192.png");
+  assert.equal(shown[0].options.icon, "/assets/icon-192-v2.png");
   assert.deepEqual(shown[0].options.data, { url: "/#/pesanan/42" });
 
   const foreign = waitableEvent({
