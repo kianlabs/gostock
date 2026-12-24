@@ -6,6 +6,7 @@ import { dashboardKey } from "@/api/dashboard";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
 import { useDraftGuard } from "@/lib/use-draft-guard";
+import { sendBlockedUntilReview } from "@/lib/use-uncertain-mutation";
 
 type Request = { path: string; body: OrderInput | OrderAction; key: string };
 
@@ -47,7 +48,9 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
     } });
   }
   function send(path: string, body: OrderInput | OrderAction) {
-    if (retryOnly || isInventoryConflict(error)) return;
+    // 409 bukan buntu: layar wajib menyediakan Tinjau ulang yang memanggil
+    // reset() lalu memuat data terbaru sebelum kiriman berikutnya.
+    if (sendBlockedUntilReview(error)) return;
     submit({ path, body, key: generateRequestKey() });
   }
   function retry() {

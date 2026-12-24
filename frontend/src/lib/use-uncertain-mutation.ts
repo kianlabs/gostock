@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useRef } from "react";
-import { generateRequestKey, isUncertainMutationError } from "../api/inventory.ts";
+import { useEffect, useRef } from "react";
+import { generateRequestKey, isInventoryConflict, isUncertainMutationError } from "../api/inventory.ts";
 
 export const UNCERTAIN_MESSAGE =
   "Hasil belum terkonfirmasi. Jangan ubah isian atau mencatat ulang; tekan Coba lagi agar permintaan yang sama dikirim ulang.";
@@ -88,3 +88,40 @@ export function useUncertainMutation<TPayload, TResult>(options: {
 }
 
 export type UncertainMutation<TPayload, TResult> = ReturnType<typeof useUncertainMutation<TPayload, TResult>>;
+
+// Snapshot retry hidup di komponen anak (kartu, formulir, panel). Anak
+// melaporkan kuncinya ke induk, lalu induk mengunci tab/filter/rekap yang
+// bisa melepas anak itu sebelum hasil kiriman diketahui. Tanpa ini tombol
+// Coba lagi ikut hilang dan pengguna tergoda mencatat ulang.
+export type UncertainLockReporter = (source: string, locked: boolean) => void;
+
+export function updateUncertainLocks(
+  locks: ReadonlySet<string>, source: string, locked: boolean,
+): ReadonlySet<string> {
+  if (locks.has(source) === locked) return locks;
+  const next = new Set(locks);
+  if (locked) next.add(source);
+  else next.delete(source);
+  return next;
+}
+
+// Laporkan kunci milik sendiri saja, bukan kunci gabungan dari induk,
+// agar tidak saling mengunci selamanya. Lepas laporan saat komponen
+// benar-benar dilepas (mis. keluar layar setelah konfirmasi buang draft)
+// supaya induk tidak terkunci oleh komponen yang sudah tidak ada.
+export function useReportUncertainLock(
+  source: string, locked: boolean, onLockedChange?: UncertainLockReporter,
+) {
+  useEffect(() => {
+    if (!onLockedChange) return;
+    onLockedChange(source, locked);
+    return () => onLockedChange(source, false);
+  }, [source, locked, onLockedChange]);
+}
+
+// Kiriman baru ditahan selama hasil belum pasti (retry payload asli) dan
+// selama konflik 409 belum ditinjau ulang: revisi/total di formulir sudah
+// basi, jadi kiriman berikutnya wajib menunggu reset + data terbaru.
+export function sendBlockedUntilReview(error: unknown): boolean {
+  return isUncertainMutationError(error) || isInventoryConflict(error);
+}

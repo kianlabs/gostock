@@ -14,7 +14,10 @@ import { PaymentEntries } from "@/components/orders/payment-entries";
 import { parseRupiahAmount, paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import {
+  UNCERTAIN_MESSAGE, useReportUncertainLock, useUncertainMutation, type UncertainLockReporter,
+} from "@/lib/use-uncertain-mutation";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useOrderWrite } from "@/components/orders/use-order-write";
 
@@ -38,7 +41,10 @@ function rowAmount(raw: string): number | undefined {
   return parseRupiahAmount(raw);
 }
 
-export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
+export function QuickEntry({ existingOrderId, onLockedChange }: {
+  existingOrderId?: number;
+  onLockedChange?: UncertainLockReporter;
+}) {
   const stores = useQuery({
     queryKey: [...partnerStoresKey, "active"],
     queryFn: ({ signal }) => fetchPartnerStores(false, signal),
@@ -110,6 +116,10 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
     setNavigateTo(id);
   }, dirty, [synergyKey, partnerStoresKey, financeKey]);
   const locked = submit.locked || addStore.locked;
+  // Tab Sinergi dikunci induk selama kiriman/tambah toko belum pasti,
+  // agar formulir ini tidak dilepas dan snapshot retry-nya hilang.
+  useReportUncertainLock("quick-entry", locked, onLockedChange);
+  useDraftGuard(addStore.locked, UNCERTAIN_MESSAGE);
 
   function sendOrder() {
     if (existingOrderId) {
@@ -132,6 +142,14 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
       items: [], synergy_items: synergyItems,
     };
     submit.send("/api/orders", input);
+  }
+
+  // Konflik 409: revisi/total pesanan asal sudah berubah. Reset membuka
+  // kiriman berikutnya dan refetch memuat revisi+total terbaru; isian
+  // formulir dipertahankan untuk ditinjau, tidak dikirim otomatis.
+  function reviewConflict() {
+    submit.reset();
+    if (existingOrderId) void existing.refetch();
   }
 
   const updateRow = (index: number, patch: Partial<Row>) =>
@@ -264,8 +282,19 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
       retryOnly={addStore.retryOnly} onRetry={addStore.retry} />
     <UncertainFeedback error={submit.error} busy={submit.busy}
       retryOnly={submit.retryOnly} onRetry={submit.retry} />
+    {submit.conflict && <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm">
+      <p>
+        {existingOrderId
+          ? "Pesanan asal berubah sejak formulir dibuka. Tekan Tinjau ulang untuk memuat pesanan terbaru, periksa isian dan totalnya, lalu kirim lagi. Isian Anda tidak hilang."
+          : "Data berubah sejak formulir dibuka. Tekan Tinjau ulang, periksa kembali isian dan totalnya, lalu kirim lagi. Isian Anda tidak hilang."}
+      </p>
+      <Button type="button" variant="secondary" className="h-11 justify-self-start rounded-full px-4"
+        onClick={reviewConflict}>
+        Tinjau ulang
+      </Button>
+    </div>}
     <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
-      disabled={!!formError || locked} onClick={sendOrder}>
+      disabled={!!formError || locked || submit.conflict} onClick={sendOrder}>
       {existingOrderId ? "Tambahkan ke pesanan" : "Catat pesanan Sinergi"}
     </Button>
   </div>;

@@ -10,18 +10,21 @@ import { PaymentEntries } from "@/components/orders/payment-entries";
 import { paymentDraftError, parseRupiahAmount, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import {
+  UNCERTAIN_MESSAGE, useReportUncertainLock, useUncertainMutation, type UncertainLockReporter,
+} from "@/lib/use-uncertain-mutation";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 
 const paymentLabels = { paid: "Lunas", unpaid: "Belum lunas", refunded: "Dikembalikan" } as const;
 
-export function SynergyItemCard({ item, selectable, selected, onSelect, disabled }: {
+export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange }: {
   item: SynergyItem;
   selectable?: boolean;
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
   disabled?: boolean;
+  onLockedChange?: UncertainLockReporter;
 }) {
   const [panel, setPanel] = useState<"price" | "cancel" | "return">();
   const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
@@ -45,6 +48,9 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
     },
   });
   useDraftGuard(mutation.locked, UNCERTAIN_MESSAGE);
+  // Laporkan kunci kartu ini saja; prop disabled adalah kunci gabungan
+  // dari induk dan tidak boleh ikut dilaporkan balik.
+  useReportUncertainLock(`item-${item.id}`, mutation.locked, onLockedChange);
   const busy = mutation.locked || !!disabled;
   const act = (action: SynergyItemAction) => mutation.send(action);
   const editable = item.settlement_status === "unsettled"
@@ -58,7 +64,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
 
   return <article className="grid gap-2 rounded-motif bg-card p-3">
     <div className="flex items-start gap-2">
-      {selectable && <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!!selected}
+      {selectable && <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!!selected} disabled={busy}
         aria-label={`Pilih ${item.item_name} untuk potongan massal`}
         onChange={(event) => onSelect?.(event.currentTarget.checked)} />}
       <div className="min-w-0 flex-1">

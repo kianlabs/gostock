@@ -8,7 +8,8 @@ import {
   bulkDeduction, createPartnerStore, createSettlement, synergyItemAction,
 } from "./src/api/synergy.ts";
 import {
-  uncertainRetry, uncertainSend, uncertainSettle, type UncertainState,
+  sendBlockedUntilReview, uncertainRetry, uncertainSend, uncertainSettle,
+  updateUncertainLocks, type UncertainState,
 } from "./src/lib/use-uncertain-mutation.ts";
 
 test("snapshot payload+kunci terkunci saat pending dan retryOnly", () => {
@@ -87,4 +88,72 @@ test("layar terkait memakai mutasi uncertain dan pagination, bukan useMutation m
   assert.ok(settlement.includes("Muat lagi"));
   assert.ok(read("./src/components/synergy/synergy-screen.tsx").includes("Muat lagi"));
   assert.ok(read("./src/components/finance/finance-screen.tsx").includes("Muat lagi"));
+});
+
+test("kunci navigasi gabungan bertahan sampai semua anak uncertain selesai", () => {
+  let locks: ReadonlySet<string> = new Set();
+  locks = updateUncertainLocks(locks, "quick-entry", true);
+  assert.equal(locks.size, 1);
+  // Laporan berulang dari sumber yang sama tidak mengubah state.
+  assert.equal(updateUncertainLocks(locks, "quick-entry", true), locks);
+  locks = updateUncertainLocks(locks, "item-3", true);
+  locks = updateUncertainLocks(locks, "settlement-2", true);
+  // Satu anak selesai belum membuka navigasi selama anak lain uncertain.
+  locks = updateUncertainLocks(locks, "quick-entry", false);
+  assert.deepEqual([...locks].sort(), ["item-3", "settlement-2"]);
+  locks = updateUncertainLocks(locks, "item-3", false);
+  locks = updateUncertainLocks(locks, "settlement-2", false);
+  assert.equal(locks.size, 0);
+  // Melepas kunci yang tidak ada adalah no-op.
+  assert.equal(updateUncertainLocks(locks, "item-3", false), locks);
+});
+
+test("konflik 409 menahan kiriman sampai ditinjau ulang, reset membukanya", () => {
+  assert.equal(sendBlockedUntilReview(new InventoryRequestError(409, "revisi basi")), true);
+  assert.equal(sendBlockedUntilReview(new InventoryRequestError(0, "putus")), true);
+  assert.equal(sendBlockedUntilReview(new InventoryRequestError(500, "server")), true);
+  assert.equal(sendBlockedUntilReview(new InventoryRequestError(400, "tidak valid")), false);
+  // Setelah Tinjau ulang memanggil reset(), error hilang dan kiriman
+  // berikutnya boleh jalan dengan revisi terbaru.
+  assert.equal(sendBlockedUntilReview(undefined), false);
+  assert.equal(sendBlockedUntilReview(null), false);
+});
+
+test("tab, filter, rekap, dan toggle Sinergi terkunci selama anak uncertain", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const screen = read("./src/components/synergy/synergy-screen.tsx");
+  // Kunci gabungan: bulk + toggle milik induk, plus laporan anak.
+  assert.ok(screen.includes("bulk.locked || toggleStore.locked || childLocks.size > 0"));
+  // Tab, filter, bulk, kartu, muat lagi, Lihat rekap, toggle, panel.
+  assert.ok((screen.match(/disabled=\{navigationLocked\}/g) ?? []).length >= 6, screen);
+  assert.ok(screen.includes("selected.size === 0 || navigationLocked"));
+  assert.ok(screen.includes("items.isFetchingNextPage || navigationLocked"));
+  assert.ok(screen.includes("navigationLocked={navigationLocked} onLockedChange={reportLock}"));
+  assert.ok((screen.match(/onLockedChange=\{reportLock\}/g) ?? []).length >= 3);
+  // Daftar dibekukan agar refetch tidak melepas kartu uncertain.
+  assert.ok(screen.includes("enabled: !!view && !navigationLocked"));
+  // Pesan jelas kenapa navigasi terkunci.
+  assert.ok(screen.includes("Tab, filter toko, dan rekap dikunci"));
+
+  const quick = read("./src/components/synergy/quick-entry.tsx");
+  assert.ok(quick.includes('useReportUncertainLock("quick-entry", locked, onLockedChange)'));
+  // Jalan keluar 409: tombol Tinjau ulang = reset + refetch pesanan asal,
+  // tombol kirim mati selama konflik agar tidak jadi klik buntu.
+  assert.ok(quick.includes("submit.conflict"));
+  assert.ok(quick.includes("Tinjau ulang"));
+  assert.ok(quick.includes("submit.reset()"));
+  assert.ok(quick.includes("existing.refetch()"));
+  assert.ok(quick.includes("locked || submit.conflict"));
+
+  const card = read("./src/components/synergy/synergy-item-card.tsx");
+  assert.ok(card.includes("useReportUncertainLock(`item-${item.id}`, mutation.locked, onLockedChange)"));
+
+  const settlement = read("./src/components/synergy/settlement-panel.tsx");
+  assert.ok(settlement.includes("useReportUncertainLock(`settlement-${store.id}`, settle.locked, onLockedChange)"));
+  assert.ok(settlement.includes("enabled: !navigationLocked"));
+  assert.ok(settlement.includes("disabled={navigationLocked} onLockedChange={onLockedChange}"));
+  // Pesan overflow server tampil apa adanya + error halaman riwayat.
+  assert.ok(settlement.includes("previewErrorMessage"));
+  assert.ok(settlement.includes("message: previewErrorMessage"));
+  assert.ok(settlement.includes("history.isFetchNextPageError"));
 });

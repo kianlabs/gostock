@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   bulkDeduction, fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey,
   updatePartnerStore, type SynergyItem, type SynergyView,
@@ -11,7 +11,9 @@ import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import {
+  UNCERTAIN_MESSAGE, updateUncertainLocks, useUncertainMutation, type UncertainLockReporter,
+} from "@/lib/use-uncertain-mutation";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { QuickEntry } from "./quick-entry";
@@ -41,25 +43,6 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     queryKey: [...partnerStoresKey, "all"],
     queryFn: ({ signal }) => fetchPartnerStores(true, signal),
   });
-  const view = tab !== "entry" && tab !== "rekap" ? tab : undefined;
-  const items = useInfiniteQuery({
-    queryKey: [...synergyKey, "items", view, storeFilter],
-    queryFn: ({ signal, pageParam }) => fetchSynergyItems(view!, storeFilter, signal, pageParam),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.next_cursor || undefined,
-    enabled: !!view,
-  });
-  const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
-  const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
-  const grouped = useMemo(() => {
-    const groups = new Map<string, SynergyItem[]>();
-    for (const item of allItems) {
-      const group = groups.get(item.store_name) ?? [];
-      group.push(item);
-      groups.set(item.store_name, group);
-    }
-    return [...groups.entries()];
-  }, [allItems]);
 
   const bulk = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { itemIds: number[]; deduction: number }; key: string }) =>
@@ -79,7 +62,50 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       emitToast({ title: store.archived ? "Toko diarsipkan" : "Toko diaktifkan kembali", detail: store.name });
     },
   });
+  useDraftGuard(toggleStore.locked, UNCERTAIN_MESSAGE);
+
+  // Snapshot retry QuickEntry/kartu/settlement hidup di komponen anak.
+  // Selama salah satunya belum pasti, tab, filter toko, Lihat rekap, dan
+  // toggle toko dikunci agar anak itu tidak dilepas sebelum tombol
+  // Coba lagi sempat dipakai. Kunci baru lepas setelah hasil diketahui.
+  const [childLocks, setChildLocks] = useState<ReadonlySet<string>>(new Set());
+  const reportLock = useCallback<UncertainLockReporter>((source, locked) => {
+    setChildLocks((current) => updateUncertainLocks(current, source, locked));
+  }, []);
+  const navigationLocked = bulk.locked || toggleStore.locked || childLocks.size > 0;
+
+  const view = tab !== "entry" && tab !== "rekap" ? tab : undefined;
+  const items = useInfiniteQuery({
+    queryKey: [...synergyKey, "items", view, storeFilter],
+    queryFn: ({ signal, pageParam }) => fetchSynergyItems(view!, storeFilter, signal, pageParam),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor || undefined,
+    // Daftar dibekukan selama terkunci: refetch (fokus, invalidasi aksi
+    // lain) bisa mengeluarkan kartu uncertain dari view dan membuang
+    // snapshot retry-nya. Invalidasi tetap menandai stale, lalu daftar
+    // dimuat ulang begitu kunci lepas.
+    enabled: !!view && !navigationLocked,
+  });
+  const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
+  const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
+  const grouped = useMemo(() => {
+    const groups = new Map<string, SynergyItem[]>();
+    for (const item of allItems) {
+      const group = groups.get(item.store_name) ?? [];
+      group.push(item);
+      groups.set(item.store_name, group);
+    }
+    return [...groups.entries()];
+  }, [allItems]);
+
   const [rekapStoreId, setRekapStoreId] = useState(0);
+  // Rekap dipin ke satu toko sejak pertama tampil. Tanpa pin, toggle
+  // arsip/refetch daftar toko bisa mengganti toko bawaan dan melepas
+  // panel settlement yang sedang uncertain.
+  if (rekapStoreId === 0 && stores.data) {
+    const first = stores.data.stores.find((store) => !store.archived) ?? stores.data.stores[0];
+    if (first) setRekapStoreId(first.id);
+  }
   const rekapStore = stores.data?.stores.find((store) => store.id === rekapStoreId)
     ?? stores.data?.stores.find((store) => !store.archived);
 
@@ -91,18 +117,25 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
         <Button key={id} type="button" role="tab" aria-selected={tab === id}
           variant={tab === id ? "default" : "secondary"}
           className="h-11 shrink-0 rounded-full px-4"
-          disabled={bulk.locked || toggleStore.locked}
+          disabled={navigationLocked}
           onClick={() => { setTab(id); setSelected(new Set()); }}>
           {label}
         </Button>
       ))}
     </div>
+    {navigationLocked && (
+      <p role="status" className="mb-4 rounded-search bg-secondary p-3 text-sm">
+        Sedang menunggu hasil kiriman. Tab, filter toko, dan rekap dikunci
+        sebentar agar kiriman tidak hilang; bila muncul tombol Coba lagi,
+        tekan tombol itu sampai hasilnya terkonfirmasi.
+      </p>
+    )}
 
-    {tab === "entry" && <QuickEntry existingOrderId={existingOrderId} />}
+    {tab === "entry" && <QuickEntry existingOrderId={existingOrderId} onLockedChange={reportLock} />}
 
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">
-        <select className={fieldClass} value={storeFilter} disabled={bulk.locked}
+        <select className={fieldClass} value={storeFilter} disabled={navigationLocked}
           onChange={(event) => setStoreFilter(Number(event.currentTarget.value))}>
           <option value={0}>Semua toko</option>
           {(stores.data?.stores ?? []).map((store) => (
@@ -127,12 +160,12 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-40 flex-1">
                   <Field label="Potongan / pcs (Rp)">
-                    <input className={fieldClass} inputMode="numeric" value={bulkValue} disabled={bulk.locked}
+                    <input className={fieldClass} inputMode="numeric" value={bulkValue} disabled={navigationLocked}
                       onChange={(event) => setBulkValue(event.currentTarget.value)} />
                   </Field>
                 </div>
                 <Button type="button" className="h-11 rounded-full px-4"
-                  disabled={selected.size === 0 || bulk.locked
+                  disabled={selected.size === 0 || navigationLocked
                     || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
                   onClick={() => bulk.send({
                     itemIds: [...selected],
@@ -150,7 +183,8 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             {grouped.map(([storeName, group]) => <section key={storeName} className="grid gap-2">
               <h2 className="font-semibold">{storeName} <span className="text-sm font-normal text-muted-foreground">· {group.length} baris</span></h2>
               {group.map((item) => <SynergyItemCard key={item.id} item={item}
-                disabled={bulk.locked}
+                disabled={navigationLocked}
+                onLockedChange={reportLock}
                 selectable={view === "active"}
                 selected={selected.has(item.id)}
                 onSelect={(checked) => setSelected((current) => {
@@ -161,7 +195,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             </section>)}
             {items.hasNextPage && (
               <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
-                disabled={items.isFetchingNextPage || bulk.locked}
+                disabled={items.isFetchingNextPage || navigationLocked}
                 onClick={() => { void items.fetchNextPage(); }}>
                 {items.isFetchingNextPage ? "Memuat…" : `Muat lagi (sisa ${itemsTotal - allItems.length})`}
               </Button>
@@ -173,9 +207,16 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     </div>}
 
     {tab === "rekap" && <div className="grid gap-4">
-      {stores.isPending ? <CatalogState status={{ kind: "loading" }} />
-        : stores.isError ? <CatalogState status={{ kind: "error", message: "Daftar toko gagal dimuat.", onRetry: () => { void stores.refetch(); } }} />
-        : stores.data.stores.length === 0
+      {/* Error refetch tidak boleh melepas panel settlement yang sedang
+          uncertain; daftar lama tetap tampil selama datanya masih ada. */}
+      {stores.isError && stores.data && (
+        <p role="alert" className="rounded-search bg-destructive/10 p-3 text-sm text-destructive">
+          Daftar toko gagal dimuat ulang; menampilkan data terakhir.
+        </p>
+      )}
+      {stores.isPending && !stores.data ? <CatalogState status={{ kind: "loading" }} />
+        : stores.isError && !stores.data ? <CatalogState status={{ kind: "error", message: "Daftar toko gagal dimuat.", onRetry: () => { void stores.refetch(); } }} />
+        : !stores.data || stores.data.stores.length === 0
           ? <p className="rounded-motif bg-card p-4 text-sm text-muted-foreground">
               Belum ada toko asal. Tambahkan lewat tab Entry cepat.
             </p>
@@ -186,9 +227,10 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   <p className="font-semibold wrap-anywhere">{store.name}{store.archived ? " · Arsip" : ""}</p>
                   <div className="flex gap-2">
                     <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs"
+                      disabled={navigationLocked}
                       onClick={() => setRekapStoreId(store.id)}>Lihat rekap</Button>
                     <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs"
-                      disabled={toggleStore.locked}
+                      disabled={navigationLocked}
                       onClick={() => toggleStore.send({ id: store.id, archived: !store.archived })}>
                       {store.archived ? "Aktifkan" : "Arsipkan"}
                     </Button>
@@ -201,7 +243,8 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               </li>)}
             </ul>
             <UncertainFeedback error={toggleStore.error} busy={toggleStore.busy} retryOnly={toggleStore.retryOnly} onRetry={toggleStore.retry} />
-            {rekapStore && <SettlementPanel key={rekapStore.id} store={rekapStore} />}
+            {rekapStore && <SettlementPanel key={rekapStore.id} store={rekapStore}
+              navigationLocked={navigationLocked} onLockedChange={reportLock} />}
           </>}
     </div>}
   </AppLayout>;

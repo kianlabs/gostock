@@ -14,13 +14,24 @@ import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/c
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import { useDraftGuard } from "@/lib/use-draft-guard";
-import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import {
+  UNCERTAIN_MESSAGE, useReportUncertainLock, useUncertainMutation, type UncertainLockReporter,
+} from "@/lib/use-uncertain-mutation";
 import { SynergyItemCard } from "./synergy-item-card";
 
-export function SettlementPanel({ store }: { store: PartnerStore }) {
+export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
+  store: PartnerStore;
+  navigationLocked?: boolean;
+  onLockedChange?: UncertainLockReporter;
+}) {
   const preview = useQuery({
     queryKey: [...synergyKey, "settlement-preview", store.id],
     queryFn: ({ signal }) => fetchSettlementPreview(store.id, signal),
+    // Preview dibekukan selama ada kiriman uncertain di layar ini:
+    // refetch bisa mengeluarkan kartu uncertain dari rekap atau
+    // mengganti angka di tengah retry. Invalidasi menandai stale dan
+    // preview dimuat ulang setelah kunci lepas.
+    enabled: !navigationLocked,
   });
   const history = useInfiniteQuery({
     queryKey: [...synergyKey, "settlements", store.id],
@@ -50,6 +61,13 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
   useDraftGuard(
     settle.locked || note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""),
     settle.locked ? UNCERTAIN_MESSAGE : undefined);
+  // Laporkan kunci settlement ini saja agar induk mengunci tab dan
+  // Lihat rekap; kartu di dalam panel melaporkan kuncinya sendiri.
+  useReportUncertainLock(`settlement-${store.id}`, settle.locked, onLockedChange);
+  // Pesan server ditampilkan apa adanya, mis. total setoran melebihi
+  // batas aman (overflow), bukan diganti pesan generik gagal muat.
+  const previewErrorMessage = preview.error instanceof Error
+    ? preview.error.message : "Rekap toko gagal dimuat.";
 
   const settlements = useMemo(() => history.data?.pages.flatMap((page) => page.settlements) ?? [], [history.data]);
   const historyTotal = history.data?.pages[0]?.total ?? settlements.length;
@@ -96,6 +114,11 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
                 {history.isFetchingNextPage ? "Memuat…" : `Muat lagi (sisa ${historyTotal - settlements.length})`}
               </Button>
             )}
+            {history.isFetchNextPageError && (
+              <p role="alert" className="text-sm text-destructive">
+                Halaman riwayat berikut gagal dimuat. Tekan Muat lagi untuk mencoba lagi.
+              </p>
+            )}
           </>}
   </section>;
 
@@ -108,7 +131,7 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
   if (preview.isError && !preview.data) {
     return <div className="grid gap-3">
       {retryBlock}
-      <CatalogState status={{ kind: "error", message: "Rekap toko gagal dimuat.", onRetry: () => { void preview.refetch(); } }} />
+      <CatalogState status={{ kind: "error", message: previewErrorMessage, onRetry: () => { void preview.refetch(); } }} />
       {historySection}
     </div>;
   }
@@ -118,6 +141,15 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
   }
 
   return <div className="grid gap-3">
+    {preview.isError && <div role="alert" className="grid gap-2 rounded-search bg-destructive/10 p-3 text-sm text-destructive">
+      <p>{previewErrorMessage}</p>
+      <p>Angka di bawah adalah rekap terakhir yang berhasil dimuat dan belum tentu terbaru.</p>
+      <Button type="button" variant="secondary" className="h-11 justify-self-start rounded-full px-4"
+        disabled={navigationLocked}
+        onClick={() => { void preview.refetch(); }}>
+        Muat ulang rekap
+      </Button>
+    </div>}
     <div className="grid gap-1 rounded-motif bg-card p-3 text-sm tabular-nums">
       <h3 className="font-semibold">Rekap setoran {data.store_name}</h3>
       <p className="flex justify-between"><span>Barang eligible</span><span>{data.items.length} baris</span></p>
@@ -135,7 +167,8 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
         <p className="text-xs text-muted-foreground">Sisa kredit setelah settlement: {formatRupiah(data.credit_balance - data.credit_applied)}</p>
       )}
     </div>
-    {data.items.map((item) => <SynergyItemCard key={item.id} item={item} disabled={settle.locked} />)}
+    {data.items.map((item) => <SynergyItemCard key={item.id} item={item}
+      disabled={navigationLocked} onLockedChange={onLockedChange} />)}
     {retryBlock}
     {data.items.length > 0 && <>
       {cashDue > 0
@@ -148,7 +181,7 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
       </Field>
       {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}
       <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
-        disabled={!!paymentError || settle.locked}
+        disabled={!!paymentError || navigationLocked || preview.isError}
         onClick={() => settle.send({
           payments: cashDue > 0 ? toPaymentEntries(rows) : [], note: note.trim(),
         })}>
