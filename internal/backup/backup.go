@@ -306,8 +306,18 @@ func warnInvariantMismatch(ctx context.Context, db *sql.DB, version int) {
 	if err == nil && reservedMismatch > 0 {
 		log.Printf("verify-backup: peringatan %d varian reserved tidak cocok dengan pesanan aktif", reservedMismatch)
 	}
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
-		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`).Scan(&subtotalMismatch)
+	// Subtotal mencakup share Sinergi yang sudah diketahui dan belum
+	// batal/retur; skema lama belum punya tabelnya.
+	subtotalQuery := `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
+		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`
+	if version >= 12 {
+		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.subtotal <>
+			COALESCE((SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0) +
+			COALESCE((SELECT SUM(s.quantity*s.share_price) FROM synergy_items s
+				WHERE s.order_id=o.id AND s.share_price IS NOT NULL
+				AND s.fulfillment_status NOT IN ('cancelled','returned')), 0)`
+	}
+	err = db.QueryRowContext(ctx, subtotalQuery).Scan(&subtotalMismatch)
 	if err == nil && subtotalMismatch > 0 {
 		log.Printf("verify-backup: peringatan %d pesanan subtotal tidak cocok dengan item", subtotalMismatch)
 	}
