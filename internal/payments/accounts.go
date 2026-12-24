@@ -90,13 +90,17 @@ func (r *repository) list(ctx context.Context, activeOnly bool) ([]Account, erro
 	return accounts, rows.Err()
 }
 
-func (r *repository) create(ctx context.Context, input AccountInput, now time.Time) (Account, error) {
+func (r *repository) create(ctx context.Context, input AccountInput, op database.Operation, now time.Time) (Account, error) {
 	label, bank, holder, err := validateAccount(input)
 	if err != nil {
 		return Account{}, err
 	}
 	var account Account
 	err = database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &account)
+		if err != nil || replayed {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM payment_accounts WHERE lower(label)=lower(?))", label).Scan(&exists); err != nil {
 			return err
@@ -109,7 +113,10 @@ func (r *repository) create(ctx context.Context, input AccountInput, now time.Ti
 			label, bank, holder, input.Kind, now.Unix(), now.Unix())
 		var scanErr error
 		account, scanErr = scanAccount(row)
-		return scanErr
+		if scanErr != nil {
+			return scanErr
+		}
+		return op.Save(ctx, tx, account)
 	})
 	return account, err
 }
@@ -192,7 +199,16 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		account, err := repo.create(c.Request.Context(), input, time.Now())
+		var op database.Operation
+		var err error
+		if c.GetHeader("Idempotency-Key") != "" {
+			op, err = httpapi.Operation(c, "payments:account:create", input, map[int]string{})
+			if err != nil {
+				httpapi.WriteError(c, err)
+				return
+			}
+		}
+		account, err := repo.create(c.Request.Context(), input, op, time.Now())
 		httpapi.Respond(c, http.StatusCreated, account, err)
 	})
 	group.PATCH("/:account", func(c *gin.Context) {

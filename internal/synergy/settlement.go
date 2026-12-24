@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -315,76 +316,105 @@ func allocateCredits(ctx context.Context, tx *sql.Tx, storeID, settlementID int,
 	return nil
 }
 
-func listSettlements(ctx context.Context, db *sql.DB, storeID int) ([]Settlement, error) {
+type SettlementPage struct {
+	Settlements []Settlement `json:"settlements"`
+	NextCursor  string       `json:"next_cursor,omitempty"`
+	Total       int          `json:"total"`
+}
+
+func listSettlements(ctx context.Context, db *sql.DB, storeID, cursor, limit int) (SettlementPage, error) {
+	// Snapshot sama untuk total, halaman, barang, dan pembayaran.
+	conn, release, err := database.ReadSnapshot(ctx, db)
+	if err != nil {
+		return SettlementPage{}, err
+	}
+	defer release()
 	var exists bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM partner_stores WHERE id=?)", storeID).Scan(&exists); err != nil {
-		return nil, err
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM partner_stores WHERE id=?)", storeID).Scan(&exists); err != nil {
+		return SettlementPage{}, err
 	}
 	if !exists {
-		return nil, httpapi.NotFoundError("Toko tidak ditemukan.")
+		return SettlementPage{}, httpapi.NotFoundError("Toko tidak ditemukan.")
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,store_id,store_name,gross_share,total_deduction,total_due,
-		credit_applied,cash_paid,note,created_at FROM settlements WHERE store_id=? ORDER BY id DESC LIMIT 100`, storeID)
+	page := SettlementPage{Settlements: []Settlement{}}
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM settlements WHERE store_id=?", storeID).Scan(&page.Total); err != nil {
+		return SettlementPage{}, err
+	}
+	query := `SELECT id,store_id,store_name,gross_share,total_deduction,total_due,
+		credit_applied,cash_paid,note,created_at FROM settlements WHERE store_id=?`
+	args := []any{storeID}
+	if cursor > 0 {
+		query += " AND id<?"
+		args = append(args, cursor)
+	}
+	query += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return SettlementPage{}, err
 	}
-	defer rows.Close()
-	settlements := []Settlement{}
 	for rows.Next() {
 		var settlement Settlement
 		if err := rows.Scan(&settlement.ID, &settlement.StoreID, &settlement.StoreName, &settlement.GrossShare,
 			&settlement.TotalDeduction, &settlement.TotalDue, &settlement.CreditApplied,
 			&settlement.CashPaid, &settlement.Note, &settlement.CreatedAt); err != nil {
-			return nil, err
+			rows.Close()
+			return SettlementPage{}, err
 		}
-		settlements = append(settlements, settlement)
+		page.Settlements = append(page.Settlements, settlement)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		rows.Close()
+		return SettlementPage{}, err
 	}
 	rows.Close()
-	for i := range settlements {
-		itemRows, err := db.QueryContext(ctx, `SELECT id,synergy_item_id,item_name,quantity,share_price,
+	if len(page.Settlements) > limit {
+		page.Settlements = page.Settlements[:limit]
+		page.NextCursor = strconv.Itoa(page.Settlements[len(page.Settlements)-1].ID)
+	}
+	for i := range page.Settlements {
+		itemRows, err := conn.QueryContext(ctx, `SELECT id,synergy_item_id,item_name,quantity,share_price,
 			deduction_per_pcs,share_total,deduction_total,due_amount FROM settlement_items
-			WHERE settlement_id=? ORDER BY id`, settlements[i].ID)
+			WHERE settlement_id=? ORDER BY id`, page.Settlements[i].ID)
 		if err != nil {
-			return nil, err
+			return SettlementPage{}, err
 		}
-		settlements[i].Items = []SettlementItem{}
+		page.Settlements[i].Items = []SettlementItem{}
 		for itemRows.Next() {
 			var item SettlementItem
 			if err := itemRows.Scan(&item.ID, &item.SynergyItemID, &item.ItemName, &item.Quantity,
 				&item.SharePrice, &item.DeductionPerPcs, &item.ShareTotal, &item.DeductionTotal, &item.DueAmount); err != nil {
 				itemRows.Close()
-				return nil, err
+				return SettlementPage{}, err
 			}
-			settlements[i].Items = append(settlements[i].Items, item)
+			page.Settlements[i].Items = append(page.Settlements[i].Items, item)
 		}
 		if err := itemRows.Err(); err != nil {
 			itemRows.Close()
-			return nil, err
+			return SettlementPage{}, err
 		}
 		itemRows.Close()
-		paymentRows, err := db.QueryContext(ctx, `SELECT id,account_id,account_label,method,amount,created_at
-			FROM settlement_payments WHERE settlement_id=? ORDER BY id`, settlements[i].ID)
+		paymentRows, err := conn.QueryContext(ctx, `SELECT id,account_id,account_label,method,amount,created_at
+			FROM settlement_payments WHERE settlement_id=? ORDER BY id`, page.Settlements[i].ID)
 		if err != nil {
-			return nil, err
+			return SettlementPage{}, err
 		}
-		settlements[i].Payments = []SettlementPayment{}
+		page.Settlements[i].Payments = []SettlementPayment{}
 		for paymentRows.Next() {
 			var payment SettlementPayment
 			if err := paymentRows.Scan(&payment.ID, &payment.AccountID, &payment.AccountLabel,
 				&payment.Method, &payment.Amount, &payment.CreatedAt); err != nil {
 				paymentRows.Close()
-				return nil, err
+				return SettlementPage{}, err
 			}
-			settlements[i].Payments = append(settlements[i].Payments, payment)
+			page.Settlements[i].Payments = append(page.Settlements[i].Payments, payment)
 		}
 		if err := paymentRows.Err(); err != nil {
 			paymentRows.Close()
-			return nil, err
+			return SettlementPage{}, err
 		}
 		paymentRows.Close()
 	}
-	return settlements, nil
+	return page, nil
 }

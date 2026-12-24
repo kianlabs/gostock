@@ -195,32 +195,8 @@ type OrderPage struct {
 // Grup daftar pesanan memakai tanggal pencatatan WIB, bukan jadwal.
 const orderGroupKeySQL = `'date:' || date(o.created_at,'unixepoch','+7 hours')`
 
-// SQLite mempertahankan snapshot baca implisit selama cursor pertama masih aktif.
-// Gunakan satu koneksi untuk grup dan halaman tanpa mengambil kunci tulis BEGIN IMMEDIATE.
 func (r *Repository) readSnapshot(ctx context.Context) (*sql.Conn, func(), error) {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	// EXISTS tetap menghasilkan satu baris saat tabel kosong.
-	anchor, err := conn.QueryContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders)")
-	if err != nil {
-		conn.Close()
-		return nil, nil, err
-	}
-	release := func() {
-		anchor.Close()
-		conn.Close()
-	}
-	if !anchor.Next() {
-		err := anchor.Err()
-		release()
-		if err == nil {
-			err = sql.ErrNoRows
-		}
-		return nil, nil, err
-	}
-	return conn, release, nil
+	return database.ReadSnapshot(ctx, r.db)
 }
 
 func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error) {

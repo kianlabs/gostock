@@ -3,6 +3,8 @@ package synergy
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,13 +95,17 @@ func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store,
 	return stores, rows.Err()
 }
 
-func createStore(ctx context.Context, db *sql.DB, input StoreInput, now time.Time) (Store, error) {
+func createStore(ctx context.Context, db *sql.DB, input StoreInput, op database.Operation, now time.Time) (Store, error) {
 	name, err := validateStoreName(input.Name)
 	if err != nil {
 		return Store{}, err
 	}
 	var store Store
 	err = database.Transact(ctx, db, func(tx *sql.Tx) error {
+		replayed, err := op.Replay(ctx, tx, &store)
+		if err != nil || replayed {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM partner_stores WHERE lower(name)=lower(?))", name).Scan(&exists); err != nil {
 			return err
@@ -107,9 +113,12 @@ func createStore(ctx context.Context, db *sql.DB, input StoreInput, now time.Tim
 		if exists {
 			return conflict("Toko dengan nama itu sudah ada. Aktifkan kembali bila diarsipkan.")
 		}
-		return tx.QueryRowContext(ctx, `INSERT INTO partner_stores(name,created_at,updated_at)
+		if err := tx.QueryRowContext(ctx, `INSERT INTO partner_stores(name,created_at,updated_at)
 			VALUES(?,?,?) RETURNING id,name,created_at,updated_at`, name, now.Unix(), now.Unix()).
-			Scan(&store.ID, &store.Name, &store.CreatedAt, &store.UpdatedAt)
+			Scan(&store.ID, &store.Name, &store.CreatedAt, &store.UpdatedAt); err != nil {
+			return err
+		}
+		return op.Save(ctx, tx, store)
 	})
 	return store, err
 }
@@ -162,7 +171,37 @@ func updateStore(ctx context.Context, db *sql.DB, id int, input StoreInput, now 
 	return store, err
 }
 
-func listItems(ctx context.Context, db *sql.DB, view string, storeID int, now time.Time) ([]orders.SynergyItem, error) {
+type ItemPage struct {
+	Items      []orders.SynergyItem `json:"items"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Total      int                  `json:"total"`
+}
+
+// Cursor mengikuti urutan tampil persis: nama toko, keep_until, id.
+type itemCursor struct {
+	StoreName string `json:"s"`
+	KeepUntil int64  `json:"k"`
+	ID        int    `json:"i"`
+}
+
+func encodeItemCursor(item orders.SynergyItem) string {
+	body, _ := json.Marshal(itemCursor{StoreName: item.StoreName, KeepUntil: item.KeepUntil, ID: item.ID})
+	return base64.RawURLEncoding.EncodeToString(body)
+}
+
+func parseItemCursor(raw string) (itemCursor, error) {
+	body, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return itemCursor{}, httpapi.InputError("Posisi halaman Sinergi tidak valid.")
+	}
+	var cursor itemCursor
+	if err := json.Unmarshal(body, &cursor); err != nil || cursor.ID <= 0 || cursor.KeepUntil < 0 {
+		return itemCursor{}, httpapi.InputError("Posisi halaman Sinergi tidak valid.")
+	}
+	return cursor, nil
+}
+
+func listItems(ctx context.Context, db *sql.DB, view string, storeID int, cursorRaw string, limit int, now time.Time) (ItemPage, error) {
 	tests := []string{"1=1"}
 	var args []any
 	switch view {
@@ -180,28 +219,60 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, now ti
 		tests = append(tests, "s.fulfillment_status IN ('delivered','cancelled','returned')")
 	case "all":
 	default:
-		return nil, httpapi.InputError("Tampilan Sinergi tidak valid.")
+		return ItemPage{}, httpapi.InputError("Tampilan Sinergi tidak valid.")
 	}
 	if storeID > 0 {
 		tests = append(tests, "s.store_id=?")
 		args = append(args, storeID)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+orders.SynergyColumnsForList()+
-		" FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE "+
-		strings.Join(tests, " AND ")+" ORDER BY s.store_name, o.keep_until, s.id LIMIT 500", args...)
+	where := strings.Join(tests, " AND ")
+	// Total dan halaman dari snapshot sama agar indikator sisa jujur.
+	conn, release, err := database.ReadSnapshot(ctx, db)
 	if err != nil {
-		return nil, err
+		return ItemPage{}, err
+	}
+	defer release()
+	page := ItemPage{Items: []orders.SynergyItem{}}
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE "+where,
+		args...).Scan(&page.Total); err != nil {
+		return ItemPage{}, err
+	}
+	pageTests := append([]string{}, tests...)
+	pageArgs := append([]any{}, args...)
+	if cursorRaw != "" {
+		cursor, err := parseItemCursor(cursorRaw)
+		if err != nil {
+			return ItemPage{}, err
+		}
+		pageTests = append(pageTests,
+			"(s.store_name>? OR (s.store_name=? AND o.keep_until>?) OR (s.store_name=? AND o.keep_until=? AND s.id>?))")
+		pageArgs = append(pageArgs, cursor.StoreName, cursor.StoreName, cursor.KeepUntil,
+			cursor.StoreName, cursor.KeepUntil, cursor.ID)
+	}
+	pageArgs = append(pageArgs, limit+1)
+	rows, err := conn.QueryContext(ctx, "SELECT "+orders.SynergyColumnsForList()+
+		" FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE "+
+		strings.Join(pageTests, " AND ")+" ORDER BY s.store_name, o.keep_until, s.id LIMIT ?", pageArgs...)
+	if err != nil {
+		return ItemPage{}, err
 	}
 	defer rows.Close()
-	items := []orders.SynergyItem{}
 	for rows.Next() {
 		item, err := orders.ScanSynergyItem(rows)
 		if err != nil {
-			return nil, err
+			return ItemPage{}, err
 		}
-		items = append(items, item)
+		page.Items = append(page.Items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return ItemPage{}, err
+	}
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+		page.NextCursor = encodeItemCursor(page.Items[len(page.Items)-1])
+	}
+	return page, nil
 }
 
 type ItemAction struct {
@@ -681,7 +752,12 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		result, err := createStore(c.Request.Context(), db, input, time.Now())
+		op, err := optionalOperation(c, "synergy:store:create", input)
+		if err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+		result, err := createStore(c.Request.Context(), db, input, op, time.Now())
 		httpapi.Respond(c, http.StatusCreated, result, err)
 	})
 	stores.PATCH("/:store", func(c *gin.Context) {
@@ -710,8 +786,12 @@ func Register(router *gin.Engine, db *sql.DB) {
 		if !ok {
 			return
 		}
-		result, err := listSettlements(c.Request.Context(), db, id)
-		httpapi.Respond(c, http.StatusOK, gin.H{"settlements": result}, err)
+		cursor, limit, ok := pageParams(c, 50)
+		if !ok {
+			return
+		}
+		result, err := listSettlements(c.Request.Context(), db, id, cursor, limit)
+		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 
 	items := router.Group("/api/synergy/items")
@@ -726,8 +806,17 @@ func Register(router *gin.Engine, db *sql.DB) {
 			}
 			storeID = id
 		}
-		result, err := listItems(c.Request.Context(), db, view, storeID, time.Now())
-		httpapi.Respond(c, http.StatusOK, gin.H{"items": result}, err)
+		limit := 100
+		if raw := c.Query("limit"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 1 || parsed > 500 {
+				httpapi.WriteError(c, httpapi.InputError("Batas daftar Sinergi tidak valid."))
+				return
+			}
+			limit = parsed
+		}
+		result, err := listItems(c.Request.Context(), db, view, storeID, c.Query("cursor"), limit, time.Now())
+		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 	items.POST("/bulk-deduction", func(c *gin.Context) {
 		var input BulkDeductionInput
@@ -783,4 +872,36 @@ func requiredOperation(c *gin.Context, scope string, input any) (database.Operat
 		return database.Operation{}, httpapi.InputError("Kunci pengiriman wajib diisi.")
 	}
 	return httpapi.Operation(c, scope, input, map[int]string{})
+}
+
+// Kunci opsional untuk buat toko/rekening: klien lama tanpa kunci tetap
+// jalan, retry berkunci yang sama memutar ulang hasil pertama.
+func optionalOperation(c *gin.Context, scope string, input any) (database.Operation, error) {
+	if c.GetHeader("Idempotency-Key") == "" {
+		return database.Operation{}, nil
+	}
+	return httpapi.Operation(c, scope, input, map[int]string{})
+}
+
+// Cursor id menurun untuk riwayat settlement.
+func pageParams(c *gin.Context, defaultLimit int) (int, int, bool) {
+	cursor := 0
+	if raw := c.Query("cursor"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			httpapi.WriteError(c, httpapi.InputError("Posisi halaman tidak valid."))
+			return 0, 0, false
+		}
+		cursor = parsed
+	}
+	limit := defaultLimit
+	if raw := c.Query("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 500 {
+			httpapi.WriteError(c, httpapi.InputError("Batas daftar tidak valid."))
+			return 0, 0, false
+		}
+		limit = parsed
+	}
+	return cursor, limit, true
 }

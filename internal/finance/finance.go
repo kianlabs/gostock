@@ -77,6 +77,8 @@ type Summary struct {
 	ByMethod   map[string]Totals `json:"by_method"`
 	ByAccount  []AccountTotals   `json:"by_account"`
 	Entries    []Entry           `json:"entries"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Total      int               `json:"total_entries"`
 	Period     string            `json:"period"`
 	From       int64             `json:"from,omitempty"`
 	To         int64             `json:"to,omitempty"`
@@ -102,6 +104,7 @@ type Filter struct {
 	Direction string
 	Category  string
 	Limit     int
+	Cursor    string
 }
 
 // Rentang periode selalu batas hari WIB; minggu mulai Senin.
@@ -132,7 +135,31 @@ func periodRange(period, date string, now time.Time) (int64, int64, error) {
 	return 0, 0, httpapi.InputError("Periode filter tidak valid.")
 }
 
+// Cursor halaman kas: posisi terakhir (occurred_at,id) urutan menurun.
+func parseEntryCursor(raw string) (int64, int, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 2 {
+		return 0, 0, httpapi.InputError("Posisi halaman buku kas tidak valid.")
+	}
+	occurred, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || occurred < 0 {
+		return 0, 0, httpapi.InputError("Posisi halaman buku kas tidak valid.")
+	}
+	id, err := strconv.Atoi(parts[1])
+	if err != nil || id <= 0 {
+		return 0, 0, httpapi.InputError("Posisi halaman buku kas tidak valid.")
+	}
+	return occurred, id, nil
+}
+
 func list(ctx context.Context, db *sql.DB, filter Filter, now time.Time) (Summary, error) {
+	return listWithHook(ctx, db, filter, now, nil)
+}
+
+// Ringkasan dan daftar dibaca dari snapshot yang sama agar penulis yang
+// commit di antara dua query tidak membuat total dan baris tidak cocok.
+// between hanya untuk test deterministik urutan itu.
+func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time, between func()) (Summary, error) {
 	from, to, err := periodRange(filter.Period, filter.Date, now)
 	if err != nil {
 		return Summary{}, err
@@ -159,7 +186,16 @@ func list(ctx context.Context, db *sql.DB, filter Filter, now time.Time) (Summar
 	summary := Summary{ByMethod: map[string]Totals{}, ByAccount: []AccountTotals{},
 		Entries: []Entry{}, Period: filter.Period, From: from, To: to}
 
-	rows, err := db.QueryContext(ctx, `SELECT method,account_id,account_label,
+	conn, release, err := database.ReadSnapshot(ctx, db)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer release()
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM finance_entries WHERE "+where, args...).Scan(&summary.Total); err != nil {
+		return Summary{}, err
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT method,account_id,account_label,
 		COALESCE(SUM(amount) FILTER (WHERE direction='in'),0),
 		COALESCE(SUM(amount) FILTER (WHERE direction='out'),0)
 		FROM finance_entries WHERE `+where+` GROUP BY method,account_id,account_label ORDER BY account_id`, args...)
@@ -186,11 +222,25 @@ func list(ctx context.Context, db *sql.DB, filter Filter, now time.Time) (Summar
 	}
 	rows.Close()
 	summary.Difference = summary.TotalIn - summary.TotalOut
+	if between != nil {
+		between()
+	}
 
-	entryArgs := append(append([]any{}, args...), filter.Limit)
-	entryRows, err := db.QueryContext(ctx, `SELECT id,direction,category,amount,account_id,account_label,method,
+	entryTests := append([]string{}, tests...)
+	entryArgs := append([]any{}, args...)
+	if filter.Cursor != "" {
+		occurred, id, err := parseEntryCursor(filter.Cursor)
+		if err != nil {
+			return Summary{}, err
+		}
+		entryTests = append(entryTests, "(occurred_at<? OR (occurred_at=? AND id<?))")
+		entryArgs = append(entryArgs, occurred, occurred, id)
+	}
+	// Ambil satu baris ekstra hanya untuk tahu masih ada halaman berikut.
+	entryArgs = append(entryArgs, filter.Limit+1)
+	entryRows, err := conn.QueryContext(ctx, `SELECT id,direction,category,amount,account_id,account_label,method,
 		occurred_at,note,source_kind,source_id,COALESCE(correction_of,0),is_historical,created_at
-		FROM finance_entries WHERE `+where+` ORDER BY occurred_at DESC,id DESC LIMIT ?`, entryArgs...)
+		FROM finance_entries WHERE `+strings.Join(entryTests, " AND ")+` ORDER BY occurred_at DESC,id DESC LIMIT ?`, entryArgs...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -206,7 +256,15 @@ func list(ctx context.Context, db *sql.DB, filter Filter, now time.Time) (Summar
 		entry.IsHistorical = historical == 1
 		summary.Entries = append(summary.Entries, entry)
 	}
-	return summary, entryRows.Err()
+	if err := entryRows.Err(); err != nil {
+		return Summary{}, err
+	}
+	if len(summary.Entries) > filter.Limit {
+		summary.Entries = summary.Entries[:filter.Limit]
+		last := summary.Entries[len(summary.Entries)-1]
+		summary.NextCursor = strconv.FormatInt(last.OccurredAt, 10) + "." + strconv.Itoa(last.ID)
+	}
+	return summary, nil
 }
 
 var manualCategories = map[string]bool{
@@ -323,7 +381,8 @@ func Register(router *gin.Engine, db *sql.DB) {
 	group := router.Group("/api/finance")
 	group.GET("", func(c *gin.Context) {
 		filter := Filter{Period: c.DefaultQuery("period", "month"), Date: c.Query("date"),
-			Direction: c.Query("direction"), Category: c.Query("category"), Limit: 200}
+			Direction: c.Query("direction"), Category: c.Query("category"), Limit: 200,
+			Cursor: c.Query("cursor")}
 		if raw := c.Query("account_id"); raw != "" {
 			id, err := strconv.Atoi(raw)
 			if err != nil || id <= 0 {

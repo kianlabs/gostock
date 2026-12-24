@@ -183,3 +183,211 @@ func TestSettledZeroDueReturnCompletes(t *testing.T) {
 		})
 	}
 }
+
+// EXT-003: >500 barang bisa dimuat semua lewat cursor, urutan deterministik
+// toko/keep_until/id, tanpa dobel, total jujur di tiap halaman.
+func TestSynergyItemsPaginationBeyond500(t *testing.T) {
+	f, _, _, customerID := paymentFixture(t)
+	storeA := createStore(t, f, "Toko Aaa")
+	storeB := createStore(t, f, "Toko Bbb")
+	// Satu pesanan per keep_until agar urutan antar halaman teruji.
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = 505
+	for i := range total {
+		store := storeA
+		if i%2 == 1 {
+			store = storeB
+		}
+		var orderID int64
+		err := tx.QueryRow(`INSERT INTO orders(customer_id,customer_name,customer_phone,owner,channel,
+			status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,
+			fulfillment_at,updated_at) VALUES(?,'Uji','0812','Mama','btc','keep','unpaid','cash',0,?,?,1,0,1)
+			RETURNING id`, customerID, 1000+i, 1000+i).Scan(&orderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO synergy_items(order_id,store_id,store_name,item_name,quantity,
+			fulfillment_status,physical_status,created_at,updated_at)
+			VALUES(?,?,?, ?,1,'reserved','set_aside',1,1)`,
+			orderID, store.ID, store.Name, fmt.Sprintf("Barang %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range []string{"active", "pickup"} {
+		seen := map[int]bool{}
+		cursor := ""
+		var lastStore string
+		var lastKeep int64
+		var lastID int
+		pages := 0
+		for {
+			query := fmt.Sprintf("view=%s&limit=100", view)
+			if cursor != "" {
+				query += "&cursor=" + cursor
+			}
+			response := f.json(http.MethodGet, "/api/synergy/items?"+query, "", "")
+			requireInventoryStatus(t, response, http.StatusOK)
+			page := decodeInventoryResponse[synergy.ItemPage](t, response)
+			if page.Total != total {
+				t.Fatalf("%s total halaman = %d", view, page.Total)
+			}
+			pages++
+			for _, item := range page.Items {
+				if seen[item.ID] {
+					t.Fatalf("%s barang %d dobel", view, item.ID)
+				}
+				seen[item.ID] = true
+				if item.StoreName < lastStore ||
+					(item.StoreName == lastStore && item.KeepUntil < lastKeep) ||
+					(item.StoreName == lastStore && item.KeepUntil == lastKeep && item.ID < lastID) {
+					t.Fatalf("%s urutan mundur di %+v setelah %s/%d/%d", view, item, lastStore, lastKeep, lastID)
+				}
+				lastStore, lastKeep, lastID = item.StoreName, item.KeepUntil, item.ID
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			cursor = page.NextCursor
+			if pages > 10 {
+				t.Fatalf("%s halaman tidak berhenti", view)
+			}
+		}
+		if len(seen) != total || pages != 6 {
+			t.Fatalf("%s termuat %d barang dalam %d halaman", view, len(seen), pages)
+		}
+	}
+	response := f.json(http.MethodGet, "/api/synergy/items?view=active&cursor=bukan-cursor!!", "", "")
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+}
+
+// EXT-010: finance dan settlement lewat cursor, unik, urut, total utuh.
+func TestFinanceAndSettlementPagination(t *testing.T) {
+	f, _, _, _ := paymentFixture(t)
+	store := createStore(t, f, "Toko Halaman")
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 205 {
+		if _, err := tx.Exec(`INSERT INTO finance_entries(direction,category,amount,account_id,
+			account_label,method,occurred_at,note,source_kind,source_id,source_key,created_at)
+			VALUES('in','customer_payment',1000,1,'Kas tunai','cash',?,'','uji',?, ?,1)`,
+			2000+i/3, i, fmt.Sprintf("uji:%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 105 {
+		if _, err := tx.Exec(`INSERT INTO settlements(store_id,store_name,gross_share,total_deduction,
+			total_due,credit_applied,cash_paid,created_at) VALUES(?,?,1000,0,1000,0,1000,1)`,
+			store.ID, store.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	seen := map[int]bool{}
+	cursor := ""
+	var lastOccurred int64 = 1 << 62
+	var lastID = 1 << 30
+	for page := 0; ; page++ {
+		query := "period=all&limit=100"
+		if cursor != "" {
+			query += "&cursor=" + cursor
+		}
+		summary := financeSummary(t, f, query)
+		if summary.TotalIn != 205000 || summary.Total != 205 {
+			t.Fatalf("ringkasan halaman %d = masuk %d total %d", page, summary.TotalIn, summary.Total)
+		}
+		for _, entry := range summary.Entries {
+			if seen[entry.ID] {
+				t.Fatalf("entri %d dobel", entry.ID)
+			}
+			seen[entry.ID] = true
+			if entry.OccurredAt > lastOccurred || (entry.OccurredAt == lastOccurred && entry.ID > lastID) {
+				t.Fatalf("urutan kas mundur di %+v", entry)
+			}
+			lastOccurred, lastID = entry.OccurredAt, entry.ID
+		}
+		if summary.NextCursor == "" {
+			break
+		}
+		cursor = summary.NextCursor
+		if page > 5 {
+			t.Fatal("halaman kas tidak berhenti")
+		}
+	}
+	if len(seen) != 205 {
+		t.Fatalf("kas termuat %d", len(seen))
+	}
+	response := f.json(http.MethodGet, "/api/finance?period=all&cursor=abc", "", "")
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+
+	seenSettlements := map[int]bool{}
+	cursor = ""
+	lastID = 1 << 30
+	for page := 0; ; page++ {
+		path := fmt.Sprintf("/api/synergy/stores/%d/settlements?limit=50", store.ID)
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		response := f.json(http.MethodGet, path, "", "")
+		requireInventoryStatus(t, response, http.StatusOK)
+		result := decodeInventoryResponse[synergy.SettlementPage](t, response)
+		if result.Total != 105 {
+			t.Fatalf("total settlement = %d", result.Total)
+		}
+		for _, settlement := range result.Settlements {
+			if seenSettlements[settlement.ID] || settlement.ID > lastID {
+				t.Fatalf("settlement dobel/mundur %+v", settlement)
+			}
+			seenSettlements[settlement.ID] = true
+			lastID = settlement.ID
+		}
+		if result.NextCursor == "" {
+			break
+		}
+		cursor = result.NextCursor
+		if page > 5 {
+			t.Fatal("halaman settlement tidak berhenti")
+		}
+	}
+	if len(seenSettlements) != 105 {
+		t.Fatalf("settlement termuat %d", len(seenSettlements))
+	}
+	response = f.json(http.MethodGet, fmt.Sprintf("/api/synergy/stores/%d/settlements?cursor=abc", store.ID), "", "")
+	requireInventoryStatus(t, response, http.StatusBadRequest)
+}
+
+// EXT-006 backend: buat toko/rekening berkunci bisa di-retry aman.
+func TestCreateStoreAndAccountIdempotentRetry(t *testing.T) {
+	f, _, _, _ := paymentFixture(t)
+	first := sendMVP(t, f, http.MethodPost, "/api/synergy/stores", "store-key-1",
+		synergy.StoreInput{Name: "Toko Retry"})
+	requireInventoryStatus(t, first, http.StatusCreated)
+	second := sendMVP(t, f, http.MethodPost, "/api/synergy/stores", "store-key-1",
+		synergy.StoreInput{Name: "Toko Retry"})
+	requireInventoryStatus(t, second, http.StatusCreated)
+	if decodeInventoryResponse[synergy.Store](t, first).ID !=
+		decodeInventoryResponse[synergy.Store](t, second).ID {
+		t.Fatal("retry toko membuat baris baru")
+	}
+	f.count("SELECT COUNT(*) FROM partner_stores WHERE name='Toko Retry'", 1)
+	conflict := sendMVP(t, f, http.MethodPost, "/api/synergy/stores", "store-key-1",
+		synergy.StoreInput{Name: "Toko Lain"})
+	requireInventoryStatus(t, conflict, http.StatusConflict)
+
+	account := map[string]any{"label": "Rekening Retry", "bank_name": "BCA", "holder_name": "Uji", "kind": "bank"}
+	first = sendMVP(t, f, http.MethodPost, "/api/payment-accounts", "account-key-1", account)
+	requireInventoryStatus(t, first, http.StatusCreated)
+	second = sendMVP(t, f, http.MethodPost, "/api/payment-accounts", "account-key-1", account)
+	requireInventoryStatus(t, second, http.StatusCreated)
+	f.count("SELECT COUNT(*) FROM payment_accounts WHERE label='Rekening Retry'", 1)
+}
