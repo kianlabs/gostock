@@ -8,7 +8,9 @@ export interface PartnerStore {
   active_items: number;
   eligible_items: number;
   eligible_due: number;
+  eligible_overflow?: boolean;
   credit_balance: number;
+  credit_overflow?: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -34,6 +36,9 @@ export interface SynergyItem {
   order_status?: string;
   keep_until?: number;
   keep_extended?: boolean;
+  order_total_amount?: number;
+  order_net_paid?: number;
+  cancel_refund_required?: number;
   created_at: number;
   updated_at: number;
 }

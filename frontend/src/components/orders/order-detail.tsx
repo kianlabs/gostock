@@ -52,6 +52,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const unpaid = order.payment_status !== "paid";
   const itemMutation = useOrderWrite();
   const { pending: pendingItems, done: doneItems } = splitPreparedItems(order.items);
+  const ownQuantity = Math.max(0, order.quantity - order.synergy_quantity);
   const remainingPcs = Math.max(0, order.quantity - order.prepared_quantity);
   const toggleItem = (item: OrderItem) => itemMutation.send(`/api/orders/${order.id}/actions`, {
     action: "set_item_prepared", item_id: item.id,
@@ -109,7 +110,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </Button>
     </div>
     <section>
-      <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang ({order.quantity} pcs)</h2>
+      <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang sendiri ({ownQuantity} pcs)</h2>
         {active && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
       </header>
       {active && (remainingPcs > 0
@@ -260,7 +261,9 @@ function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], o
 function OrderSummary({ order }: { order: OrderDetail }) {
   return <div className="grid gap-1 text-sm">
     <p className="text-muted-foreground">{order.customer_name} · Pesanan {orderNumber(order.id)}</p>
-    <p>{statuses[order.status]} · {payments[order.payment_status]} · {order.quantity} pcs</p>
+    <p>{statuses[order.status]} · {payments[order.payment_status]} · {order.synergy_quantity > 0
+      ? `Total ${order.quantity} pcs (Sendiri ${order.quantity - order.synergy_quantity} · Sinergi ${order.synergy_quantity})`
+      : `${order.quantity} pcs`}</p>
     <strong className="tabular-nums">Total {formatRupiah(order.total_amount)}{order.outstanding_amount > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}</strong>
   </div>;
 }

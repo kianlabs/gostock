@@ -37,8 +37,14 @@ export function WhatsAppShareScreen() {
     : candidates;
   const selected = candidates.filter((item) => selectedIds.has(item.motifId));
   const caption = captionOverride ?? shareCaption(selected);
-  const selectionKey = selected.map((item) => item.motifId).join(",");
+  // Ikat foto yang sudah disiapkan ke snapshot katalog lengkap (foto, ready,
+  // ukuran, dan harga) agar refetch yang mengubah stok/harga langsung
+  // membatalkan payload lama (NEW13).
+  const selectionKey = selected.map((item) =>
+    `${item.motifId}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
+  ).join("|");
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
+  const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
   const plan = files ? sharePlan(navigator, files, caption) : undefined;
   const secure = window.isSecureContext;
 
@@ -96,9 +102,11 @@ export function WhatsAppShareScreen() {
     navigator.share(data)
       .then(() => {
         setNotice(currentPlan === "files-only"
-          ? "Foto dibagikan. Caption belum ikut — salin caption lalu tempel di grup."
-          : "Selesai dibagikan. Periksa grup WhatsApp sebelum mengirim.");
-        emitToast({ title: "Bagikan selesai" });
+          ? "Share sheet selesai dibuka (foto saja, tanpa caption). Ini belum bukti terkirim — salin caption lalu periksa dan kirim manual di grup WhatsApp."
+          : currentPlan === "caption-only"
+            ? "Share sheet selesai dibuka (teks saja, tanpa foto). Ini belum bukti terkirim — periksa grup WhatsApp dan lampirkan foto manual."
+            : "Share sheet selesai dibuka. Ini belum bukti pesan terkirim — periksa grup WhatsApp dan pastikan terkirim manual.");
+        emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
         if (caught instanceof DOMException && caught.name === "AbortError") {
@@ -196,8 +204,14 @@ export function WhatsAppShareScreen() {
               onChange={(event) => setCaptionOverride(event.currentTarget.value)}
               className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
           </label>
+          {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
+            Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
+          </p>}
           {plan === "files-only" && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
             HP ini membagikan foto tanpa caption. Salin caption dulu, lalu tempel di grup setelah foto terkirim.
+          </p>}
+          {plan === "caption-only" && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
+            HP ini hanya mendukung bagikan teks tanpa foto. Simpan foto lalu lampirkan manual di WhatsApp.
           </p>}
           {plan === "fallback" && secure && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
             HP ini tidak mendukung bagikan foto langsung. Salin caption dan simpan foto, lalu kirim manual dari WhatsApp.
@@ -211,7 +225,10 @@ export function WhatsAppShareScreen() {
               : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
                   disabled={sharing || !secure} onClick={share}>
                   <Share2 aria-hidden="true" className="size-5" />
-                  {sharing ? "Membuka bagikan…" : plan === "files-with-caption" ? "Bagikan foto + caption" : "Bagikan foto"}
+                  {sharing ? "Membuka bagikan…"
+                    : plan === "files-with-caption" ? "Bagikan foto + caption"
+                    : plan === "caption-only" ? "Bagikan caption saja (tanpa foto)"
+                    : "Bagikan foto (tanpa caption)"}
                 </Button>}
             <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
               disabled={!caption} onClick={() => { void copyCaption(); }}>

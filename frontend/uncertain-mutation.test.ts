@@ -240,3 +240,26 @@ test("AppLayout memasang banner pemulihan dan semua jalur idempoten dipersistens
     assert.ok(source.includes("persist:") || source.includes("savePendingMutation("), path);
   }
 });
+
+test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  // NEW06: SynergyItemCard memakai perhitungan refund otoritatif backend.
+  const card = read("./src/components/synergy/synergy-item-card.tsx");
+  assert.ok(card.includes("item.cancel_refund_required"));
+  // NEW07 & NEW08: QuickEntry validasi ongkir eksplisit + jadwal opsional terpisah.
+  const quick = read("./src/components/synergy/quick-entry.tsx");
+  assert.ok(quick.includes("parseShippingFee(shippingFee)"));
+  assert.ok(quick.includes("fulfillment_at: fulfillmentValue"));
+  // NEW12 & NEW17: reset pilihan bulk saat ganti filter toko + group by store_id.
+  const synergyScreen = read("./src/components/synergy/synergy-screen.tsx");
+  assert.ok(synergyScreen.includes("setStoreFilter(Number(event.currentTarget.value));"));
+  assert.ok(synergyScreen.includes("groups.get(item.store_id)"));
+  // NEW13 & NEW21: stale share key lengkap + label jujur bukan bukti terkirim.
+  const share = read("./src/components/share/whatsapp-share-screen.tsx");
+  assert.ok(share.includes("item.photoUrl"));
+  assert.ok(share.includes("stalePrepared"));
+  assert.ok(share.includes("belum bukti"));
+  // NEW18: pembeda jumlah sendiri vs Sinergi.
+  assert.ok(read("./src/components/orders/orders-screen.tsx").includes("Sendiri "));
+  assert.ok(read("./src/components/orders/order-detail.tsx").includes("Barang sendiri ("));
+});

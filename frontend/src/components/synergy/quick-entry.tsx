@@ -12,6 +12,7 @@ import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { parseRupiahAmount, paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
+import { fulfillmentExpired, fulfillmentInRange, parseShippingFee, wibTimestamp } from "@/components/orders/order-form-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import {
@@ -20,6 +21,7 @@ import {
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useOrderWrite } from "@/components/orders/use-order-write";
+import { useOrderTime } from "@/components/orders/use-order-time";
 
 interface Row {
   store_id: number;
@@ -59,6 +61,7 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
   const [channel, setChannel] = useState<Delivery>("btc");
   const [address, setAddress] = useState("");
   const [shippingFee, setShippingFee] = useState("0");
+  const [fulfillmentDate, setFulfillmentDate] = useState("");
   const [notes, setNotes] = useState("");
   const [paid, setPaid] = useState(false);
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
@@ -95,8 +98,23 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
     deduction_per_pcs: rowAmount(row.deduction_per_pcs),
   }));
   const { subtotal, unknownPrice } = synergyTotals(synergyItems);
-  const fee = channel === "btc" ? 0 : (rowAmount(shippingFee) ?? 0);
+  const parsedFee = channel === "btc" ? 0 : parseShippingFee(shippingFee);
+  const feeInvalid = channel !== "btc" && parsedFee === undefined;
+  const fee = parsedFee ?? 0;
   const total = subtotal + fee;
+  const fulfillmentValue = fulfillmentDate.trim()
+    ? wibTimestamp(`${fulfillmentDate.trim()}T15:00`)
+    : undefined;
+  const nowUnix = useOrderTime(existing.data?.server_now);
+  const fulfillmentError = fulfillmentDate.trim()
+    ? (fulfillmentValue === null || fulfillmentValue === undefined
+      ? "Tanggal jadwal tidak valid."
+      : fulfillmentExpired(fulfillmentValue, nowUnix)
+        ? "Jadwal sudah kedaluwarsa. Pilih ulang tanggal."
+        : !fulfillmentInRange(fulfillmentValue, nowUnix)
+          ? "Pilih jadwal antara hari ini dan satu tahun ke depan."
+          : undefined)
+    : undefined;
   const rowError = rows.some((row, index) => !row.store_id || !row.item_name.trim()
     || !Number.isSafeInteger(synergyItems[index].quantity) || synergyItems[index].quantity <= 0
     || (row.share_price.trim() !== "" && rowAmount(row.share_price) === undefined)
@@ -110,10 +128,13 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
     ?? rowError
     ?? (!existingOrderId && !customer ? "Pilih pelanggan dulu." : undefined)
     ?? (!existingOrderId && channel !== "btc" && !address.trim() ? "Alamat penerimaan wajib diisi." : undefined)
+    ?? (!existingOrderId && feeInvalid ? "Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000 (contoh: 50000 atau 50.000)." : undefined)
+    ?? (!existingOrderId ? fulfillmentError : undefined)
     ?? (paid && unknownPrice ? "Harga share wajib dilengkapi sebelum pembayaran." : undefined)
     ?? paymentError;
 
   const dirty = !!customer || address.trim() !== "" || notes.trim() !== "" || newStore.trim() !== ""
+    || fulfillmentDate.trim() !== ""
     || rows.some((row) => row.store_id !== 0 || row.item_name.trim() !== "" || row.variant_label.trim() !== ""
       || row.share_price.trim() !== "");
   // Entry cepat memakai jalur tulis pesanan yang sama (snapshot+retry),
@@ -142,6 +163,7 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
       customer_id: customer!.id, owner, channel,
       delivery_address: channel === "btc" ? "" : address.trim(),
       shipping_fee: fee, notes: notes.trim(),
+      fulfillment_at: fulfillmentValue ?? undefined,
       payment_status: paid ? "paid" : "unpaid",
       payment_method: "transfer",
       payments: paid ? toPaymentEntries(paymentRows) : undefined,
@@ -262,6 +284,10 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
     </Button>
 
     {!existingOrderId && <>
+      <Field label="Jadwal ambil/kirim (WIB, opsional — terpisah dari batas Keep)">
+        <input type="date" className={fieldClass} value={fulfillmentDate}
+          onChange={(event) => setFulfillmentDate(event.currentTarget.value)} />
+      </Field>
       <Field label="Catatan (opsional)">
         <input className={fieldClass} maxLength={500} value={notes}
           onChange={(event) => setNotes(event.currentTarget.value)} />

@@ -31,8 +31,12 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const [deduction, setDeduction] = useState(item.deduction_per_pcs === undefined ? "" : String(item.deduction_per_pcs));
   const [reason, setReason] = useState("");
   const [returnMethod, setReturnMethod] = useState<"cash" | "credit">("credit");
-  const [refundRows, setRefundRows] = useState<PaymentEntryDraft[]>([
-    { account_id: 1, amount: item.share_total ? String(item.share_total) : "", reference: `RETUR-${item.id}` },
+  const [refundRows, setRefundRows] = useState<PaymentEntryDraft[]>(() => [
+    {
+      account_id: 0,
+      amount: (item.cancel_refund_required ?? 0) > 0 ? String(item.cancel_refund_required) : "",
+      reference: `RETUR-${item.id}`,
+    },
   ]);
   const [storeRows, setStoreRows] = useState<PaymentEntryDraft[]>([
     { account_id: 1, amount: item.settlement_due ? String(item.settlement_due) : "", reference: `TOKO-${item.id}` },
@@ -62,8 +66,10 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const act = (action: SynergyItemAction) => mutation.send(action);
   const editable = item.settlement_status === "unsettled"
     && item.fulfillment_status !== "cancelled" && item.fulfillment_status !== "returned";
-  const refundTarget = item.share_total ?? 0;
-  const refundError = refundTarget > 0 && item.payment_status === "paid"
+  // Gunakan perhitungan otoritatif backend (kelebihan bayar aktual setelah
+  // barang keluar dari tagihan), bukan asumsi harga penuh / status paid (NEW06).
+  const refundTarget = item.cancel_refund_required ?? 0;
+  const refundError = refundTarget > 0
     ? paymentDraftError(refundRows, refundTarget, { requireReference: true }) : undefined;
   const zeroDue = item.settlement_status === "settled" && (item.settlement_due ?? 0) === 0;
   const storeError = item.settlement_status === "settled" && !zeroDue && returnMethod === "cash"
@@ -176,10 +182,9 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
       {item.physical_status === "picked_up" && (
         <p className="text-sm text-keep">Barang sudah diambil: kembalikan ke toko asal.</p>
       )}
-      {item.payment_status === "paid" && refundTarget > 0 && <>
-        <p className="text-sm">Kelebihan bayar pelanggan direfund pada transaksi yang sama.
-          Sesuaikan nominal bila pesanan punya barang lain.</p>
-        <PaymentEntries label="Refund ke pelanggan" target={refundTarget} rows={refundRows}
+      {refundTarget > 0 && <>
+        <p className="text-sm">Kelebihan bayar pelanggan <strong>{formatRupiah(refundTarget)}</strong> wajib direfund pada transaksi yang sama.</p>
+        <PaymentEntries label="Sumber refund ke pelanggan" target={refundTarget} rows={refundRows}
           onChange={setRefundRows} requireReference disabled={busy} />
         {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
       </>}
@@ -187,7 +192,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
         disabled={busy || !!refundError}
         onClick={() => act({
           action: "cancel", reason,
-          payments: item.payment_status === "paid" && refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+          payments: refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
         })}>Konfirmasi batal</Button>
     </div>}
 
@@ -219,9 +224,9 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
           {storeError && <p role="alert" className="text-sm text-destructive">{storeError}</p>}
         </>}
       </>}
-      {item.payment_status === "paid" && refundTarget > 0 && <>
-        <p className="text-sm">Refund ke pelanggan dicatat bersamaan. Sesuaikan nominal bila pesanan punya barang lain.</p>
-        <PaymentEntries label="Refund ke pelanggan" target={refundTarget} rows={refundRows}
+      {refundTarget > 0 && <>
+        <p className="text-sm">Refund ke pelanggan sebesar <strong>{formatRupiah(refundTarget)}</strong> dicatat bersamaan.</p>
+        <PaymentEntries label="Sumber refund ke pelanggan" target={refundTarget} rows={refundRows}
           onChange={setRefundRows} requireReference disabled={busy} />
         {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
       </>}
@@ -230,7 +235,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
         onClick={() => act({
           action: "return_confirm", reason,
           return_method: item.settlement_status === "settled" && !zeroDue ? returnMethod : undefined,
-          payments: item.payment_status === "paid" && refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+          payments: refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
           store_payments: item.settlement_status === "settled" && !zeroDue && returnMethod === "cash"
             ? toPaymentEntries(storeRows) : undefined,
         })}>Konfirmasi retur terkonfirmasi</Button>

@@ -96,7 +96,8 @@ export function PendingRecoveryBanner() {
         <div key={record.key} role="alert" className="grid gap-2 rounded-motif border border-keep/40 bg-card p-3 text-sm">
           <p className="font-semibold text-keep">Transaksi belum terkonfirmasi</p>
           <p className="text-muted-foreground">
-            {record.label}. Jangan catat ulang dulu; tekan Kirim ulang agar permintaan yang sama diperiksa server dengan aman.
+            {record.label} ({new Date(record.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB).
+            Jangan catat ulang dulu; tekan Kirim ulang agar permintaan yang sama diperiksa server dengan kunci idempotensi asli.
           </p>
           {errors[record.key] && <p className="text-destructive">{errors[record.key]}</p>}
           <div className="flex flex-wrap gap-2">

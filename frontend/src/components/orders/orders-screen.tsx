@@ -33,7 +33,11 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
         <p className="text-sm font-semibold tabular-nums wrap-anywhere">{formatRupiah(order.subtotal + order.shipping_fee)}</p>
       </div>
       {showCustomer && <p className="text-xs text-muted-foreground">+{order.customer_phone}</p>}
-      <p className="text-sm text-muted-foreground">{catalogNumber.format(order.quantity)} pcs{order.synergy_quantity > 0 ? ` · Sinergi ${order.synergy_quantity} pcs` : ""} · {deliveries[order.channel]}</p>
+      <p className="text-sm text-muted-foreground">
+        {order.synergy_quantity > 0
+          ? `Total ${catalogNumber.format(order.quantity)} pcs (Sendiri ${catalogNumber.format(order.quantity - order.synergy_quantity)} · Sinergi ${catalogNumber.format(order.synergy_quantity)})`
+          : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
+      </p>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
         <span className={statusClass}>{overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas") : statuses[order.status]}</span>
         {(order.status === "keep" || order.status === "prepared") && (

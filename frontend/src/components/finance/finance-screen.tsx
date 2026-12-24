@@ -170,7 +170,9 @@ export function FinanceScreen() {
             </p>
             <p className="text-xs text-muted-foreground">
               Selisih ini bukan laba dan bukan saldo rekening. Kredit toko tidak masuk kas;
-              settlement hanya mencatat uang aktual yang dibayar.
+              settlement hanya mencatat uang aktual yang dibayar. Catatan manual yang sudah dikoreksi
+              dan baris pembaliknya tetap tampil di riwayat tetapi tidak dihitung sebagai arus kas.
+              Filter harian tidak memasukkan histori lama yang waktu aktualnya tidak diketahui.
             </p>
             <div className="mt-2 grid gap-1 text-sm">
               {Object.entries(data.by_method).map(([method, totals]) => (
@@ -272,7 +274,7 @@ export function FinanceScreen() {
                   <p className="text-xs text-muted-foreground">
                     {entry.account_label} · {methodLabel(entry.method)}
                     {" · "}{orderDate.format(entry.occurred_at * 1000)} WIB
-                    {entry.is_historical ? " · Histori lama" : ""}
+                    {entry.is_historical ? " · Waktu estimasi (histori lama)" : ""}
                     {entry.correction_of ? ` · Koreksi catatan #${entry.correction_of}` : ""}
                   </p>
                   {entry.note && <p className="text-xs text-muted-foreground wrap-anywhere">{entry.note}</p>}

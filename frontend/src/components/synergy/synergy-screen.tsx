@@ -96,14 +96,24 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
   const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
   const grouped = useMemo(() => {
-    const groups = new Map<string, SynergyItem[]>();
+    // Kelompokkan berdasarkan store_id stabil agar rename toko tidak memecah
+    // daftar dan dua toko dengan nama historis sama tidak tergabung (NEW17).
+    const currentNames = new Map((stores.data?.stores ?? []).map((store) => [store.id, store.name]));
+    const groups = new Map<number, { storeId: number; storeName: string; items: SynergyItem[] }>();
     for (const item of allItems) {
-      const group = groups.get(item.store_name) ?? [];
-      group.push(item);
-      groups.set(item.store_name, group);
+      const existing = groups.get(item.store_id);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(item.store_id, {
+          storeId: item.store_id,
+          storeName: currentNames.get(item.store_id) ?? item.store_name,
+          items: [item],
+        });
+      }
     }
-    return [...groups.entries()];
-  }, [allItems]);
+    return [...groups.values()];
+  }, [allItems, stores.data]);
 
   const [rekapStoreId, setRekapStoreId] = useState(0);
   // Rekap dipin ke satu toko sejak pertama tampil. Tanpa pin, toggle
@@ -143,7 +153,12 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">
         <select className={fieldClass} value={storeFilter} disabled={navigationLocked}
-          onChange={(event) => setStoreFilter(Number(event.currentTarget.value))}>
+          onChange={(event) => {
+            setStoreFilter(Number(event.currentTarget.value));
+            // Bersihkan pilihan bulk saat pindah filter toko agar ID tersembunyi
+            // tidak ikut terproses diam-diam (NEW12).
+            setSelected(new Set());
+          }}>
           <option value={0}>Semua toko</option>
           {(stores.data?.stores ?? []).map((store) => (
             <option key={store.id} value={store.id}>{store.name}{store.archived ? " (arsip)" : ""}</option>
@@ -187,9 +202,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               Menampilkan {allItems.length} dari {itemsTotal} barang
               {allItems.length < itemsTotal && ` · sisa ${itemsTotal - allItems.length}`}
             </p>
-            {grouped.map(([storeName, group]) => <section key={storeName} className="grid gap-2">
-              <h2 className="font-semibold">{storeName} <span className="text-sm font-normal text-muted-foreground">· {group.length} baris</span></h2>
-              {group.map((item) => <SynergyItemCard key={item.id} item={item}
+            {grouped.map((group) => <section key={group.storeId} className="grid gap-2">
+              <h2 className="font-semibold">{group.storeName} <span className="text-sm font-normal text-muted-foreground">· {group.items.length} baris</span></h2>
+              {group.items.map((item) => <SynergyItemCard key={item.id} item={item}
                 disabled={navigationLocked}
                 onLockedChange={reportLock}
                 selectable={view === "active"}
@@ -244,8 +259,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  Aktif {store.active_items} baris · Eligible {store.eligible_items} baris ({formatRupiah(store.eligible_due)})
-                  {" · "}Kredit {formatRupiah(store.credit_balance)}
+                  Aktif {store.active_items} baris · Eligible {store.eligible_items} baris (
+                  {store.eligible_overflow ? "melebihi batas aman" : formatRupiah(store.eligible_due)})
+                  {" · "}Kredit {store.credit_overflow ? "melebihi batas aman" : formatRupiah(store.credit_balance)}
                 </p>
               </li>)}
             </ul>
