@@ -11,6 +11,21 @@ import {
   sendBlockedUntilReview, uncertainRetry, uncertainSend, uncertainSettle,
   updateUncertainLocks, type UncertainState,
 } from "./src/lib/use-uncertain-mutation.ts";
+import {
+  PENDING_MUTATIONS_KEY, isPendingActive, listPendingMutations, markPendingActive,
+  markPendingUncertain, removePendingMutation, replayPendingMutation, savePendingMutation,
+  type StorageLike,
+} from "./src/lib/uncertain-storage.ts";
+
+function memoryStorage(): StorageLike & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+    removeItem: (key) => { data.delete(key); },
+  };
+}
 
 test("snapshot payload+kunci terkunci saat pending dan retryOnly", () => {
   const payload = { amount: 5000, note: "asli" };
@@ -156,4 +171,72 @@ test("tab, filter, rekap, dan toggle Sinergi terkunci selama anak uncertain", ()
   assert.ok(settlement.includes("previewErrorMessage"));
   assert.ok(settlement.includes("message: previewErrorMessage"));
   assert.ok(settlement.includes("history.isFetchNextPageError"));
+  // D02: konflik 409 saat konfirmasi settlement menawarkan muat ulang rekap terbaru.
+  assert.ok(settlement.includes("settleConflict"));
+  assert.ok(settlement.includes("Tinjau ulang rekap"));
+});
+
+test("penyimpanan transaksi belum pasti tahan muat ulang dan menjaga kunci asli", async (t) => {
+  const storage = memoryStorage();
+  savePendingMutation({
+    scope: "synergy:settlement:2",
+    label: "Settlement Toko A",
+    path: "/api/synergy/settlements",
+    method: "POST",
+    body: { store_id: 2, payments: [{ account_id: 1, amount: 90000 }], note: "uji" },
+    key: "idem-settle-1",
+    deviceId: "dev-123",
+    createdAt: 1000,
+  }, storage);
+  assert.equal(listPendingMutations(storage).length, 1);
+  markPendingUncertain("idem-settle-1", storage);
+  assert.equal(listPendingMutations(storage)[0].uncertain, true);
+
+  // Hapus dengan kunci lama yang tidak cocok tidak menghapus rekaman baru.
+  removePendingMutation("synergy:settlement:2", "kunci-lain", storage);
+  assert.equal(listPendingMutations(storage).length, 1);
+
+  // Replay mengirim path, method, body, Idempotency-Key, dan X-Device-ID asli.
+  let seen: { url: string; init: RequestInit } | undefined;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    seen = { url, init };
+    return Response.json({ id: 99 });
+  });
+  await replayPendingMutation(listPendingMutations(storage)[0]);
+  assert.equal(seen?.url, "/api/synergy/settlements");
+  assert.equal(seen?.init.method, "POST");
+  assert.equal((seen?.init.headers as Record<string, string>)["Idempotency-Key"], "idem-settle-1");
+  assert.equal((seen?.init.headers as Record<string, string>)["X-Device-ID"], "dev-123");
+  assert.equal(JSON.parse(seen?.init.body as string).store_id, 2);
+
+  removePendingMutation("synergy:settlement:2", "idem-settle-1", storage);
+  assert.equal(listPendingMutations(storage).length, 0);
+  assert.equal(storage.data.has(PENDING_MUTATIONS_KEY), false);
+
+  // JSON rusak di storage tidak melempar exception.
+  storage.setItem(PENDING_MUTATIONS_KEY, "{rusak");
+  assert.deepEqual(listPendingMutations(storage), []);
+
+  // Pelacakan in-flight menjaga banner tidak muncul saat request masih berjalan.
+  markPendingActive("k-flight", true);
+  assert.equal(isPendingActive("k-flight"), true);
+  markPendingActive("k-flight", false);
+  assert.equal(isPendingActive("k-flight"), false);
+});
+
+test("AppLayout memasang banner pemulihan dan semua jalur idempoten dipersistensikan", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.ok(read("./src/components/layout/app-layout.tsx").includes("<PendingRecoveryBanner />"));
+  for (const path of [
+    "./src/components/finance/finance-screen.tsx",
+    "./src/components/payments/payment-accounts-screen.tsx",
+    "./src/components/synergy/synergy-screen.tsx",
+    "./src/components/synergy/synergy-item-card.tsx",
+    "./src/components/synergy/settlement-panel.tsx",
+    "./src/components/synergy/quick-entry.tsx",
+    "./src/components/orders/use-order-write.ts",
+  ]) {
+    const source = read(path);
+    assert.ok(source.includes("persist:") || source.includes("savePendingMutation("), path);
+  }
 });

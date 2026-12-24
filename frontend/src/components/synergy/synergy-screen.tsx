@@ -47,6 +47,13 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const bulk = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { itemIds: number[]; deduction: number }; key: string }) =>
       bulkDeduction(payload.itemIds, payload.deduction, key),
+    persist: ({ payload }) => ({
+      scope: "synergy:bulk-deduction",
+      label: `Potongan massal ${payload.itemIds.length} barang Sinergi`,
+      path: "/api/synergy/items/bulk-deduction",
+      method: "POST",
+      body: { item_ids: payload.itemIds, deduction_per_pcs: payload.deduction },
+    }),
     invalidate: [synergyKey, partnerStoresKey],
     onSuccess: () => {
       setSelected(new Set());

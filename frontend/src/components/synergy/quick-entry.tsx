@@ -71,6 +71,13 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
 
   const addStore = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { name: string }; key: string }) => createPartnerStore(payload.name, key),
+    persist: ({ payload }) => ({
+      scope: "synergy:store:create",
+      label: `Tambah toko asal ${payload.name}`,
+      path: "/api/synergy/stores",
+      method: "POST",
+      body: { name: payload.name },
+    }),
     invalidate: [partnerStoresKey],
     onSuccess: (store) => {
       setNewStore("");

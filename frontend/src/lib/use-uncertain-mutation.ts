@@ -1,6 +1,10 @@
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { generateRequestKey, isInventoryConflict, isUncertainMutationError } from "../api/inventory.ts";
+import { getDeviceId } from "./device-id.ts";
+import {
+  markPendingActive, markPendingUncertain, removePendingMutation, savePendingMutation,
+} from "./uncertain-storage.ts";
 
 export const UNCERTAIN_MESSAGE =
   "Hasil belum terkonfirmasi. Jangan ubah isian atau mencatat ulang; tekan Coba lagi agar permintaan yang sama dikirim ulang.";
@@ -39,12 +43,21 @@ export function uncertainSettle<TPayload>(
   return { phase: "failed" };
 }
 
+export interface PersistDescriptor {
+  scope: string;
+  label: string;
+  path: string;
+  method: "POST";
+  body: unknown;
+}
+
 // Mutasi berkunci idempotensi dengan snapshot payload+kunci asli.
 // Timeout/putus bukan bukti gagal: hanya retry payload yang sama yang aman.
 export function useUncertainMutation<TPayload, TResult>(options: {
   mutationFn: (request: UncertainRequest<TPayload>) => Promise<TResult>;
   onSuccess?: (result: TResult, payload: TPayload) => void | Promise<void>;
   invalidate?: QueryKey[];
+  persist?: (request: UncertainRequest<TPayload>) => PersistDescriptor | undefined;
 }) {
   const sending = useRef(false);
   const queryClient = useQueryClient();
@@ -53,19 +66,40 @@ export function useUncertainMutation<TPayload, TResult>(options: {
     retry: false,
     networkMode: "always",
     onSuccess: async (result, request) => {
+      const descriptor = options.persist?.(request);
+      if (descriptor) removePendingMutation(descriptor.scope, request.key);
       if (options.invalidate?.length) {
         await Promise.all(options.invalidate.map((queryKey) =>
           queryClient.invalidateQueries({ queryKey })));
       }
       await options.onSuccess?.(result, request.payload);
     },
-    onSettled: () => { sending.current = false; },
+    onError: (error, request) => {
+      const descriptor = options.persist?.(request);
+      if (!descriptor) return;
+      if (isUncertainMutationError(error)) markPendingUncertain(request.key);
+      else removePendingMutation(descriptor.scope, request.key);
+    },
+    onSettled: (_data, _error, request) => {
+      sending.current = false;
+      markPendingActive(request.key, false);
+    },
   });
   const retryOnly = isUncertainMutationError(mutation.error);
   const busy = mutation.isPending;
   function submit(request: UncertainRequest<TPayload>) {
     if (sending.current) return;
     sending.current = true;
+    const descriptor = options.persist?.(request);
+    if (descriptor) {
+      savePendingMutation({
+        ...descriptor,
+        key: request.key,
+        deviceId: getDeviceId(),
+        createdAt: Date.now(),
+      });
+    }
+    markPendingActive(request.key, true);
     mutation.mutate(request);
   }
   return {

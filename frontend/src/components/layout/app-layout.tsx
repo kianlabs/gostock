@@ -3,6 +3,7 @@ import { HeaderActions } from "@/components/auth/header-actions";
 import { cn } from "@/lib/utils";
 import { activeTabFromHash } from "@/lib/navigation";
 import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
+import { PendingRecoveryBanner } from "./pending-recovery-banner";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -51,6 +52,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
             mainClassName,
           )}
         >
+          <PendingRecoveryBanner />
           {children}
         </main>
         {footer === undefined ? <BottomNav {...nav} /> : footer}

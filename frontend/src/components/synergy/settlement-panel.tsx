@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { isInventoryConflict } from "@/api/inventory";
 import {
   createSettlement, fetchSettlementPreview, fetchSettlements, partnerStoresKey, synergyKey,
   type PartnerStore,
@@ -48,6 +49,13 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
     mutationFn: ({ payload, key }: {
       payload: { payments: ReturnType<typeof toPaymentEntries>; note: string }; key: string;
     }) => createSettlement(store.id, payload.payments, payload.note, key),
+    persist: ({ payload }) => ({
+      scope: `synergy:settlement:${store.id}`,
+      label: `Settlement ${store.name}`,
+      path: "/api/synergy/settlements",
+      method: "POST",
+      body: { store_id: store.id, payments: payload.payments, note: payload.note },
+    }),
     invalidate: [synergyKey, partnerStoresKey, ["finance"]],
     onSuccess: (settlement) => {
       setRows([{ account_id: 1, amount: "", reference: "" }]);
@@ -58,6 +66,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
       });
     },
   });
+  const settleConflict = isInventoryConflict(settle.error);
   useDraftGuard(
     settle.locked || note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""),
     settle.locked ? UNCERTAIN_MESSAGE : undefined);
@@ -124,8 +133,19 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
 
   // Retry settlement asli tetap tersedia walau preview gagal dimuat ulang
   // atau eligible sudah kosong karena kiriman pertama sebenarnya berhasil.
-  const retryBlock = <UncertainFeedback error={settle.error} busy={settle.busy}
-    retryOnly={settle.retryOnly} onRetry={settle.retry} />;
+  const retryBlock = <>
+    <UncertainFeedback error={settle.error} busy={settle.busy}
+      retryOnly={settle.retryOnly} onRetry={settle.retry} />
+    {settleConflict && (
+      <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm">
+        <p>Barang eligible atau kredit toko berubah saat konfirmasi. Muat ulang rekap terbaru sebelum mengirim ulang.</p>
+        <Button type="button" variant="secondary" className="h-11 justify-self-start rounded-full px-4"
+          onClick={() => { settle.reset(); void preview.refetch(); }}>
+          Tinjau ulang rekap
+        </Button>
+      </div>
+    )}
+  </>;
 
   if (preview.isPending && !settle.locked) return <CatalogState status={{ kind: "loading" }} />;
   if (preview.isError && !preview.data) {
@@ -181,7 +201,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
       </Field>
       {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}
       <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
-        disabled={!!paymentError || navigationLocked || preview.isError}
+        disabled={!!paymentError || navigationLocked || settleConflict || preview.isError}
         onClick={() => settle.send({
           payments: cashDue > 0 ? toPaymentEntries(rows) : [], note: note.trim(),
         })}>

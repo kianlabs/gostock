@@ -6,9 +6,21 @@ import { dashboardKey } from "@/api/dashboard";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
 import { useDraftGuard } from "@/lib/use-draft-guard";
+import { getDeviceId } from "@/lib/device-id";
+import {
+  markPendingActive, markPendingUncertain, removePendingMutation, savePendingMutation,
+} from "@/lib/uncertain-storage";
 import { sendBlockedUntilReview } from "@/lib/use-uncertain-mutation";
 
 type Request = { path: string; body: OrderInput | OrderAction; key: string };
+
+function orderPersistMeta(path: string, body: OrderInput | OrderAction) {
+  if (path === "/api/orders") {
+    return { scope: "order:create", label: "Catat pesanan baru" };
+  }
+  const action = "action" in body ? body.action : "tindakan";
+  return { scope: `order:${path}:${action}`, label: `Tindakan pesanan (${action})` };
+}
 
 export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
   extraInvalidate: readonly (readonly unknown[])[] = []) {
@@ -24,11 +36,21 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
     mutationFn: ({ path, body, key }: Request) => orderWrite(path, body, key),
     retry: false,
     networkMode: "always",
-    onSuccess: refresh,
-    onError: async (error) => {
+    onSuccess: (_data, request) => {
+      const meta = orderPersistMeta(request.path, request.body);
+      removePendingMutation(meta.scope, request.key);
+      return refresh();
+    },
+    onError: async (error, request) => {
+      const meta = orderPersistMeta(request.path, request.body);
+      if (isUncertainMutationError(error)) markPendingUncertain(request.key);
+      else removePendingMutation(meta.scope, request.key);
       if (isInventoryConflict(error)) await refresh();
     },
-    onSettled: () => { sending.current = false; },
+    onSettled: (_data, _error, request) => {
+      sending.current = false;
+      markPendingActive(request.key, false);
+    },
   });
 
   const { error, variables } = mutation;
@@ -41,6 +63,18 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
   function submit(request: Request) {
     if (sending.current) return;
     sending.current = true;
+    const meta = orderPersistMeta(request.path, request.body);
+    savePendingMutation({
+      scope: meta.scope,
+      label: meta.label,
+      path: request.path,
+      method: "POST",
+      body: request.body,
+      key: request.key,
+      deviceId: getDeviceId(),
+      createdAt: Date.now(),
+    });
+    markPendingActive(request.key, true);
     // Segarkan cache bersama setelah navigasi. Hanya layar pengirim yang boleh mengalihkan pengguna.
     mutation.mutate(request, { onSuccess: ({ id }) => {
       releaseDraft();

@@ -100,6 +100,13 @@ function AccountSheet({ account, onClose, onSaved }: {
     }) => account
       ? updatePaymentAccount(account.id, payload)
       : createPaymentAccount(payload, key),
+    persist: ({ payload }) => account ? undefined : {
+      scope: "payment-account:create",
+      label: `Tambah penerima ${payload.label.trim()}`,
+      path: "/api/payment-accounts",
+      method: "POST",
+      body: payload,
+    },
     onSuccess: async (saved) => {
       emitToast({ title: account ? "Penerima diperbarui" : "Penerima ditambahkan", detail: saved.label });
       await onSaved();

@@ -68,6 +68,13 @@ export function FinanceScreen() {
       payload: { category: string; amount: number; account_id: number; occurred_at: number; note: string };
       key: string;
     }) => createManualFinance(payload, key),
+    persist: ({ payload }) => ({
+      scope: "finance:manual",
+      label: `Pengeluaran kas ${formatRupiah(payload.amount)}`,
+      path: "/api/finance/manual",
+      method: "POST",
+      body: payload,
+    }),
     invalidate: [financeKey],
     onSuccess: () => {
       setManualAmount("");
@@ -81,6 +88,13 @@ export function FinanceScreen() {
   const correct = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { id: number; reason: string }; key: string }) =>
       correctFinanceEntry(payload.id, payload.reason, key),
+    persist: ({ payload }) => ({
+      scope: `finance:correction:${payload.id}`,
+      label: `Koreksi catatan kas #${payload.id}`,
+      path: `/api/finance/entries/${payload.id}/correction`,
+      method: "POST",
+      body: { reason: payload.reason },
+    }),
     invalidate: [financeKey],
     onSuccess: () => {
       setCorrecting(undefined);
