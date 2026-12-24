@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
 import type { Customer } from "./src/api/customers.ts";
 import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
-import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
+import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
 const order = (created_at: number) => ({ created_at }) as Order;
 const legacyOrder = {
@@ -92,4 +92,12 @@ test("legacy unscheduled order shows no epoch in the edit draft", () => {
   assert.equal(scheduleChange(0, ""), undefined);
   assert.equal(scheduleChange(0, "2027-01-01T00:00"), Date.UTC(2026, 11, 31, 17) / 1000);
   assert.equal(reviewedInfo(legacyOrder, legacyOrder, infoDraft(legacyOrder)).fulfillment, "");
+});
+
+test("keep cutoff 15.00 WIB and one pending day", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  assert.equal(keepCutoff(wib("2026-12-21T14:59:59")), wib("2026-12-21T15:00:00"));
+  assert.equal(keepCutoff(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
+  assert.equal(pendingDeadline(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
+  assert.equal(pendingDeadline(wib("2026-12-22T15:00:00")), wib("2026-12-23T15:00:00"));
 });

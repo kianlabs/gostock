@@ -93,7 +93,6 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	beforeMidnight := time.Date(2026, 12, 31, 23, 59, 50, 0, orders.WIB)
 	afterMidnight := beforeMidnight.Add(20 * time.Second)
 	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
-	input.KeepUntil = beforeMidnight.Add(time.Hour).Unix()
 	input.FulfillmentAt = time.Date(2026, 12, 31, 23, 59, 0, 0, orders.WIB).Unix()
 	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	op := database.Operation{Scope: "orders:create", Key: "retry-after-midnight", Fingerprint: "same-body"}

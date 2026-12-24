@@ -124,6 +124,15 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 010 menyimpan cutoff Keep awal di `orders.keep_initial_until` beserta
+histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).
+Pesanan lama memakai `keep_until` yang sudah tercatat sebagai cutoff awal,
+tidak dihitung ulang. Cutoff pesanan baru pukul 15.00 WIB; pencatatan mulai
+15.00 jatuh tempo besok 15.00, dan Pending manual satu kali sampai 15.00
+hari berikutnya setelah cutoff awal. Lewat batas tidak membatalkan pesanan
+atau melepas stok otomatis. Daftar pesanan urut pencatatan terbaru dengan
+grup tanggal pencatatan WIB; daftar persiapan tetap urut jadwal.
+
 Skema 009 menambahkan kesiapan per barang: `order_items.prepared_quantity`
 dan `order_items.created_at`. Saat migrasi, barang pada pesanan yang sudah
 siap atau selesai dianggap sudah disiapkan penuh, sedangkan barang pada
@@ -154,11 +163,12 @@ serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
 frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
 motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
 objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–009). Objek tambahan atau definisi SQL manual yang berbeda dapat
+(001–010). Objek tambahan atau definisi SQL manual yang berbeda dapat
 ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
 pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
 tertunda; pada skema 009, verifier juga memeriksa batas
-`prepared_quantity`.
+`prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
+batas Pending satu kali.
 Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
 gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
 transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
@@ -170,7 +180,7 @@ menolak skema 6. Untuk rollback sebelum penulisan dibuka kembali, pulihkan
 snapshot pra-upgrade beserta versi aplikasi sebelumnya di direktori bersih.
 Jika sudah ada transaksi baru, rekonsiliasi dahulu agar transaksi tidak hilang.
 
-Setiap POST pesanan memerlukan `Idempotency-Key`. Kedelapan aksi pada pesanan
+Setiap POST pesanan memerlukan `Idempotency-Key`. Kesembilan aksi pada pesanan
 yang sudah ada memerlukan `expected_revision` dari tampilan yang dikonfirmasi.
 Kirim `confirmed_total` dalam Rupiah termasuk ongkir saat membuat pesanan
 lunas, mencatat pelunasan, menambah barang lunas (total akhir), atau

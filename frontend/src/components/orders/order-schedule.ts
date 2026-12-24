@@ -59,3 +59,14 @@ export function orderGroupKey(order: Pick<Order, "created_at">): string {
 export function preparationGroupKey(order: Pick<Order, "fulfillment_at">): string {
   return order.fulfillment_at ? `date:${wibDateValue(order.fulfillment_at)}` : "unscheduled";
 }
+
+// Samakan cutoff backend: sebelum 15.00 WIB hari itu, mulai 15.00 besok.
+export function keepCutoff(nowUnix: number): number {
+  const date = wibDateValue(nowUnix);
+  const todayCutoff = Date.parse(`${date}T15:00:00+07:00`) / 1000;
+  return nowUnix < todayCutoff ? todayCutoff : Date.parse(`${addWibDays(date, 1)}T15:00:00+07:00`) / 1000;
+}
+
+export function pendingDeadline(initialUnix: number): number {
+  return Date.parse(`${addWibDays(wibDateValue(initialUnix), 1)}T15:00:00+07:00`) / 1000;
+}

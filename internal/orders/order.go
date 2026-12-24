@@ -78,6 +78,10 @@ type Order struct {
 	PreparedQuantity int64  `json:"prepared_quantity"`
 	PhotoURL         string `json:"photo_url"`
 	KeepUntil        int64  `json:"keep_until"`
+	// KeepInitialUntil cutoff awal; KeepUntil berubah setelah Pending.
+	KeepInitialUntil   int64 `json:"keep_initial_until"`
+	KeepExtendedAt     int64 `json:"keep_extended_at,omitempty"`
+	KeepExtensionCount int   `json:"keep_extension_count"`
 	FulfillmentAt    int64  `json:"fulfillment_at"`
 	CreatedAt        int64  `json:"created_at"`
 	UpdatedAt        int64  `json:"updated_at"`
@@ -187,20 +191,30 @@ func validateOrder(input *OrderInput) error {
 	return validateOrderItems(input.Items)
 }
 
-// Tinjau kembali pukul 15.00 WIB. Tenggat hanya mengubah tampilan, reservasi tetap aktif.
-func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
-	keep, fulfillment := input.KeepUntil, input.FulfillmentAt
+// Cutoff Keep harian pukul 15.00 WIB: dicatat sebelum 15.00 jatuh tempo
+// hari itu juga, mulai 15.00 tepat jatuh tempo besok 15.00.
+func keepCutoff(now time.Time) int64 {
 	local := now.In(WIB)
-	review := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, WIB)
-	if !review.After(now) {
-		review = review.AddDate(0, 0, 1)
+	cutoff := time.Date(local.Year(), local.Month(), local.Day(), 15, 0, 0, 0, WIB)
+	if !cutoff.After(now) {
+		cutoff = cutoff.AddDate(0, 0, 1)
 	}
-	if keep == 0 {
-		keep = review.Unix()
+	return cutoff.Unix()
+}
+
+// Pending satu kali sampai 15.00 WIB hari berikutnya setelah cutoff awal.
+func pendingDeadline(initial int64) int64 {
+	local := time.Unix(initial, 0).In(WIB)
+	return time.Date(local.Year(), local.Month(), local.Day()+1, 15, 0, 0, 0, WIB).Unix()
+}
+
+func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
+	keep := keepCutoff(now)
+	// Batas khusus dari klien lama ditolak agar tidak ada dua aturan.
+	if input.KeepUntil != 0 && input.KeepUntil != keep {
+		return 0, 0, httpapi.InputError("Batas Keep dihitung otomatis pukul 15.00 WIB. Muat ulang formulir pesanan.")
 	}
-	if keep <= now.Unix() || keep > now.Add(24*time.Hour).Unix() {
-		return 0, 0, httpapi.InputError("Batas keep harus dalam 24 jam ke depan.")
-	}
+	fulfillment := input.FulfillmentAt
 	if fulfillment == 0 {
 		fulfillment = keep
 	}

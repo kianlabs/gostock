@@ -15,11 +15,10 @@ test("WIB crosses midnight independently of the browser timezone", () => {
   assert.equal(wibTimestamp("2026-02-29T15:00"), null);
 });
 
-test("keep expires strictly after now and at most 24 hours later", () => {
-  const schedule = { fulfillment: "2027-01-01T23:59" };
-  assert.ok(orderFormError({ ...form, ...schedule, keep: "2027-01-01T00:00" }, now));
-  assert.equal(orderFormError({ ...form, ...schedule, keep: "2027-01-02T00:00" }, now), undefined);
-  assert.ok(orderFormError({ ...form, ...schedule, keep: "2027-01-02T00:01" }, now));
+test("keep deadline is automatic and never sent by the form", () => {
+  const input = buildOrderInput({ ...form, fulfillment: "2027-01-01T23:59" }, [{ variant_id: 1, quantity: 1 }], now);
+  assert.ok(input);
+  assert.equal("keep_until" in input, false);
 });
 
 test("schedule must be chosen explicitly", () => {

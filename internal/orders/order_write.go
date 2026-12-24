@@ -29,11 +29,11 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 			return err
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO orders(customer_id,customer_name,customer_phone,owner,channel,
-			delivery_address,shipping_fee,notes,status,payment_status,payment_method,keep_until,
+			delivery_address,shipping_fee,notes,status,payment_status,payment_method,keep_until,keep_initial_until,
 			created_at,fulfillment_at,updated_at)
-			SELECT id,name,phone,?,?,?, ?,?,'keep',?,?,?,?,?,? FROM customers WHERE id=? RETURNING id`,
+			SELECT id,name,phone,?,?,?, ?,?,'keep',?,?,?,?,?,?,? FROM customers WHERE id=? RETURNING id`,
 			input.Owner, input.Channel, input.Address, input.ShippingFee, input.Notes, input.PaymentStatus, input.PaymentMethod,
-			keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
+			keep, keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}
@@ -165,6 +165,7 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 // add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
 // reduce_item: hanya keep/prepared yang belum lunas.
 // set_item_prepared: centang siap per barang, idempoten.
+// extend_keep: Pending manual satu kali dari cutoff awal.
 // Status prepared hanya bila semua barang disiapkan penuh; barang lama
 // yang sudah siap tidak ikut ter-reset oleh tambah/kurangi/ganti penerimaan.
 // Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
@@ -178,9 +179,11 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			return err
 		}
 		order := Order{ID: id}
-		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
+		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision,
+			keep_until,keep_initial_until,COALESCE(keep_extended_at,0),keep_extension_count
 			FROM orders WHERE id=?`, id).
-			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision)
+			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision,
+				&order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount)
 		if err != nil {
 			return err
 		}
@@ -303,6 +306,25 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			notification = &notifications.Event{
 				Type: notifications.OrderItemsReduced, Items: []notifications.ItemDelta{reduced},
 			}
+		case "extend_keep":
+			// Pending manual satu kali; lewat batas tidak membatalkan apa pun.
+			if order.KeepExtensionCount >= 1 {
+				return orderConflict("Pending sudah dipakai satu kali untuk pesanan ini.")
+			}
+			initial := order.KeepInitialUntil
+			if initial <= 0 {
+				initial = order.KeepUntil
+			}
+			target := pendingDeadline(initial)
+			if target <= now.Unix() {
+				return orderConflict("Batas Pending sudah terlewat. Hubungi pelanggan untuk keputusan Keep berikutnya.")
+			}
+			eventDetail = fmt.Sprintf("Batas Keep %s WIB menjadi Pending sampai %s WIB",
+				time.Unix(order.KeepUntil, 0).In(WIB).Format("02 Jan 2006 15.04"),
+				time.Unix(target, 0).In(WIB).Format("02 Jan 2006 15.04"))
+			order.KeepUntil = target
+			order.KeepExtendedAt = now.Unix()
+			order.KeepExtensionCount = 1
 		case "edit_info":
 			eventDetail, err = order.editInfo(action, now)
 			if err != nil {
@@ -311,9 +333,15 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		default:
 			return httpapi.InputError("Aksi pesanan tidak valid.")
 		}
+		var extendedAt any
+		if order.KeepExtendedAt > 0 {
+			extendedAt = order.KeepExtendedAt
+		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
+			keep_until=?,keep_extended_at=?,keep_extension_count=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
-			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(), id, action.ExpectedRevision).Scan(&receipt.ID)
+			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(),
+			order.KeepUntil, extendedAt, order.KeepExtensionCount, id, action.ExpectedRevision).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
 		}

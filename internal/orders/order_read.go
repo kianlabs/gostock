@@ -14,7 +14,7 @@ import (
 )
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
-	o.shipping_fee,o.notes,o.status,o.payment_status,o.payment_method,o.subtotal,o.keep_until,o.fulfillment_at,
+	o.shipping_fee,o.notes,o.status,o.payment_status,o.payment_method,o.subtotal,o.keep_until,o.keep_initial_until,COALESCE(o.keep_extended_at,0),o.keep_extension_count,o.fulfillment_at,
 	o.created_at,o.updated_at,o.revision,
 	COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0),
 	COALESCE((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id),0),
@@ -26,7 +26,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
-		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.KeepUntil,
+		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
 		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.PreparedQuantity, &order.PhotoURL)
 	return order, err
 }

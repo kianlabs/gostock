@@ -13,7 +13,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { fulfillmentLabel } from "./order-schedule";
+import { fulfillmentLabel, pendingDeadline } from "./order-schedule";
 import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
 import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems, unpreparedPcs } from "./order-preparation";
 import { OrderThumbnail } from "./orders-screen";
@@ -25,7 +25,7 @@ const eventLabels: Record<string, string> = {
   created: "Pesanan dicatat", paid: "Lunas saat dicatat", pay: "Pembayaran dicatat", prepare: "Barang siap",
   complete: "Barang diserahkan", cancel: "Keep dibatalkan", refund: "Pengembalian dana dikonfirmasi",
   add_items: "Barang ditambahkan", reduce_item: "Barang dikurangi", edit_info: "Informasi pesanan diperbarui",
-  set_item_prepared: "Kesiapan barang diubah",
+  set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
 
 export function OrderDetailScreen({ id }: { id: number }) {
@@ -87,8 +87,9 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <div className={`grid gap-1 text-sm ${panelClass}`}>
       <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
         {payments[order.payment_status]} · {order.payment_method === "cash" ? "Cash" : "Transfer"}</strong></div>
-      {active && <div className="flex flex-wrap justify-between gap-2"><span>Batas Keep</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
-      {expired && <p className="text-destructive">Keep jatuh tempo. Stok masih direservasi.</p>}
+      {active && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
+      {active && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
+      {expired && <p className="text-destructive">{order.keep_extension_count > 0 ? "Pending lewat batas." : "Keep lewat batas."} Stok masih direservasi, tidak dibatalkan otomatis.</p>}
     </div>
     <div className="flex items-center justify-between gap-2 px-3">
       <a href={`#/pelanggan/${order.customer_id}`} className="app-control flex min-h-11 min-w-0 flex-col justify-center rounded-search focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring wrap-anywhere">
@@ -162,6 +163,11 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         ) : (
           <Button variant="secondary" className={actionClass} onClick={() => choose("complete")}>Selesaikan serah terima</Button>
         )
+      )}
+      {active && order.keep_extension_count === 0 && (
+        <Button variant="secondary" className={actionClass} onClick={() => choose("extend_keep")}>
+          Pending sampai {orderDate.format(pendingDeadline(order.keep_initial_until || order.keep_until) * 1000)} WIB
+        </Button>
       )}
       {active && <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>Batalkan keep</Button>}
     </div>
@@ -444,7 +450,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     pay: "Pembayaran dicatat",
     prepare: "Barang ditandai siap",
     complete: "Serah terima selesai",
-    cancel: "Keep dibatalkan",
+    cancel: "Keep dibatalkan", extend_keep: "Pending Keep dicatat",
     add_items: "Barang ditambahkan",
   };
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
@@ -455,7 +461,8 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     const available = action === "pay" ? latest.status !== "cancelled" && latest.payment_status === "unpaid"
       : action === "prepare" ? latest.status === "keep"
         : action === "complete" ? latest.status === "prepared" && latest.payment_status === "paid"
-          : isActive(latest);
+          : action === "extend_keep" ? isActive(latest) && latest.keep_extension_count === 0
+            : isActive(latest);
     return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? () => {
       setRefunded(false);
       if (method === order.payment_method) setMethod(latest.payment_method);
@@ -471,13 +478,20 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const blockedUnpaidComplete = action === "complete" && order.payment_status !== "paid";
   const titles: Partial<Record<OrderAction["action"], string>> = {
     pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
-    cancel: "Batalkan keep pesanan?", add_items: "Tambah barang",
+    cancel: "Batalkan keep pesanan?", add_items: "Tambah barang", extend_keep: "Pending Keep satu kali?",
   };
   return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
     <div className="mt-3 grid gap-3">
       <OrderSummary order={order} />
       {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.busy || mutation.retryOnly}
         onChange={(e) => setMethod(e.currentTarget.value as Payment)}><option value="transfer">Transfer</option><option value="cash">Cash</option></select></Field>}
+      {action === "extend_keep" && (
+        <p className="text-sm">
+          Batas Keep berubah dari {orderDate.format(order.keep_until * 1000)} WIB menjadi Pending sampai{" "}
+          <strong>{orderDate.format(pendingDeadline(order.keep_initial_until || order.keep_until) * 1000)} WIB</strong>.
+          Pending hanya bisa dipakai satu kali. Jadwal ambil/kirim tidak berubah.
+        </p>
+      )}
       {action === "cancel" && <>
         <p className="text-sm">Stok Keep yang belum diserahkan kembali menjadi Ready.</p>
         <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} placeholder="Contoh: pelanggan batal ambil" maxLength={300} rows={1}
@@ -510,7 +524,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
               expected_revision: order.revision,
               confirmed_total: action === "pay" || needsRefund ? total : undefined,
             })}>
-            {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : action === "cancel" ? "Batalkan keep" : "Konfirmasi"}
+            {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : action === "cancel" ? "Batalkan keep" : action === "extend_keep" ? "Ya, Pending" : "Konfirmasi"}
           </Button>
         )}
       </div>

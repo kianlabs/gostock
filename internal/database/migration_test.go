@@ -156,8 +156,8 @@ func TestMigrationV8ToV9BackfillsPreparedPerItem(t *testing.T) {
 		t.Fatalf("migrasi v8 ke v9 gagal: %v", err)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
-		t.Fatalf("versi skema = %d, %v; seharusnya 9", version, err)
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 	want := map[string]int{"keep": 0, "prepared": 2, "completed": 2, "cancelled": 0}
 	for i, status := range statuses {
@@ -178,5 +178,45 @@ func TestMigrationV8ToV9BackfillsPreparedPerItem(t *testing.T) {
 	var orders, subtotal int
 	if err := db.QueryRow("SELECT COUNT(*),COALESCE(SUM(subtotal),0) FROM orders").Scan(&orders, &subtotal); err != nil || orders != 4 || subtotal != 560000 {
 		t.Fatalf("data pesanan berubah saat migrasi: %d pesanan subtotal %d, %v", orders, subtotal, err)
+	}
+}
+
+func TestMigrationKeepPendingPreservesExistingDeadline(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 9; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 9"); err != nil {
+		t.Fatal(err)
+	}
+	// Batas khusus lama (bukan 15.00) tidak boleh dihitung ulang diam-diam.
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
+		VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','paid','cash',70000,1234567890,1000,1234567890,1000)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var keep, initial int64
+	var count int
+	if err := db.QueryRow("SELECT keep_until,keep_initial_until,keep_extension_count FROM orders WHERE id=1").Scan(&keep, &initial, &count); err != nil {
+		t.Fatal(err)
+	}
+	if keep != 1234567890 || initial != keep || count != 0 {
+		t.Fatalf("keep=%d initial=%d count=%d", keep, initial, count)
+	}
+	if _, err := db.Exec("UPDATE orders SET keep_extension_count=2 WHERE id=1"); err == nil {
+		t.Fatal("Pending kedua diterima skema")
 	}
 }

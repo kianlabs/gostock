@@ -90,9 +90,9 @@ export function OrderInformation({ draft, update, locked, error, day }: {
             }} />
         </Field>
       </div>
-      {selectedDate && <Field label="Batas Keep khusus (opsional, maks. 24 jam)">
-        <input type="datetime-local" className={fieldClass} value={draft.keep} onChange={(e) => set("keep", e.currentTarget.value)} />
-      </Field>}
+      <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
+        Batas Keep otomatis pukul 15.00 WIB. Dicatat mulai 15.00, batasnya besok 15.00. Bisa Pending satu kali sampai 15.00 hari berikutnya.
+      </p>
     </fieldset>
     <Field label="Catatan pesanan (opsional)"><textarea rows={2} maxLength={500} placeholder="Contoh: titip plastik terpisah" className={fieldClass} value={draft.note} onChange={(e) => set("note", e.currentTarget.value)} /></Field>
     {error && <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">{error}</p>}

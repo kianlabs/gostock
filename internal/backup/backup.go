@@ -167,6 +167,12 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot prepared quantity check failed")
 		}
 	}
+	if version >= 10 {
+		var invalidKeep bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE keep_initial_until<=0 OR keep_extension_count NOT BETWEEN 0 AND 1 OR (keep_extension_count=1 AND keep_extended_at IS NULL))").Scan(&invalidKeep); err != nil || invalidKeep {
+			return errors.New("snapshot keep pending check failed")
+		}
+	}
 	if version >= 8 {
 		var pending bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE status='pending')").Scan(&pending); err != nil || pending {

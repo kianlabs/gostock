@@ -49,6 +49,9 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
   prepared_quantity: number;
   photo_url: string;
   keep_until: number;
+  keep_initial_until: number;
+  keep_extended_at?: number;
+  keep_extension_count: number;
   fulfillment_at: number;
   created_at: number;
   revision: number;
@@ -60,7 +63,7 @@ export interface OrderDetail extends Order {
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
