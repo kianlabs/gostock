@@ -428,6 +428,11 @@ func TestSynergyDirectPickupFromKeepWithoutReserve(t *testing.T) {
 	if pickupList := synergyItemsView(t, f, "view=pickup"); len(pickupList) != 1 || pickupList[0].ID != item.ID {
 		t.Fatalf("view=pickup sebelum ambil = %+v, want item #%d", pickupList, item.ID)
 	}
+	// GET /api/orders melampirkan store_names untuk tree Hari -> Nama Toko -> Pelanggan.
+	page := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
+	if len(page.Orders) != 1 || len(page.Orders[0].StoreNames) != 1 || page.Orders[0].StoreNames[0] != "Toko Langsung" {
+		t.Fatalf("order store_names = %+v, want [Toko Langsung]", page.Orders)
+	}
 	// Aksi pickup langsung dari status keep harus berhasil.
 	synergyAction(t, f, item.ID, "direct-pickup-act", synergy.ItemAction{Action: "pickup"}, http.StatusOK)
 	got := mvpOrderDetail(t, f, orderID).SynergyItems[0]

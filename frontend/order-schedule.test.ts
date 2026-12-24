@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
 import type { Customer } from "./src/api/customers.ts";
 import { buildOrderInput, freshOrderInput, fulfillmentDateTimestamp, fulfillmentExpired, fulfillmentInRange, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
-import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
+import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, orderStoreGroup, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
 const order = (status: Order["status"], fulfillment_at: number, created_at = fulfillment_at) =>
   ({ status, fulfillment_at, created_at }) as Order;
@@ -157,4 +157,11 @@ test("REV07-SCH02: frontend group keys align with backend across active, complet
   assert.equal(orderGroupKey(order("prepared", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
   assert.equal(orderGroupKey(order("completed", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
   assert.equal(orderGroupKey(order("completed", wib("2026-12-24T23:59:00")), now), "date:2026-12-24");
+});
+
+test("orderStoreGroup classifies own stock, single partner store, and mixed orders without duplication", () => {
+  assert.deepEqual(orderStoreGroup({ quantity: 2, synergy_quantity: 0 }), { key: "own", label: "Stok sendiri", rank: 0 });
+  assert.deepEqual(orderStoreGroup({ quantity: 1, synergy_quantity: 1, store_names: ["DCHIC"] }), { key: "store:dchic", label: "DCHIC", rank: 1 });
+  assert.deepEqual(orderStoreGroup({ quantity: 3, synergy_quantity: 1, store_names: ["DCHIC"] }), { key: "mixed:stok sendiri+dchic", label: "Campuran · Stok sendiri + DCHIC", rank: 2 });
+  assert.deepEqual(orderStoreGroup({ quantity: 2, synergy_quantity: 2, store_names: ["DCHIC", "Toko B"] }), { key: "mixed:dchic+toko b", label: "Campuran · DCHIC + Toko B", rank: 2 });
 });

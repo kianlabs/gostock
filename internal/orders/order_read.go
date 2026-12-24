@@ -354,7 +354,74 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 			Now:   effectiveNow,
 		}.encode()
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil {
+		return OrderPage{}, err
+	}
+	if err := attachOrderStoreNames(ctx, conn, page.Orders); err != nil {
+		return OrderPage{}, err
+	}
+	return page, nil
+}
+
+// Muat nama toko Sinergi unik per pesanan dalam satu kueri snapshot agar
+// daftar Pesanan dapat dikelompokkan Hari -> Nama Toko -> Pelanggan tanpa N+1.
+func attachOrderStoreNames(ctx context.Context, conn *sql.Conn, items []Order) error {
+	if len(items) == 0 {
+		return nil
+	}
+	placeholders := make([]string, len(items))
+	args := make([]any, len(items))
+	indexByID := make(map[int]int, len(items))
+	for i, item := range items {
+		placeholders[i] = "?"
+		args[i] = item.ID
+		indexByID[item.ID] = i
+	}
+	query := `SELECT s.order_id, ps.name,
+			CASE WHEN s.fulfillment_status NOT IN ('cancelled','returned') THEN 1 ELSE 0 END AS is_active
+		FROM synergy_items s
+		JOIN partner_stores ps ON ps.id = s.store_id
+		WHERE s.order_id IN (` + strings.Join(placeholders, ",") + `)
+		GROUP BY s.order_id, ps.name, is_active
+		ORDER BY s.order_id, ps.name COLLATE NOCASE`
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("list order store names: %w", err)
+	}
+	defer rows.Close()
+	activeStores := map[int][]string{}
+	allStores := map[int][]string{}
+	appendUnique := func(m map[int][]string, id int, name string) {
+		for _, existing := range m[id] {
+			if existing == name {
+				return
+			}
+		}
+		m[id] = append(m[id], name)
+	}
+	for rows.Next() {
+		var orderID int
+		var name string
+		var isActive int
+		if err := rows.Scan(&orderID, &name, &isActive); err != nil {
+			return err
+		}
+		if isActive == 1 {
+			appendUnique(activeStores, orderID, name)
+		}
+		appendUnique(allStores, orderID, name)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, idx := range indexByID {
+		if names := activeStores[id]; len(names) > 0 {
+			items[idx].StoreNames = names
+		} else if names := allStores[id]; len(names) > 0 {
+			items[idx].StoreNames = names
+		}
+	}
+	return nil
 }
 
 func (r *Repository) orderDetail(ctx context.Context, id int) (OrderDetail, error) {

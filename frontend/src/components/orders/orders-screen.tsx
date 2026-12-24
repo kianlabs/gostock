@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, paymentFilters, isRefundOnly, statuses, type Order } from "@/api/orders";
-import { addWibDays, orderGroupKey, scheduleDateLabel, wibDateValue } from "./order-schedule";
+import { addWibDays, orderGroupKey, orderStoreGroup, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
@@ -209,6 +209,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
   const list = useMovingList();
   const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [openedStores, setOpenedStores] = useState<Record<string, boolean>>({});
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
@@ -262,8 +263,41 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
             </span>
           </button>
           <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
-            <div className="grid divide-y">
-              {entries.length ? entries.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)
+            <div className="grid gap-1.5 pt-1.5">
+              {entries.length ? (() => {
+                const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number }>();
+                for (const order of entries) {
+                  const store = orderStoreGroup(order);
+                  const bucket = storeBuckets.get(store.key) ?? { ...store, orders: [], quantity: 0 };
+                  bucket.orders.push(order);
+                  bucket.quantity += order.quantity;
+                  storeBuckets.set(store.key, bucket);
+                }
+                const sortedStores = [...storeBuckets.values()].sort((a, b) =>
+                  a.rank - b.rank || a.label.localeCompare(b.label, "id-ID"));
+                return <ul className="ml-3 grid gap-1.5 border-l border-border pl-2.5">
+                  {sortedStores.map((store) => {
+                    const storeStateKey = `${item.key}::${store.key}`;
+                    const storeOpen = !!openedStores[storeStateKey];
+                    return <li key={store.key}>
+                      <button type="button" aria-expanded={storeOpen}
+                        className="app-control flex w-full items-center gap-2 rounded-search bg-secondary/70 px-3 py-2.5 text-left"
+                        onClick={() => setOpenedStores((current) => ({ ...current, [storeStateKey]: !storeOpen }))}>
+                        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${storeOpen ? "" : "-rotate-90"}`} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold wrap-anywhere">{store.label}</span>
+                          <span className="block text-xs text-muted-foreground tabular-nums">{store.orders.length} pesanan · {store.quantity} pcs</span>
+                        </span>
+                      </button>
+                      <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
+                        <div className="grid divide-y pl-1">
+                          {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)}
+                        </div>
+                      </div>
+                    </li>;
+                  })}
+                </ul>;
+              })()
                 : <p className="px-3 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
             </div>
           </div>
