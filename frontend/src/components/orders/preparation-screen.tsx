@@ -11,6 +11,8 @@ import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
 import { fulfillmentLabel, preparationGroupKey, scheduleDateLabel } from "./order-schedule";
+import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems, unpreparedPcs } from "./order-preparation";
+import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useWibDay } from "./use-wib-day";
 
@@ -76,6 +78,9 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     entries.push(order);
     byDate.set(key, entries);
   }
+  for (const entries of byDate.values()) {
+    entries.sort((a, b) => Number(a.status === "prepared") - Number(b.status === "prepared"));
+  }
   const dateTotals = [...(summary?.groups ?? [])];
   const known = new Set(dateTotals.map((item) => item.key));
   const partialKeys = new Set<string>();
@@ -85,8 +90,33 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       partialKeys.add(key);
     }
   }
+  const toggleItem = (order: PreparationRow, item: PreparationRow["items"][number]) => {
+    setTarget(order.id);
+    mutation.send(`/api/orders/${order.id}/actions`, {
+      action: "set_item_prepared", item_id: item.id,
+      prepared: !isItemPrepared(item), expected_revision: order.revision,
+    });
+  };
+  const renderItem = (order: PreparationRow, item: PreparationRow["items"][number]) => {
+    const done = isItemPrepared(item);
+    return <li key={item.id} className={`flex items-center gap-2 py-2 ${done ? "opacity-60" : ""}`}>
+      <ItemPreparedCheckbox checked={done} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
+        label={`${done ? "Batalkan siap" : "Tandai siap"} ${orderItemName(item)} ukuran ${item.size}`}
+        onToggle={() => toggleItem(order, item)} />
+      <OrderThumbnail url={item.photo_url} />
+      <p className="min-w-0 flex-1 text-sm wrap-anywhere">
+        <span className="flex flex-wrap items-center gap-2">{orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}</span>
+        <span className="block text-muted-foreground">Ukuran {item.size}{done ? " · Sudah disiapkan" : ""}</span>
+      </p>
+      <strong className="text-info">{item.quantity} pcs</strong>
+    </li>;
+  };
   const renderOrders = (subset: PreparationRow[]) => groupBy === "motifs" ? <PickingByMotif orders={subset} /> : <ul className="app-list-enter grid gap-3">
-    {subset.map((order) => <li key={order.id} className={panelClass}>
+    {subset.map((order) => {
+      const { pending, done } = splitPreparedItems(order.items);
+      const remaining = unpreparedPcs(order.items);
+      const ready = preparedPcs(order.items);
+      return <li key={order.id} className={panelClass}>
       <div className="flex items-start justify-between gap-2">
         <h3 className="font-semibold">{order.customer_name} · {orderNumber(order.id)}</h3>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${order.status === "prepared" ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
@@ -95,18 +125,27 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       </div>
       <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {fulfillmentLabel(order.fulfillment_at)}</p>
       {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
-      <ul className="my-2 divide-y divide-border">{order.items.map((item) => <li key={item.id} className="flex items-center gap-2 py-2">
-        <OrderThumbnail url={item.photo_url} /><p className="min-w-0 flex-1 text-sm wrap-anywhere">{orderItemName(item)}<span className="block text-muted-foreground">Ukuran {item.size}</span></p>
-        <strong className="text-info">{item.quantity} pcs</strong>
-      </li>)}</ul>
+      {remaining > 0
+        ? <p className="mt-1 text-sm font-semibold text-keep">Belum disiapkan {remaining} pcs{ready > 0 && <span className="text-ready"> · sudah disiapkan {ready} pcs</span>}</p>
+        : <p className="mt-1 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>}
+      {pending.length > 0 && <ul className="my-2 divide-y divide-border">{pending.map((item) => renderItem(order, item))}</ul>}
+      {done.length > 0 && (pending.length > 0
+        ? <details className="my-2">
+            <summary className="app-control flex min-h-11 cursor-pointer items-center rounded-search text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              Sudah disiapkan sebelumnya ({preparedPcs(done)} pcs)
+            </summary>
+            <ul className="divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>
+          </details>
+        : <ul className="my-2 divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>)}
       <div className="flex flex-wrap justify-between gap-1">
         {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
           onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
-          {mutation.busy && target === order.id ? "Menyimpan…" : "Tandai siap"}
+          {mutation.busy && target === order.id ? "Menyimpan…" : ready > 0 ? "Tandai semua siap" : "Tandai siap"}
         </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Sudah disiapkan</p>}
         <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
       </div>
-    </li>)}
+    </li>;
+    })}
   </ul>;
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title="Siapkan barang" subtitle="Daftar ambil gudang" back="#/beranda" />
@@ -131,7 +170,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
     {mutation.retryOnly && target && <Button className={actionClass} onClick={mutation.retry}>Coba lagi · {orderNumber(target)}</Button>}
     {mutation.conflict && target && <div role="alert" className="my-2 grid gap-2 text-sm text-keep">
-      <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum menandai siap.</p>
+      <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum melanjutkan.</p>
       <Button className={actionClass} disabled={result.isError || result.isFetching} onClick={mutation.reset}>Tinjau ulang</Button>
     </div>}
     {result.isError && result.data && <RefetchErrorBanner message="Daftar persiapan gagal diperbarui." onRetry={() => { void result.refetch(); }} />}

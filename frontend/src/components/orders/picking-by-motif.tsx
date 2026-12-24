@@ -21,13 +21,14 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
         group = { item, pendingQty: 0, preparedQty: 0, orders: new Map() };
         groups.set(key, group);
       }
-      if (order.status === "prepared") group.preparedQty += item.quantity;
-      else group.pendingQty += item.quantity;
+      group.preparedQty += item.prepared_quantity;
+      group.pendingQty += item.quantity - item.prepared_quantity;
       group.orders.set(order.id, { order, quantity: (group.orders.get(order.id)?.quantity ?? 0) + item.quantity });
     }
   }
+  const sorted = [...groups.entries()].sort((a, b) => Number(b[1].pendingQty > 0) - Number(a[1].pendingQty > 0));
   return <ul className="app-list-enter grid divide-y border-t">
-    {[...groups.entries()].map(([key, { item, pendingQty, preparedQty, orders }]) => {
+    {sorted.map(([key, { item, pendingQty, preparedQty, orders }]) => {
       const total = pendingQty + preparedQty;
       return <li key={key} className="px-3 py-4">
         <div className="flex items-center gap-3">
@@ -57,7 +58,7 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
                 </span>
                 <span className="flex shrink-0 items-center gap-2 tabular-nums">
                   <span className={`rounded-full px-2 py-0.5 text-xs ${prepared ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
-                    {prepared ? "Siap" : "Keep"}
+                    {prepared ? "Siap" : "Belum siap"}
                   </span>
                   <span>{pieces} pcs</span>
                 </span>

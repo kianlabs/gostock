@@ -236,9 +236,9 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
             <p>Total saat ini {formatRupiah(order.subtotal + fees)} termasuk ongkir</p>
             <strong>Total baru {formatRupiah(total)}</strong>
           </div>}
-          {order?.status === "prepared" && (
+          {order && order.prepared_quantity > 0 && (
             <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
-              Menambah barang akan mengembalikan status pesanan ke <strong>Keep aktif</strong> untuk disiapkan ulang.
+              Barang lama yang sudah disiapkan tetap siap. Barang tambahan ditandai <strong>Baru</strong> dan perlu disiapkan.
             </p>
           )}
           {order?.payment_status === "paid" && <label className="flex min-h-11 items-center gap-2 text-sm">

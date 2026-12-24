@@ -37,6 +37,9 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
         <span className={statusClass}>{overdue ? "Keep jatuh tempo" : statuses[order.status]}</span>
         <span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>{payments[order.payment_status]}</span>
+        {(order.status === "keep" || order.status === "prepared") && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
+          <span className="text-keep">Belum disiapkan {order.quantity - order.prepared_quantity} pcs</span>
+        )}
         <span className="ml-auto text-muted-foreground">{orderNumber(order.id)} · {orderDate.format(order.created_at * 1000)}</span>
       </div>
     </div>

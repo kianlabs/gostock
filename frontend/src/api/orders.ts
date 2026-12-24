@@ -17,6 +17,10 @@ export interface OrderItem extends OrderSelection {
   motif_name: string;
   hide_motif_name?: boolean;
   size: string;
+  // Penuh (sama dengan quantity) berarti barang ini sudah disiapkan.
+  prepared_quantity: number;
+  // Lebih baru dari created_at pesanan berarti barang tambahan (label Baru).
+  created_at: number;
   unit_price: number;
   photo_url: string;
 }
@@ -42,6 +46,7 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
   payment_status: "paid" | "unpaid" | "refunded";
   subtotal: number;
   quantity: number;
+  prepared_quantity: number;
   photo_url: string;
   keep_until: number;
   fulfillment_at: number;
@@ -55,7 +60,7 @@ export interface OrderDetail extends Order {
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
@@ -63,6 +68,7 @@ export interface OrderAction {
   items?: OrderSelection[];
   item_id?: number;
   remove_quantity?: number;
+  prepared?: boolean;
   channel?: Delivery;
   delivery_address?: string;
   shipping_fee?: number;
@@ -79,6 +85,7 @@ export interface PreparationRow {
   status: OrderStatus;
   delivery_address: string;
   fulfillment_at: number;
+  created_at: number;
   items: OrderItem[];
 }
 
