@@ -254,7 +254,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 
 	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
-		COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id) +
+		COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
 		` GROUP BY group_key ORDER BY group_key DESC`
@@ -420,10 +420,10 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 	groupRows, err := conn.QueryContext(ctx, `SELECT
 		CASE WHEN o.fulfillment_at=0 THEN 'unscheduled'
 			ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END AS group_key,
-		COUNT(*),COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id) +
+		COUNT(*),COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0),
 		COALESCE(SUM(CASE WHEN o.status='prepared' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id) +
+		COALESCE(SUM(COALESCE((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status IN ('picked_up','delivered')),0)),0)
 		FROM orders o WHERE o.status IN ('keep','prepared') AND (?='' OR o.channel=?) AND (?=0 OR o.status='keep')
 		GROUP BY group_key ORDER BY group_key`, channel, channel, pendingFlag)

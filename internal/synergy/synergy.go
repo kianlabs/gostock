@@ -33,7 +33,9 @@ type Store struct {
 	ActiveItems   int    `json:"active_items"`
 	EligibleDue   int64  `json:"eligible_due"`
 	EligibleItems int    `json:"eligible_items"`
+	EligibleOver  bool   `json:"eligible_overflow,omitempty"`
 	CreditBalance int64  `json:"credit_balance"`
+	CreditOver    bool   `json:"credit_overflow,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
 }
@@ -62,38 +64,116 @@ const eligibleWhere = `s.store_id=? AND s.fulfillment_status='delivered'
 		>= o.subtotal + o.shipping_fee`
 
 func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store, error) {
+	conn, release, err := database.ReadSnapshot(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	query := `SELECT st.id,st.name,st.archived_at IS NOT NULL,st.created_at,st.updated_at,
 		(SELECT COUNT(*) FROM synergy_items s WHERE s.store_id=st.id
 			AND (s.fulfillment_status IN ('keep','reserved','picked_up','return_pending')
-				OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return'))),
-		(SELECT COUNT(*) FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE ` +
-		strings.Replace(eligibleWhere, "s.store_id=?", "s.store_id=st.id", 1) + `),
-		COALESCE((SELECT SUM((s.share_price-s.deduction_per_pcs)*s.quantity)
-			FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE ` +
-		strings.Replace(eligibleWhere, "s.store_id=?", "s.store_id=st.id", 1) + `),0),
-		COALESCE((SELECT SUM(remaining) FROM store_credits c WHERE c.store_id=st.id),0)
+				OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return')))
 		FROM partner_stores st`
 	if !includeArchived {
 		query += " WHERE st.archived_at IS NULL"
 	}
-	query += " ORDER BY st.archived_at IS NOT NULL, lower(st.name)"
-	rows, err := db.QueryContext(ctx, query)
+	query += " ORDER BY st.archived_at IS NOT NULL, lower(st.name), st.id"
+	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	stores := []Store{}
+	byID := map[int]int{}
 	for rows.Next() {
 		var store Store
 		var archived int
-		if err := rows.Scan(&store.ID, &store.Name, &archived, &store.CreatedAt, &store.UpdatedAt,
-			&store.ActiveItems, &store.EligibleItems, &store.EligibleDue, &store.CreditBalance); err != nil {
+		if err := rows.Scan(&store.ID, &store.Name, &archived, &store.CreatedAt, &store.UpdatedAt, &store.ActiveItems); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		store.Archived = archived == 1
+		byID[store.ID] = len(stores)
 		stores = append(stores, store)
 	}
-	return stores, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(stores) == 0 {
+		return stores, nil
+	}
+	// Agregasi setoran dan kredit di Go dengan checked arithmetic agar
+	// melampaui maxAmount tidak memicu overflow SQLite diam-diam (R01).
+	eligRows, err := conn.QueryContext(ctx, `SELECT s.store_id,s.quantity,s.share_price,s.deduction_per_pcs
+		FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE `+
+		strings.Replace(eligibleWhere, "s.store_id=? AND ", "", 1))
+	if err != nil {
+		return nil, err
+	}
+	for eligRows.Next() {
+		var storeID, qty int
+		var share, deduction int64
+		if err := eligRows.Scan(&storeID, &qty, &share, &deduction); err != nil {
+			eligRows.Close()
+			return nil, err
+		}
+		idx, ok := byID[storeID]
+		if !ok {
+			continue
+		}
+		stores[idx].EligibleItems++
+		if stores[idx].EligibleOver {
+			continue
+		}
+		unitDue := share - deduction
+		if unitDue < 0 || qty <= 0 || unitDue > maxAmount/int64(qty) {
+			stores[idx].EligibleOver = true
+			stores[idx].EligibleDue = 0
+			continue
+		}
+		lineDue := unitDue * int64(qty)
+		if lineDue > maxAmount-stores[idx].EligibleDue {
+			stores[idx].EligibleOver = true
+			stores[idx].EligibleDue = 0
+			continue
+		}
+		stores[idx].EligibleDue += lineDue
+	}
+	if err := eligRows.Err(); err != nil {
+		eligRows.Close()
+		return nil, err
+	}
+	eligRows.Close()
+
+	creditRows, err := conn.QueryContext(ctx, "SELECT store_id,remaining FROM store_credits WHERE remaining>0")
+	if err != nil {
+		return nil, err
+	}
+	for creditRows.Next() {
+		var storeID int
+		var remaining int64
+		if err := creditRows.Scan(&storeID, &remaining); err != nil {
+			creditRows.Close()
+			return nil, err
+		}
+		idx, ok := byID[storeID]
+		if !ok || stores[idx].CreditOver {
+			continue
+		}
+		if remaining < 0 || remaining > maxAmount-stores[idx].CreditBalance {
+			stores[idx].CreditOver = true
+			stores[idx].CreditBalance = 0
+			continue
+		}
+		stores[idx].CreditBalance += remaining
+	}
+	if err := creditRows.Err(); err != nil {
+		creditRows.Close()
+		return nil, err
+	}
+	creditRows.Close()
+	return stores, nil
 }
 
 func createStore(ctx context.Context, db *sql.DB, input StoreInput, op database.Operation, now time.Time) (Store, error) {
@@ -178,15 +258,16 @@ type ItemPage struct {
 	Total      int                  `json:"total"`
 }
 
-// Cursor mengikuti urutan tampil persis: nama toko, keep_until, id.
+// Cursor keyset memakai kolom imutabel (store_id, id) agar perpanjangan
+// keep_until atau rename toko di tengah paging tidak menggandakan atau
+// melewatkan baris (R02).
 type itemCursor struct {
-	StoreName string `json:"s"`
-	KeepUntil int64  `json:"k"`
-	ID        int    `json:"i"`
+	StoreID int `json:"sid"`
+	ID      int `json:"i"`
 }
 
 func encodeItemCursor(item orders.SynergyItem) string {
-	body, _ := json.Marshal(itemCursor{StoreName: item.StoreName, KeepUntil: item.KeepUntil, ID: item.ID})
+	body, _ := json.Marshal(itemCursor{StoreID: item.StoreID, ID: item.ID})
 	return base64.RawURLEncoding.EncodeToString(body)
 }
 
@@ -196,7 +277,7 @@ func parseItemCursor(raw string) (itemCursor, error) {
 		return itemCursor{}, httpapi.InputError("Posisi halaman Sinergi tidak valid.")
 	}
 	var cursor itemCursor
-	if err := json.Unmarshal(body, &cursor); err != nil || cursor.ID <= 0 || cursor.KeepUntil < 0 {
+	if err := json.Unmarshal(body, &cursor); err != nil || cursor.StoreID <= 0 || cursor.ID <= 0 {
 		return itemCursor{}, httpapi.InputError("Posisi halaman Sinergi tidak valid.")
 	}
 	return cursor, nil
@@ -247,15 +328,13 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, cursor
 		if err != nil {
 			return ItemPage{}, err
 		}
-		pageTests = append(pageTests,
-			"(s.store_name>? OR (s.store_name=? AND o.keep_until>?) OR (s.store_name=? AND o.keep_until=? AND s.id>?))")
-		pageArgs = append(pageArgs, cursor.StoreName, cursor.StoreName, cursor.KeepUntil,
-			cursor.StoreName, cursor.KeepUntil, cursor.ID)
+		pageTests = append(pageTests, "(s.store_id>? OR (s.store_id=? AND s.id>?))")
+		pageArgs = append(pageArgs, cursor.StoreID, cursor.StoreID, cursor.ID)
 	}
 	pageArgs = append(pageArgs, limit+1)
 	rows, err := conn.QueryContext(ctx, "SELECT "+orders.SynergyColumnsForList()+
 		" FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE "+
-		strings.Join(pageTests, " AND ")+" ORDER BY s.store_name, o.keep_until, s.id LIMIT ?", pageArgs...)
+		strings.Join(pageTests, " AND ")+" ORDER BY s.store_id, s.id LIMIT ?", pageArgs...)
 	if err != nil {
 		return ItemPage{}, err
 	}
@@ -351,9 +430,21 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 		return err
 	}
 	if status == "keep" || status == "prepared" {
-		status, err = orders.RefreshPreparedStatus(ctx, tx, orderID)
-		if err != nil {
+		var activeItems int
+		if err := tx.QueryRowContext(ctx, `SELECT
+			COALESCE((SELECT SUM(quantity) FROM order_items WHERE order_id=?),0) +
+			COALESCE((SELECT SUM(quantity) FROM synergy_items WHERE order_id=?
+				AND fulfillment_status NOT IN ('cancelled','returned')),0)`, orderID, orderID).Scan(&activeItems); err != nil {
 			return err
+		}
+		if activeItems == 0 {
+			// Jangan ciptakan pesanan aktif kosong atau siap tanpa barang.
+			status = "cancelled"
+		} else {
+			status, err = orders.RefreshPreparedStatus(ctx, tx, orderID)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	var shippingFee, paid, refunded int64

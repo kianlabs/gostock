@@ -315,6 +315,13 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
 			}
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tidak memiliki barang aktif untuk disiapkan.")
+			}
 			if _, err := tx.ExecContext(ctx, "UPDATE order_items SET prepared_quantity=quantity WHERE order_id=?", id); err != nil {
 				return err
 			}
@@ -618,11 +625,29 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 	return receipt, err
 }
 
-// refreshPreparedStatus: pesanan siap hanya bila tidak ada barang yang
-// belum disiapkan penuh.
+// countActiveOrderItems menghitung total pcs aktif (stok sendiri + Sinergi
+// yang belum batal/retur) agar pesanan campuran atau kosong terdeteksi akurat.
+func countActiveOrderItems(ctx context.Context, tx *sql.Tx, id int) (int, error) {
+	var total int
+	err := tx.QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT SUM(quantity) FROM order_items WHERE order_id=?),0) +
+		COALESCE((SELECT SUM(quantity) FROM synergy_items WHERE order_id=?
+			AND fulfillment_status NOT IN ('cancelled','returned')),0)`, id, id).Scan(&total)
+	return total, err
+}
+
+// refreshPreparedStatus: pesanan siap hanya bila punya barang aktif dan
+// tidak ada barang yang belum disiapkan penuh.
 func refreshPreparedStatus(ctx context.Context, tx *sql.Tx, id int) (string, error) {
+	active, err := countActiveOrderItems(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if active == 0 {
+		return "keep", nil
+	}
 	var pending bool
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE order_id=? AND prepared_quantity<quantity)", id).Scan(&pending)
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE order_id=? AND prepared_quantity<quantity)", id).Scan(&pending)
 	if err != nil {
 		return "", err
 	}
@@ -688,8 +713,8 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 	if action.RemoveQuantity > itemQty {
 		return 0, "", notifications.ItemDelta{}, httpapi.InputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
 	}
-	var totalQty int
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
+	totalQty, err := countActiveOrderItems(ctx, tx, id)
+	if err != nil {
 		return 0, "", notifications.ItemDelta{}, err
 	}
 	if totalQty-action.RemoveQuantity <= 0 {
@@ -749,13 +774,19 @@ func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) er
 		return err
 	}
 	if len(entries) == 0 {
-		// Pesanan Sinergi saja memang tanpa pergerakan stok sendiri.
+		// Pesanan Sinergi saja memang tanpa pergerakan stok sendiri, tetapi
+		// tetap wajib memiliki minimal satu barang Sinergi yang belum batal/retur
+		// saat diselesaikan (serah terima tidak boleh kosong).
 		var synergy int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM synergy_items WHERE order_id=?", id).Scan(&synergy); err != nil {
+		query := "SELECT COUNT(*) FROM synergy_items WHERE order_id=?"
+		if complete {
+			query += " AND fulfillment_status NOT IN ('cancelled','returned')"
+		}
+		if err := tx.QueryRowContext(ctx, query, id).Scan(&synergy); err != nil {
 			return err
 		}
 		if synergy == 0 {
-			return orderConflict("Tidak ada barang untuk diproses.")
+			return orderConflict("Tidak ada barang aktif untuk diproses.")
 		}
 		return nil
 	}

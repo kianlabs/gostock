@@ -222,9 +222,7 @@ func TestSynergyItemsPaginationBeyond500(t *testing.T) {
 	for _, view := range []string{"active", "pickup"} {
 		seen := map[int]bool{}
 		cursor := ""
-		var lastStore string
-		var lastKeep int64
-		var lastID int
+		var lastStoreID, lastID int
 		pages := 0
 		for {
 			query := fmt.Sprintf("view=%s&limit=100", view)
@@ -243,12 +241,10 @@ func TestSynergyItemsPaginationBeyond500(t *testing.T) {
 					t.Fatalf("%s barang %d dobel", view, item.ID)
 				}
 				seen[item.ID] = true
-				if item.StoreName < lastStore ||
-					(item.StoreName == lastStore && item.KeepUntil < lastKeep) ||
-					(item.StoreName == lastStore && item.KeepUntil == lastKeep && item.ID < lastID) {
-					t.Fatalf("%s urutan mundur di %+v setelah %s/%d/%d", view, item, lastStore, lastKeep, lastID)
+				if item.StoreID < lastStoreID || (item.StoreID == lastStoreID && item.ID < lastID) {
+					t.Fatalf("%s urutan mundur di %+v setelah store=%d id=%d", view, item, lastStoreID, lastID)
 				}
-				lastStore, lastKeep, lastID = item.StoreName, item.KeepUntil, item.ID
+				lastStoreID, lastID = item.StoreID, item.ID
 			}
 			if page.NextCursor == "" {
 				break

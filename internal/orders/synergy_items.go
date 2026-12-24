@@ -24,28 +24,31 @@ type SynergyInput struct {
 }
 
 type SynergyItem struct {
-	ID                int    `json:"id"`
-	OrderID           int    `json:"order_id"`
-	StoreID           int    `json:"store_id"`
-	StoreName         string `json:"store_name"`
-	ItemName          string `json:"item_name"`
-	VariantLabel      string `json:"variant_label,omitempty"`
-	Quantity          int    `json:"quantity"`
-	SharePrice        *int64 `json:"share_price,omitempty"`
-	DeductionPerPcs   *int64 `json:"deduction_per_pcs,omitempty"`
-	FulfillmentStatus string `json:"fulfillment_status"`
-	PhysicalStatus    string `json:"physical_status"`
-	PaymentStatus     string `json:"payment_status"`
-	SettlementStatus  string `json:"settlement_status"`
-	ShareTotal        *int64 `json:"share_total,omitempty"`
-	DeductionTotal    *int64 `json:"deduction_total,omitempty"`
-	SettlementDue     *int64 `json:"settlement_due,omitempty"`
-	CustomerName      string `json:"customer_name,omitempty"`
-	OrderStatus       string `json:"order_status,omitempty"`
-	KeepUntil         int64  `json:"keep_until,omitempty"`
-	KeepExtended      bool   `json:"keep_extended,omitempty"`
-	CreatedAt         int64  `json:"created_at"`
-	UpdatedAt         int64  `json:"updated_at"`
+	ID                   int    `json:"id"`
+	OrderID              int    `json:"order_id"`
+	StoreID              int    `json:"store_id"`
+	StoreName            string `json:"store_name"`
+	ItemName             string `json:"item_name"`
+	VariantLabel         string `json:"variant_label,omitempty"`
+	Quantity             int    `json:"quantity"`
+	SharePrice           *int64 `json:"share_price,omitempty"`
+	DeductionPerPcs      *int64 `json:"deduction_per_pcs,omitempty"`
+	FulfillmentStatus    string `json:"fulfillment_status"`
+	PhysicalStatus       string `json:"physical_status"`
+	PaymentStatus        string `json:"payment_status"`
+	SettlementStatus     string `json:"settlement_status"`
+	ShareTotal           *int64 `json:"share_total,omitempty"`
+	DeductionTotal       *int64 `json:"deduction_total,omitempty"`
+	SettlementDue        *int64 `json:"settlement_due,omitempty"`
+	CustomerName         string `json:"customer_name,omitempty"`
+	OrderStatus          string `json:"order_status,omitempty"`
+	KeepUntil            int64  `json:"keep_until,omitempty"`
+	KeepExtended         bool   `json:"keep_extended,omitempty"`
+	OrderTotalAmount     int64  `json:"order_total_amount,omitempty"`
+	OrderNetPaid         int64  `json:"order_net_paid,omitempty"`
+	CancelRefundRequired int64  `json:"cancel_refund_required,omitempty"`
+	CreatedAt            int64  `json:"created_at"`
+	UpdatedAt            int64  `json:"updated_at"`
 }
 
 func validateSynergyInputs(inputs []SynergyInput) error {
@@ -121,7 +124,10 @@ func insertSynergyItems(ctx context.Context, tx *sql.Tx, orderID int, inputs []S
 
 const synergyColumns = `s.id,s.order_id,s.store_id,s.store_name,s.item_name,s.variant_label,s.quantity,
 	s.share_price,s.deduction_per_pcs,s.fulfillment_status,s.physical_status,s.settlement_status,
-	s.created_at,s.updated_at,o.customer_name,o.status,o.payment_status,o.keep_until,o.keep_extension_count`
+	s.created_at,s.updated_at,o.customer_name,o.status,o.payment_status,o.keep_until,o.keep_extension_count,
+	o.subtotal+o.shipping_fee,
+	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+		- COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)`
 
 func scanSynergyItem(row rowScanner) (SynergyItem, error) {
 	var item SynergyItem
@@ -130,7 +136,8 @@ func scanSynergyItem(row rowScanner) (SynergyItem, error) {
 	err := row.Scan(&item.ID, &item.OrderID, &item.StoreID, &item.StoreName, &item.ItemName,
 		&item.VariantLabel, &item.Quantity, &share, &deduction, &item.FulfillmentStatus,
 		&item.PhysicalStatus, &item.SettlementStatus, &item.CreatedAt, &item.UpdatedAt,
-		&item.CustomerName, &item.OrderStatus, &item.PaymentStatus, &item.KeepUntil, &extended)
+		&item.CustomerName, &item.OrderStatus, &item.PaymentStatus, &item.KeepUntil, &extended,
+		&item.OrderTotalAmount, &item.OrderNetPaid)
 	if err != nil {
 		return item, err
 	}
@@ -140,6 +147,12 @@ func scanSynergyItem(row rowScanner) (SynergyItem, error) {
 		item.SharePrice = &value
 		total := value * int64(item.Quantity)
 		item.ShareTotal = &total
+		// Perhitungan otoritatif refund bila barang ini dibatalkan/diretur:
+		// kelebihan bayar bersih dibanding sisa tagihan setelah barang keluar.
+		req := item.OrderNetPaid - (item.OrderTotalAmount - total)
+		if req > 0 {
+			item.CancelRefundRequired = req
+		}
 	}
 	if deduction.Valid {
 		value := deduction.Int64
