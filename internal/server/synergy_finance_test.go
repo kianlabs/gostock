@@ -414,3 +414,27 @@ func TestFinanceBookSimulationAndCorrection(t *testing.T) {
 		"kas-koreksi-auto", finance.CorrectionInput{Reason: "Coba"})
 	requireInventoryStatus(t, response, http.StatusConflict)
 }
+
+func TestSynergyDirectPickupFromKeepWithoutReserve(t *testing.T) {
+	f, _, _, customerID := paymentFixture(t)
+	store := createStore(t, f, "Toko Langsung")
+	share, deduction := int64(230000), int64(10000)
+	orderID := createMVPOrder(t, f, synergyOrder(customerID, orders.SynergyInput{
+		StoreID: store.ID, ItemName: "Dress Uji", Quantity: 1, SharePrice: &share, DeductionPerPcs: &deduction,
+	}), "direct-pickup-order").ID
+	item := mvpOrderDetail(t, f, orderID).SynergyItems[0]
+
+	// Barang keep langsung muncul di checklist view=pickup tanpa langkah reserve.
+	if pickupList := synergyItemsView(t, f, "view=pickup"); len(pickupList) != 1 || pickupList[0].ID != item.ID {
+		t.Fatalf("view=pickup sebelum ambil = %+v, want item #%d", pickupList, item.ID)
+	}
+	// Aksi pickup langsung dari status keep harus berhasil.
+	synergyAction(t, f, item.ID, "direct-pickup-act", synergy.ItemAction{Action: "pickup"}, http.StatusOK)
+	got := mvpOrderDetail(t, f, orderID).SynergyItems[0]
+	if got.FulfillmentStatus != "picked_up" || got.PhysicalStatus != "picked_up" {
+		t.Fatalf("status pasca direct pickup = %+v, want picked_up/picked_up", got)
+	}
+	if pickupList := synergyItemsView(t, f, "view=pickup"); len(pickupList) != 0 {
+		t.Fatalf("view=pickup pasca ambil = %+v, want kosong", pickupList)
+	}
+}

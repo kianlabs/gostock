@@ -121,11 +121,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
     )}
     <UncertainFeedback error={mutation.error} busy={mutation.busy} retryOnly={mutation.retryOnly} onRetry={mutation.retry} />
     <div className="flex flex-wrap gap-2">
-      {item.fulfillment_status === "keep" && (
-        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
-          onClick={() => act({ action: "reserve" })}>Toko sudah menyisihkan</Button>
-      )}
-      {item.fulfillment_status === "reserved" && (
+      {(item.fulfillment_status === "keep" || item.fulfillment_status === "reserved") && (
         <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
           onClick={() => act({ action: "pickup" })}>Sudah diambil</Button>
       )}

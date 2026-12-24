@@ -304,6 +304,9 @@ test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
   // NEW06: SynergyItemCard memakai perhitungan refund otoritatif backend.
   const card = read("./src/components/synergy/synergy-item-card.tsx");
   assert.ok(card.includes("item.cancel_refund_required"));
+  // UAT-03: tombol "Sudah diambil" langsung aktif dari status keep (tanpa langkah "Toko sudah menyisihkan").
+  assert.ok(!card.includes("Toko sudah menyisihkan"));
+  assert.ok(card.includes('item.fulfillment_status === "keep" || item.fulfillment_status === "reserved"'));
   // NEW07 & NEW08: QuickEntry validasi ongkir eksplisit + jadwal opsional terpisah.
   const quick = read("./src/components/synergy/quick-entry.tsx");
   assert.ok(quick.includes("parseShippingFee(shippingFee)"));

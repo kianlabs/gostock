@@ -291,8 +291,8 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, cursor
 		// Kewajiban ambil/retur fisik dari barang batal tetap terlihat sampai kembali ke toko.
 		tests = append(tests, "(s.fulfillment_status IN ('keep','reserved','picked_up','return_pending') OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return'))")
 	case "pickup":
-		// Checklist ambil: disisihkan toko, plus batal yang tetap harus diambil.
-		tests = append(tests, "(s.fulfillment_status='reserved' OR s.physical_status='awaiting_return_pickup')")
+		// Checklist ambil: menunggu diambil dari toko, plus batal yang tetap harus diambil.
+		tests = append(tests, "(s.fulfillment_status IN ('keep','reserved') OR s.physical_status='awaiting_return_pickup')")
 	case "pending":
 		tests = append(tests, "s.fulfillment_status IN ('keep','reserved','picked_up') AND o.status IN ('keep','prepared') AND (o.keep_extension_count=1 OR o.keep_until<=?)")
 		args = append(args, now.Unix())
@@ -566,11 +566,11 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 			}
 			detail = "Disisihkan toko asal"
 		case "pickup":
-			if state.FulfillmentStatus != "reserved" {
-				return conflict("Tandai disisihkan toko dulu sebelum diambil.")
+			if state.FulfillmentStatus != "keep" && state.FulfillmentStatus != "reserved" {
+				return conflict("Barang ini tidak sedang menunggu diambil.")
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET fulfillment_status='picked_up',
-				physical_status='picked_up',picked_at=?,updated_at=? WHERE id=? AND fulfillment_status='reserved'`,
+				physical_status='picked_up',picked_at=?,updated_at=? WHERE id=? AND fulfillment_status IN ('keep','reserved')`,
 				now.Unix(), now.Unix(), id); err != nil {
 				return err
 			}

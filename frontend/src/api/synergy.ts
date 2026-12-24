@@ -85,7 +85,7 @@ export const synergyKey = ["synergy"] as const;
 export const partnerStoresKey = ["partner-stores"] as const;
 
 export const fulfillmentLabels: Record<SynergyItem["fulfillment_status"], string> = {
-  keep: "Keep, menunggu toko",
+  keep: "Keep, siap diambil",
   reserved: "Disisihkan toko",
   picked_up: "Sudah diambil",
   delivered: "Diserahkan",
