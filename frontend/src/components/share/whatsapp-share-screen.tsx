@@ -73,7 +73,7 @@ export function WhatsAppShareScreen() {
   const photoCaptionFor = (item: ShareCandidate) => perPhotoOverrides?.[item.motifId] ?? sharePhotoCaption(item);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
-  const plan = files ? sharePlan(navigator, files, caption) : undefined;
+  const plan = files ? sharePlan(navigator, files, "") : undefined;
   const secure = window.isSecureContext;
 
   function toggle(item: ShareCandidate) {
@@ -119,22 +119,15 @@ export function WhatsAppShareScreen() {
     if (!files || sharing) return;
     setError(undefined);
     setNotice(undefined);
-    const currentPlan = sharePlan(navigator, files, caption);
-    if (currentPlan === "fallback") {
+    const currentPlan = sharePlan(navigator, files, "");
+    if (currentPlan !== "files-only") {
       setError(new Error("HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption untuk kirim manual dari WhatsApp."));
       return;
     }
-    const data: ShareData = currentPlan === "files-with-caption"
-      ? { files, text: caption }
-      : currentPlan === "files-only" ? { files } : { text: caption };
     setSharing(true);
-    navigator.share(data)
+    navigator.share({ files })
       .then(() => {
-        setNotice(currentPlan === "files-with-caption"
-          ? "Share sheet foto + caption selesai dibuka. Ini belum bukti terkirim — periksa grup WhatsApp dan pastikan terkirim manual."
-          : currentPlan === "files-only"
-            ? "Share sheet foto selesai dibuka (HP ini tidak menerima caption bersama foto; salin caption lalu tempel manual). Ini belum bukti terkirim."
-            : "Share sheet teks selesai dibuka (tanpa foto). Ini belum bukti terkirim — lampirkan foto manual di WhatsApp.");
+        setNotice("Share sheet semua foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — tulis caption per foto di WhatsApp lalu kirim teks penutup secara terpisah.");
         emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
@@ -231,8 +224,8 @@ export function WhatsAppShareScreen() {
     </p>}
     <ol className="mb-4 grid gap-1 rounded-motif bg-card p-4 text-sm text-muted-foreground">
       <li>1. Centang foto (maksimal {MAX_SHARE_PHOTOS}).</li>
-      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan semua + caption</strong>.</li>
-      <li>3. Pilih grup WhatsApp sendiri, periksa, lalu kirim manual.</li>
+      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan semua foto</strong> (tanpa caption menempel).</li>
+      <li>3. Tulis caption per foto di WhatsApp, lalu kirim teks harga penutup terpisah.</li>
     </ol>
 
     {catalog.isPending ? <CatalogState status={{ kind: "loading" }} />
@@ -318,14 +311,9 @@ export function WhatsAppShareScreen() {
                   {preparing ? "Menyiapkan foto…" : `Siapkan ${selected.length} foto`}
                 </Button>
               : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
-                  disabled={sharing || !secure || plan === "fallback"} onClick={share}>
+                  disabled={sharing || !secure || plan !== "files-only"} onClick={share}>
                   <Share2 aria-hidden="true" className="size-5" />
-                  {sharing ? "Membuka bagikan…"
-                    : plan === "files-with-caption"
-                      ? `Bagikan semua (${selected.length} foto) + caption`
-                      : plan === "caption-only"
-                        ? "Bagikan teks saja (tanpa foto)"
-                        : `Bagikan semua (${selected.length} foto)`}
+                  {sharing ? "Membuka bagikan…" : `Bagikan semua (${selected.length} foto)`}
                 </Button>}
             <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
               disabled={!caption} onClick={() => { void copyText(caption, "Caption"); }}>
