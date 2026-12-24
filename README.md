@@ -15,11 +15,21 @@ dari penjualan berlebih (oversell).
 - Dashboard ringkasan toko dan daftar pesanan yang perlu disiapkan
 - Pembayaran tunai/transfer/kombinasi per rekening penerima, sisa tagihan, dan refund append-only
 - Sinergi Toko: barang toko lain tanpa katalog/stok sendiri, checklist ambil per toko, pending, retur, dan settlement per toko dengan kredit retur
+- Bagikan ke WhatsApp manual: pilih foto stok sendiri yang ready, caption harga katalog dibuat otomatis, lalu grup dipilih dan pesan dikirim manual lewat share sheet HP (tanpa bot/API/kirim otomatis)
 - Buku Kas sederhana: uang masuk/keluar otomatis dari pembayaran, refund, settlement, dan pengembalian toko, plus pengeluaran manual dan koreksi auditable
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
 - Notifikasi Web Push per perangkat untuk aktivitas pesanan dari perangkat lain
+
+Bagikan ke WhatsApp hanya menampilkan motif stok sendiri yang ready dan
+berfoto di server ini (barang Sinergi tidak ikut). Maksimal 10 foto sekali
+bagikan; foto disiapkan lebih dulu (dikecilkan maks 1080px JPEG) agar tombol
+Bagikan langsung membuka share sheet dalam gestur pengguna. Bila HP tidak
+mendukung foto+caption sekaligus, caption disalin untuk ditempel manual;
+bila share sheet tidak tersedia, foto dapat disimpan lalu dilampirkan manual
+dari WhatsApp. Tidak ada grup yang dipilihkan dan tidak ada pesan yang
+terkirim otomatis.
 
 ## Teknologi
 
