@@ -224,6 +224,11 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		// Filter khusus saja; urutan tetap pencatatan terbaru.
 		add("o.status IN ('keep','prepared') AND o.keep_until<=?", f.Now)
 	case "":
+		// Daftar pencatatan tidak menampilkan pesanan batal; riwayatnya lewat
+		// filter Dibatalkan atau pembayaran refunded yang eksplisit.
+		if f.Payment != "refunded" {
+			add("o.status<>'cancelled'")
+		}
 	default:
 		add("o.status=?", f.Status)
 	}

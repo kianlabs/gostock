@@ -153,7 +153,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
     <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
-      {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"]].map(([value, label]) =>
+      {[["", "Tanpa batal"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
           className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
       <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>
@@ -171,7 +171,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
         <Field label="Status pesanan"><select className={fieldClass} value={status} onChange={(e) => { const v = e.currentTarget.value; setStatus(v); updateHash({ status: v }); }}>
-          <option value="">Semua</option><option value="active">Keep aktif dan siap</option><option value="overdue">Lewat batas Keep</option><option value="expiring">Jatuh tempo</option>
+          <option value="">Tanpa batal</option><option value="active">Keep aktif dan siap</option><option value="overdue">Lewat batas Keep</option><option value="expiring">Jatuh tempo</option>
           {Object.entries(statuses).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
         <Field label="Pembayaran"><select className={fieldClass} value={payment} onChange={(e) => { const v = e.currentTarget.value; setPayment(v); updateHash({ payment: v }); }}>

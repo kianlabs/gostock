@@ -51,7 +51,8 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 
 	list := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
 	// Sedetik yang sama: id lebih besar (dicatat belakangan) di atas.
-	wantIDs := []int{prepared, overdueNew, completed, overdueOld, cancelled}
+	// Pesanan batal tidak tampil di daftar pencatatan bawaan.
+	wantIDs := []int{prepared, overdueNew, completed, overdueOld}
 	if len(list.Orders) != len(wantIDs) {
 		t.Fatalf("orders = %d, want %d", len(list.Orders), len(wantIDs))
 	}
@@ -62,11 +63,9 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 	}
 	todayKey := "date:" + now.Format("2006-01-02")
 	yesterdayKey := "date:" + now.AddDate(0, 0, -1).Format("2006-01-02")
-	twoDaysKey := "date:" + now.AddDate(0, 0, -2).Format("2006-01-02")
 	wantGroups := []orders.OrderGroup{
 		{Key: todayKey, Count: 3, Quantity: 5},
 		{Key: yesterdayKey, Count: 1, Quantity: 2},
-		{Key: twoDaysKey, Count: 1, Quantity: 4},
 	}
 	if len(list.Groups) != len(wantGroups) {
 		t.Fatalf("groups = %+v, want %+v", list.Groups, wantGroups)
@@ -77,6 +76,18 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 		}
 	}
 
+	// Riwayat batal tetap bisa dibuka lewat filter eksplisit, detailnya utuh.
+	cancelledList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=cancelled", "", ""))
+	if len(cancelledList.Orders) != 1 || cancelledList.Orders[0].ID != cancelled || len(cancelledList.Groups) != 1 || cancelledList.Groups[0].Count != 1 {
+		t.Fatalf("cancelled filter = %+v groups %+v", cancelledList.Orders, cancelledList.Groups)
+	}
+	// Pencarian bawaan juga tidak memunculkan pesanan batal.
+	search := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?q=Uji", "", ""))
+	for _, order := range search.Orders {
+		if order.Status == "cancelled" {
+			t.Fatalf("search leaked cancelled order: %+v", search.Orders)
+		}
+	}
 	// Filter overdue khusus: hanya yang lewat batas, tetap terbaru dahulu.
 	overdue := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=overdue", "", ""))
 	if len(overdue.Orders) != 2 || overdue.Orders[0].ID != overdueNew || overdue.Orders[1].ID != overdueOld {
