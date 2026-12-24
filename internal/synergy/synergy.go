@@ -172,7 +172,7 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, now ti
 		// Checklist ambil: disisihkan toko, plus batal yang tetap harus diambil.
 		tests = append(tests, "(s.fulfillment_status='reserved' OR s.physical_status='awaiting_return_pickup')")
 	case "pending":
-		tests = append(tests, "s.fulfillment_status IN ('keep','reserved') AND o.status IN ('keep','prepared') AND (o.keep_extension_count=1 OR o.keep_until<=?)")
+		tests = append(tests, "s.fulfillment_status IN ('keep','reserved','picked_up') AND o.status IN ('keep','prepared') AND (o.keep_extension_count=1 OR o.keep_until<=?)")
 		args = append(args, now.Unix())
 	case "returns":
 		tests = append(tests, "(s.fulfillment_status='return_pending' OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return'))")
@@ -555,17 +555,23 @@ func confirmReturn(ctx context.Context, tx *sql.Tx, state itemState, action Item
 		if err != nil {
 			return err
 		}
-		switch action.ReturnMethod {
-		case "credit":
-			if due <= 0 {
-				return conflict("Setoran barang ini Rp0; tidak ada kredit yang dibuat.")
+		switch {
+		case due == 0:
+			// Setoran Rp0 tidak menghasilkan uang/kredit; retur tetap
+			// harus bisa selesai tanpa catatan kas palsu.
+			if len(action.StorePayments) > 0 {
+				return conflict("Setoran barang ini Rp0; tidak ada pengembalian uang toko yang dicatat.")
 			}
+			if action.ReturnMethod != "" && action.ReturnMethod != "cash" && action.ReturnMethod != "credit" {
+				return httpapi.InputError("Pilih cara pengembalian toko: uang kembali atau kredit berikutnya.")
+			}
+		case action.ReturnMethod == "credit":
 			if _, err := tx.ExecContext(ctx, `INSERT INTO store_credits(store_id,synergy_item_id,amount,remaining,reason,created_at)
 				VALUES(?,?,?,?,?,?)`, state.StoreID, state.ID, due, due, reason, now.Unix()); err != nil {
 				return err
 			}
 			settlementStatus = "credit"
-		case "cash":
+		case action.ReturnMethod == "cash":
 			// Uang aktual dari toko masuk buku kas; bukan kredit.
 			entries := action.StorePayments
 			sum, err := validateEntries(entries, true)

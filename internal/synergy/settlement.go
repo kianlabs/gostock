@@ -87,13 +87,18 @@ func eligibleItems(ctx context.Context, tx *sql.Tx, storeID int) ([]orders.Syner
 	return items, rows.Err()
 }
 
-func previewFrom(items []orders.SynergyItem, creditBalance int64) (gross, deduction, due, creditApplied, cashDue int64) {
+// Jumlah lintas barang wajib tetap dalam batas integer aman JavaScript.
+// Lewat batas ditolak terang-terangan; memotong total diam-diam bisa
+// membuat setoran terlihat lunas padahal uangnya belum dibayar.
+func previewFrom(items []orders.SynergyItem, creditBalance int64) (gross, deduction, due, creditApplied, cashDue int64, err error) {
+	if creditBalance < 0 || creditBalance > maxAmount {
+		return 0, 0, 0, 0, 0, httpapi.InputError("Saldo kredit toko melebihi batas aman. Settlement belum dapat dicatat.")
+	}
 	for _, item := range items {
-		// Total per barang sudah dibatasi saat harga diisi; jaga jumlah
-		// lintas barang tetap dalam batas integer aman JavaScript.
-		if *item.ShareTotal > maxAmount-gross || *item.DeductionTotal > maxAmount-deduction {
-			gross, deduction = maxAmount, maxAmount
-			break
+		if item.ShareTotal == nil || item.DeductionTotal == nil ||
+			*item.ShareTotal < 0 || *item.DeductionTotal < 0 ||
+			*item.ShareTotal > maxAmount-gross || *item.DeductionTotal > maxAmount-deduction {
+			return 0, 0, 0, 0, 0, httpapi.InputError("Total setoran melebihi batas aman. Settlement belum dapat dicatat; tidak ada barang yang ditandai disetor.")
 		}
 		gross += *item.ShareTotal
 		deduction += *item.DeductionTotal
@@ -104,7 +109,7 @@ func previewFrom(items []orders.SynergyItem, creditBalance int64) (gross, deduct
 		creditApplied = due
 	}
 	cashDue = due - creditApplied
-	return
+	return gross, deduction, due, creditApplied, cashDue, nil
 }
 
 func settlementPreview(ctx context.Context, db *sql.DB, storeID int) (SettlementPreview, error) {
@@ -126,9 +131,9 @@ func settlementPreview(ctx context.Context, db *sql.DB, storeID int) (Settlement
 			Scan(&preview.CreditBalance); err != nil {
 			return err
 		}
-		preview.GrossShare, preview.TotalDeduction, preview.TotalDue, preview.CreditApplied, preview.CashDue =
+		preview.GrossShare, preview.TotalDeduction, preview.TotalDue, preview.CreditApplied, preview.CashDue, err =
 			previewFrom(preview.Items, preview.CreditBalance)
-		return nil
+		return err
 	})
 	if preview.Items == nil {
 		preview.Items = []orders.SynergyItem{}
@@ -171,7 +176,10 @@ func createSettlement(ctx context.Context, db *sql.DB, input SettlementInput, op
 			Scan(&creditBalance); err != nil {
 			return err
 		}
-		gross, deduction, due, creditApplied, cashDue := previewFrom(items, creditBalance)
+		gross, deduction, due, creditApplied, cashDue, err := previewFrom(items, creditBalance)
+		if err != nil {
+			return err
+		}
 		var paid int64
 		if cashDue == 0 {
 			if len(input.Payments) > 0 {
