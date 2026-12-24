@@ -32,6 +32,7 @@ export function WhatsAppShareScreen() {
   const [error, setError] = useState<Error>();
   const [notice, setNotice] = useState<string>();
   const prepareAbort = useRef<AbortController>(undefined);
+  const sharePanelRef = useRef<HTMLElement>(null);
 
   const candidates = useMemo(() => shareCandidates(catalog.data ?? []), [catalog.data]);
   const query = search.trim().toLowerCase();
@@ -128,7 +129,7 @@ export function WhatsAppShareScreen() {
     setSharing(true);
     navigator.share({ files })
       .then(() => {
-        setNotice("Share sheet foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — periksa grup WhatsApp, lalu tempel caption secara terpisah.");
+        setNotice("Share sheet semua foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — kirim teks penutup secara terpisah di grup WhatsApp.");
         emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
@@ -136,6 +137,57 @@ export function WhatsAppShareScreen() {
           setNotice("Bagikan dibatalkan. Foto dan caption masih siap di sini.");
         } else {
           setError(new Error("Bagikan gagal. Coba simpan foto dan salin caption, lalu kirim manual dari WhatsApp."));
+        }
+      })
+      .finally(() => setSharing(false));
+  }
+
+  function shareSinglePhoto(index: number, text: string) {
+    const file = files?.[index];
+    if (!file || sharing) return;
+    setError(undefined);
+    setNotice(undefined);
+    const singlePlan = sharePlan(navigator, [file], text);
+    if (singlePlan !== "files-with-caption" && singlePlan !== "files-only") {
+      setError(new Error("HP ini tidak mendukung bagikan foto langsung. Gunakan Salin lalu kirim manual dari WhatsApp."));
+      return;
+    }
+    const payload: ShareData = singlePlan === "files-with-caption"
+      ? { files: [file], text }
+      : { files: [file] };
+    setSharing(true);
+    navigator.share(payload)
+      .then(() => {
+        setNotice(singlePlan === "files-with-caption"
+          ? `Share sheet foto ${index + 1} + caption selesai dibuka. Ini belum bukti terkirim — pastikan terkirim manual di grup WhatsApp.`
+          : `Share sheet foto ${index + 1} selesai dibuka (HP ini tidak menerima caption bersama foto; tekan Salin lalu tempel manual). Ini belum bukti terkirim.`);
+        emitToast({ title: `Foto ${index + 1} dibuka di share sheet` });
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") {
+          setNotice("Bagikan dibatalkan. Foto dan caption masih siap di sini.");
+        } else {
+          setError(new Error("Bagikan gagal. Coba tekan Salin dan simpan foto, lalu kirim manual dari WhatsApp."));
+        }
+      })
+      .finally(() => setSharing(false));
+  }
+
+  function shareClosingText() {
+    if (!caption || sharing || !navigator.share) return;
+    setError(undefined);
+    setNotice(undefined);
+    setSharing(true);
+    navigator.share({ text: caption })
+      .then(() => {
+        setNotice("Share sheet teks penutup selesai dibuka. Ini belum bukti terkirim — pastikan terkirim manual di grup WhatsApp.");
+        emitToast({ title: "Teks penutup dibuka di share sheet" });
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") {
+          setNotice("Bagikan teks dibatalkan.");
+        } else {
+          setError(new Error("Bagikan teks gagal. Tekan Salin lalu tempel manual di WhatsApp."));
         }
       })
       .finally(() => setSharing(false));
@@ -190,9 +242,17 @@ export function WhatsAppShareScreen() {
         }} />
       : <>
         <CatalogSearch label="Cari model atau motif" search={{ value: search, onChange: setSearch }} className="min-h-[48px]" />
-        <p className="mt-2 text-sm text-muted-foreground" role="status">
-          {selected.length} dari {MAX_SHARE_PHOTOS} foto dipilih · {visible.length} motif ready berfoto
-        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground" role="status">
+            {selected.length} dari {MAX_SHARE_PHOTOS} foto dipilih · {visible.length} motif ready berfoto
+          </p>
+          {selected.length > 0 && (
+            <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs font-semibold"
+              onClick={() => sharePanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              Lihat caption &amp; bagikan ↓
+            </Button>
+          )}
+        </div>
         {visible.length === 0
           ? <div className="mt-3"><CatalogState status={{ kind: "empty", message: "Motif tidak ditemukan." }} /></div>
           : <ul className="mt-3 grid gap-2" aria-label="Pilih model untuk dibagikan">
@@ -245,7 +305,7 @@ export function WhatsAppShareScreen() {
               })}
             </ul>}
 
-        {selected.length > 0 && <section className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
+        {selected.length > 0 && <section ref={sharePanelRef} className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Mode caption">
             <Button type="button" variant={captionMode === "per-photo" ? "default" : "secondary"}
               className="h-11 rounded-full px-4 text-sm"
@@ -289,16 +349,32 @@ export function WhatsAppShareScreen() {
                         texts: { ...(perPhotoOverrides ?? {}), [item.motifId]: event.currentTarget.value },
                       })}
                       className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+                    {files?.[index] && (
+                      <Button type="button" className="h-11 gap-2 rounded-full px-4 text-sm font-semibold"
+                        disabled={sharing || !secure}
+                        onClick={() => shareSinglePhoto(index, text)}>
+                        <Share2 aria-hidden="true" className="size-4" /> Bagikan foto {index + 1} + caption
+                      </Button>
+                    )}
                   </li>;
                 })}
               </ul>
               <div className="grid gap-2 rounded-motif bg-card p-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold">Teks penutup (kirim terpisah di akhir)</p>
-                  <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
-                    onClick={() => { void copyText(caption, "Teks penutup"); }}>
-                    <Copy aria-hidden="true" className="size-4" /> Salin
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
+                      onClick={() => { void copyText(caption, "Teks penutup"); }}>
+                      <Copy aria-hidden="true" className="size-4" /> Salin
+                    </Button>
+                    {secure && typeof navigator.share === "function" && (
+                      <Button type="button" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm font-semibold"
+                        disabled={sharing || !caption}
+                        onClick={shareClosingText}>
+                        <Share2 aria-hidden="true" className="size-4" /> Bagikan teks
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <textarea value={caption} rows={Math.min(6, caption.split("\n").length + 1)}
                   aria-label="Teks penutup model dan harga"
@@ -325,7 +401,7 @@ export function WhatsAppShareScreen() {
               : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
                   disabled={sharing || !secure || plan !== "files-only"} onClick={share}>
                   <Share2 aria-hidden="true" className="size-5" />
-                  {sharing ? "Membuka bagikan…" : "Bagikan foto"}
+                  {sharing ? "Membuka bagikan…" : selected.length > 1 ? `Bagikan semua (${selected.length} foto)` : "Bagikan foto saja"}
                 </Button>}
             {captionMode === "combined" && (
               <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
