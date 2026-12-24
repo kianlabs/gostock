@@ -51,11 +51,9 @@ export function scheduleDateLabel(date: string): string {
   return scheduleDate.format(new Date(`${date}T12:00:00+07:00`));
 }
 
-// Samakan pengelompokan dengan orderGroupKeySQL di order_read.go.
-export function orderGroupKey(order: Order, now: number): string {
-  if ((order.status === "keep" || order.status === "prepared") && order.fulfillment_at > 0 && order.fulfillment_at < now) return "overdue";
-  if (!order.fulfillment_at) return "unscheduled";
-  return `date:${wibDateValue(order.fulfillment_at)}`;
+// Grup daftar memakai tanggal pencatatan WIB; jadwal hanya untuk persiapan.
+export function orderGroupKey(order: Pick<Order, "created_at">): string {
+  return `date:${wibDateValue(order.created_at)}`;
 }
 
 export function preparationGroupKey(order: Pick<Order, "fulfillment_at">): string {

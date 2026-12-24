@@ -56,7 +56,7 @@ func (h orderHTTP) list(c *gin.Context) {
 		f.DayStart, f.DayEnd = day.Unix(), day.AddDate(0, 0, 1).Unix()
 	}
 	if err != nil || utf8.RuneCountInString(f.Search) > 120 ||
-		!httpapi.OneOf(f.Status, "", "active", "keep", "prepared", "completed", "cancelled", "expiring") ||
+		!httpapi.OneOf(f.Status, "", "active", "keep", "prepared", "completed", "cancelled", "expiring", "overdue") ||
 		!httpapi.OneOf(f.Payment, "", "paid", "unpaid", "refunded") || !httpapi.OneOf(f.Channel, "", "btc", "courier", "direct") {
 		httpapi.WriteError(c, httpapi.InputError("Filter pesanan tidak valid."))
 		return

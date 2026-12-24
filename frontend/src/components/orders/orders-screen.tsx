@@ -146,7 +146,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
     <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
-      {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"]].map(([value, label]) =>
+      {[["", "Semua"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
           className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
       <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>
@@ -159,11 +159,12 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
         status === "cancelled" && statuses.cancelled, status === "active" && "Keep dan siap",
       ].filter(Boolean).join(" · ")}</p>}
     {status === "expiring" && <p className="mb-3 text-sm text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
+    {status === "overdue" && <p className="mb-3 text-sm text-destructive">Keep yang sudah lewat batas, terbaru dahulu</p>}
     <OrderResults result={result} filtered={hasFilters || !!customer} />
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
         <Field label="Status pesanan"><select className={fieldClass} value={status} onChange={(e) => { const v = e.currentTarget.value; setStatus(v); updateHash({ status: v }); }}>
-          <option value="">Semua</option><option value="active">Keep aktif dan siap</option><option value="expiring">Jatuh tempo</option>
+          <option value="">Semua</option><option value="active">Keep aktif dan siap</option><option value="overdue">Lewat batas Keep</option><option value="expiring">Jatuh tempo</option>
           {Object.entries(statuses).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
         <Field label="Pembayaran"><select className={fieldClass} value={payment} onChange={(e) => { const v = e.currentTarget.value; setPayment(v); updateHash({ payment: v }); }}>
@@ -195,29 +196,28 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const orders = result.data.pages.flatMap((page) => page.orders);
   const more = result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
     onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>;
-  if (showCustomer) {
-    if (!orders.length) return <>{refetchBanner}<CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
-      action: filtered ? undefined : { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } }, }} /></>;
-    const reference = serverNow ?? now;
-    const groups = [...(result.data.pages[0]?.groups ?? [])];
-    const byKey = new Map<string, Order[]>();
-    for (const order of orders) {
-      const key = orderGroupKey(order, reference);
-      const entries = byKey.get(key) ?? [];
-      entries.push(order);
-      byKey.set(key, entries);
-    }
-    const known = new Set(groups.map((item) => item.key));
-    for (const [key, entries] of byKey) {
-      if (!known.has(key)) groups.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.quantity, 0) });
-    }
-    const today = wibDateValue(reference);
-    const tomorrow = addWibDays(today, 1);
-    return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2">
+  if (!orders.length) return <>{refetchBanner}<CatalogState status={{ kind: "empty", message: filtered ? "Tidak ada pesanan yang cocok." : "Belum ada pesanan.",
+    action: showCustomer && !filtered ? { label: "Catat pesanan", onClick: () => { window.location.hash = "/pesanan/catat"; } } : undefined, }} /></>;
+  const reference = serverNow ?? now;
+  const groups = [...(result.data.pages[0]?.groups ?? [])];
+  const byKey = new Map<string, Order[]>();
+  for (const order of orders) {
+    const key = orderGroupKey(order);
+    const entries = byKey.get(key) ?? [];
+    entries.push(order);
+    byKey.set(key, entries);
+  }
+  const known = new Set(groups.map((item) => item.key));
+  for (const [key, entries] of byKey) {
+    if (!known.has(key)) groups.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.quantity, 0) });
+  }
+  const today = wibDateValue(reference);
+  const yesterday = addWibDays(today, -1);
+  return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2">
       {groups.map((item) => {
         const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
-        const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
-        const badge = item.key === "overdue" ? "Perlu ditangani" : date === today ? "Hari ini" : date === tomorrow ? "Besok" : "";
+        const label = scheduleDateLabel(date);
+        const badge = date === today ? "Hari ini" : date === yesterday ? "Kemarin" : "";
         const open = !closed[item.key];
         const entries = byKey.get(item.key) ?? [];
         return <li key={item.key}>
@@ -234,7 +234,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
           </button>
           <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
             <div className="grid divide-y">
-              {entries.length ? entries.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer />)
+              {entries.length ? entries.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)
                 : <p className="px-3 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
             </div>
           </div>
@@ -242,20 +242,6 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
       })}
       {more && <li>{more}</li>}
     </ul></>;
-  }
-  const group = (entries: Order[]) => <ul className="grid divide-y">
-    {entries.map((order) => <li key={order.id}><OrderCard order={order} now={now} showCustomer={false} /></li>)}
-  </ul>;
-  const active = orders.filter((order) => order.status === "keep" || order.status === "prepared");
-  const previous = orders.filter((order) => order.status === "completed" || order.status === "cancelled");
-  return <>
-    {refetchBanner}
-    <h2 className="mt-2 font-semibold">Pesanan aktif</h2>
-    {active.length ? group(active) : <p className="text-sm text-muted-foreground">Belum ada pesanan aktif.</p>}
-    <h2 className="mt-2 font-semibold">Riwayat pesanan</h2>
-    {previous.length ? group(previous) : <p className="text-sm text-muted-foreground">Belum ada pesanan selesai atau dibatalkan.</p>}
-    {more}
-  </>;
 }
 
 export function CustomerOrders({ id }: { id: number }) {

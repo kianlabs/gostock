@@ -10,81 +10,69 @@ import (
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestScheduleAwareOrderPaginationKeepsOverdueAndTodayFirst(t *testing.T) {
+func TestOrderPaginationByRecordingTimeHasNoDuplicatesOrGaps(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
 	variant := f.createMotif(model, `[{"size":"All Size","stock":80}]`).Variants[0]
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 
 	now := time.Now().In(orders.WIB)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix()
-	tomorrow := today + 24*3600
-	makeOrder := func(key string, schedule int64) int {
-		t.Helper()
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix() + 24*3600
+	var ids []int
+	for i := 0; i < 36; i++ {
 		input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1})
-		input.FulfillmentAt = schedule
-		return createMVPOrder(t, f, input, key).ID
+		input.FulfillmentAt = tomorrow
+		ids = append(ids, createMVPOrder(t, f, input, fmt.Sprintf("page-%d", i)).ID)
 	}
-	overdue := makeOrder("page-overdue", tomorrow)
-	todayOrder := makeOrder("page-today", today)
-	var history []int
-	for i := 0; i < 34; i++ {
-		history = append(history, makeOrder(fmt.Sprintf("page-history-%d", i), tomorrow))
-	}
-	if _, err := f.db.Exec("UPDATE orders SET fulfillment_at=? WHERE id=?", now.Add(-time.Hour).Unix(), overdue); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range history {
-		if _, err := f.db.Exec("UPDATE orders SET status='completed' WHERE id=?", id); err != nil {
+	// Urutan catat dibalik dari urutan id dan status dicampur; beberapa
+	// pesanan berbagi detik yang sama untuk menguji tie-breaker id.
+	base := now.Unix()
+	for i, id := range ids {
+		created := base - int64(i/3)*60
+		status := "keep"
+		if i%3 == 0 {
+			status = "completed"
+		}
+		if _, err := f.db.Exec("UPDATE orders SET created_at=?,status=? WHERE id=?", created, status, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	first := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
-	if len(first.Orders) != 30 {
-		t.Fatalf("first page = %d orders, want 30", len(first.Orders))
-	}
-	visible := map[int]bool{}
-	for _, order := range first.Orders {
-		visible[order.ID] = true
-	}
-	if !visible[overdue] || !visible[todayOrder] {
-		t.Fatalf("overdue %d or today %d missing from first page: %v", overdue, todayOrder, visible)
+	// Yang paling lama dicatat dibuat overdue: tidak boleh dipin ke atas.
+	if _, err := f.db.Exec("UPDATE orders SET status='keep',keep_until=? WHERE id=?", base-3600, ids[35]); err != nil {
+		t.Fatal(err)
 	}
 
-	seen := map[int]bool{}
-	var pages []orders.OrderPage
-	for page := first; ; {
-		pages = append(pages, page)
-		for _, order := range page.Orders {
-			if seen[order.ID] {
-				t.Fatalf("duplicate order %d across pages", order.ID)
+	var got []int
+	var groups []orders.OrderGroup
+	for cursor := ""; ; {
+		url := "/api/orders"
+		if cursor != "" {
+			url += "?before=" + cursor
+		}
+		page := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, url, "", ""))
+		if groups == nil {
+			groups = page.Groups
+			if len(page.Orders) != 30 {
+				t.Fatalf("first page = %d orders, want 30", len(page.Orders))
 			}
-			seen[order.ID] = true
+		} else if fmt.Sprint(page.Groups) != fmt.Sprint(groups) {
+			t.Fatalf("group totals changed across pages: %+v vs %+v", page.Groups, groups)
+		}
+		for _, order := range page.Orders {
+			got = append(got, order.ID)
 		}
 		if page.Next == "" {
 			break
 		}
-		page = decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?before="+page.Next, "", ""))
-		if len(page.Orders) == 0 {
-			break
-		}
+		cursor = page.Next
 	}
-	if len(seen) != 36 {
-		t.Fatalf("pagination visited %d orders, want 36", len(seen))
+	// ids[0..2] sedetik: id terbesar dahulu, lalu kelompok detik berikutnya.
+	var want []int
+	for i := 0; i < len(ids); i += 3 {
+		want = append(want, ids[i+2], ids[i+1], ids[i])
 	}
-	for _, group := range first.Groups {
-		for _, page := range pages {
-			found := false
-			for _, candidate := range page.Groups {
-				if candidate == group {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatalf("group totals changed across pages: %+v missing", group)
-			}
-		}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("pagination order = %v, want %v", got, want)
 	}
 }
 

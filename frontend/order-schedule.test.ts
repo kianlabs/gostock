@@ -5,7 +5,7 @@ import type { Customer } from "./src/api/customers.ts";
 import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
 import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
-const order = (status: Order["status"], fulfillment_at: number) => ({ status, fulfillment_at }) as Order;
+const order = (created_at: number) => ({ created_at }) as Order;
 const legacyOrder = {
   channel: "courier", delivery_address: "A", shipping_fee: 5000, notes: "Awal",
   fulfillment_at: 0, payment_status: "unpaid",
@@ -21,12 +21,10 @@ test("WIB calendar days and manual schedule values do not depend on the browser 
   assert.match(label, /21 Desember/);
 });
 
-test("active overdue orders are grouped separately and never as their calendar date", () => {
-  const now = Date.UTC(2026, 11, 21, 6) / 1000;
-  assert.equal(orderGroupKey(order("keep", now - 1), now), "overdue");
-  assert.equal(orderGroupKey(order("prepared", 0), now), "unscheduled");
-  assert.equal(orderGroupKey(order("keep", now + 60), now), "date:2026-12-21");
-  assert.equal(orderGroupKey(order("completed", now - 86400), now), "date:2026-12-20");
+test("order list groups by WIB recording date, including the midnight boundary", () => {
+  // 16:59:59 UTC = 23:59:59 WIB; satu detik kemudian tanggal WIB berganti.
+  assert.equal(orderGroupKey(order(Date.UTC(2026, 11, 20, 16, 59, 59) / 1000)), "date:2026-12-20");
+  assert.equal(orderGroupKey(order(Date.UTC(2026, 11, 20, 17, 0, 0) / 1000)), "date:2026-12-21");
 });
 
 test("preparation groups use the warehouse pickup date", () => {
