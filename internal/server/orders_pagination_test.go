@@ -117,6 +117,9 @@ func TestPreparationPaginationTotalsAndPendingFilter(t *testing.T) {
 		if _, err := f.db.Exec("UPDATE orders SET status='prepared' WHERE id=?", id); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.db.Exec("UPDATE order_items SET prepared_quantity=quantity WHERE order_id=?", id); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	first := decodeInventoryResponse[orders.PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))

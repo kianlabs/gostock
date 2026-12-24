@@ -80,8 +80,8 @@ func TestMigrationV7ToV8PreservesDataAndAddsNotifications(t *testing.T) {
 		t.Fatalf("migrasi v7 ke v8 gagal: %v", err)
 	}
 	var version, orders int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
-		t.Fatalf("versi skema = %d, %v; seharusnya 8", version, err)
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM orders").Scan(&orders); err != nil || orders != 1 {
 		t.Fatalf("data pesanan hilang saat migrasi: %d, %v", orders, err)
@@ -112,5 +112,71 @@ func TestMigrationV7ToV8PreservesDataAndAddsNotifications(t *testing.T) {
 	var deliveries int
 	if err := db.QueryRow("SELECT COUNT(*) FROM notification_deliveries").Scan(&deliveries); err != nil || deliveries != 0 {
 		t.Fatalf("pengiriman tidak ikut terhapus: %d, %v", deliveries, err)
+	}
+}
+
+func TestMigrationV8ToV9BackfillsPreparedPerItem(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 8"); err != nil {
+		t.Fatal(err)
+	}
+	// Satu pesanan per status; item lama harus ikut status pesanannya.
+	if _, err := db.Exec(`INSERT INTO products(id,name,price) VALUES (1,'Virra',70000);
+		INSERT INTO motifs(id,product_id,name,image_url) VALUES (1,1,'Motif 001','');
+		INSERT INTO variants(id,motif_id,size,price,stock) VALUES (1,1,'M',70000,20);
+		INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890')`); err != nil {
+		t.Fatal(err)
+	}
+	statuses := []string{"keep", "prepared", "completed", "cancelled"}
+	for i, status := range statuses {
+		id := i + 1
+		if _, err := db.Exec(`INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
+			VALUES (?,1,'Bu Sari','6281234567890','Mama','btc',0,?,'unpaid','cash',140000,9999999999,1000,9999999999,1000)`, id, status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO order_items(id,order_id,variant_id,model_name,motif_name,size,quantity,unit_price)
+			VALUES (?,?,1,'Virra','Motif 001','M',2,70000)`, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrasi v8 ke v9 gagal: %v", err)
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+		t.Fatalf("versi skema = %d, %v; seharusnya 9", version, err)
+	}
+	want := map[string]int{"keep": 0, "prepared": 2, "completed": 2, "cancelled": 0}
+	for i, status := range statuses {
+		var prepared int
+		var createdAt int64
+		if err := db.QueryRow("SELECT prepared_quantity,created_at FROM order_items WHERE id=?", i+1).Scan(&prepared, &createdAt); err != nil {
+			t.Fatal(err)
+		}
+		if prepared != want[status] || createdAt != 1000 {
+			t.Fatalf("status %s: prepared_quantity=%d created_at=%d, mau %d dan 1000", status, prepared, createdAt, want[status])
+		}
+	}
+	// Batas kesiapan ditegakkan skema.
+	if _, err := db.Exec("UPDATE order_items SET prepared_quantity=3 WHERE id=1"); err == nil {
+		t.Fatal("prepared_quantity melebihi quantity diterima")
+	}
+	// Data bisnis lain tidak berubah.
+	var orders, subtotal int
+	if err := db.QueryRow("SELECT COUNT(*),COALESCE(SUM(subtotal),0) FROM orders").Scan(&orders, &subtotal); err != nil || orders != 4 || subtotal != 560000 {
+		t.Fatalf("data pesanan berubah saat migrasi: %d pesanan subtotal %d, %v", orders, subtotal, err)
 	}
 }

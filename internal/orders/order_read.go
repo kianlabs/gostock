@@ -17,6 +17,7 @@ const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owne
 	o.shipping_fee,o.notes,o.status,o.payment_status,o.payment_method,o.subtotal,o.keep_until,o.fulfillment_at,
 	o.created_at,o.updated_at,o.revision,
 	COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0),
+	COALESCE((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id),0),
 	COALESCE((SELECT COALESCE('/api/photos/' || i.photo_id || '?thumbnail=1',i.legacy_photo) FROM order_items i
 		WHERE i.order_id=o.id ORDER BY i.id LIMIT 1),'')`
 
@@ -26,7 +27,7 @@ func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
 		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.KeepUntil,
-		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.PhotoURL)
+		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.PreparedQuantity, &order.PhotoURL)
 	return order, err
 }
 
@@ -45,19 +46,22 @@ type orderPageCursor struct {
 	Sort  int64
 	NegID int
 	Now   int64
+	// Tier hanya dipakai daftar persiapan: 0 belum siap, 1 sudah siap,
+	// agar pesanan belum siap tampil di atas dalam kelompok tanggalnya.
+	Tier int
 }
 
 func (c orderPageCursor) encode() string {
 	value := fmt.Sprintf("%d.%d.%d", c.Rank, c.Sort, c.NegID)
 	if c.Now > 0 {
-		value += "." + strconv.FormatInt(c.Now, 10)
+		value += "." + strconv.FormatInt(c.Now, 10) + "." + strconv.Itoa(c.Tier)
 	}
 	return value
 }
 
 func parseOrderPageCursor(raw string) (orderPageCursor, error) {
 	parts := strings.Split(raw, ".")
-	if len(parts) != 3 && len(parts) != 4 {
+	if len(parts) < 3 || len(parts) > 5 {
 		return orderPageCursor{}, fmt.Errorf("invalid order cursor")
 	}
 	rank, err := strconv.Atoi(parts[0])
@@ -73,10 +77,16 @@ func parseOrderPageCursor(raw string) (orderPageCursor, error) {
 		return orderPageCursor{}, fmt.Errorf("invalid order cursor id")
 	}
 	cursor := orderPageCursor{Rank: rank, Sort: sort, NegID: negID}
-	if len(parts) == 4 {
+	if len(parts) >= 4 {
 		cursor.Now, err = strconv.ParseInt(parts[3], 10, 64)
 		if err != nil || cursor.Now <= 0 {
 			return orderPageCursor{}, fmt.Errorf("invalid order cursor time")
+		}
+	}
+	if len(parts) == 5 {
+		cursor.Tier, err = strconv.Atoi(parts[4])
+		if err != nil || cursor.Tier < 0 || cursor.Tier > 1 {
+			return orderPageCursor{}, fmt.Errorf("invalid order cursor tier")
 		}
 	}
 	return cursor, nil
@@ -334,7 +344,7 @@ const hideOrderMotifName = `EXISTS (
     )`
 
 func readOrderItems(ctx context.Context, tx *sql.Tx, id int) ([]OrderItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,variant_id,model_name,motif_name,size,quantity,unit_price,
+	rows, err := tx.QueryContext(ctx, `SELECT id,variant_id,model_name,motif_name,size,quantity,prepared_quantity,created_at,unit_price,
 		COALESCE('/api/photos/' || photo_id || '?thumbnail=1',legacy_photo), `+hideOrderMotifName+`
 		FROM order_items i WHERE order_id=? ORDER BY id`, id)
 	if err != nil {
@@ -344,7 +354,7 @@ func readOrderItems(ctx context.Context, tx *sql.Tx, id int) ([]OrderItem, error
 	items := []OrderItem{}
 	for rows.Next() {
 		var item OrderItem
-		if err := rows.Scan(&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
+		if err := rows.Scan(&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.PreparedQuantity, &item.CreatedAt, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -360,6 +370,7 @@ type PreparationOrder struct {
 	Address       string      `json:"delivery_address"`
 	Status        string      `json:"status"`
 	FulfillmentAt int64       `json:"fulfillment_at"`
+	CreatedAt     int64       `json:"created_at"`
 	Items         []OrderItem `json:"items"`
 }
 
@@ -390,7 +401,7 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 			ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END AS group_key,
 		COUNT(*),COALESCE(SUM((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id)),0),
 		COALESCE(SUM(CASE WHEN o.status='prepared' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN o.status='prepared' THEN (SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id) ELSE 0 END),0)
+		COALESCE(SUM((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id)),0)
 		FROM orders o WHERE o.status IN ('keep','prepared') AND (?='' OR o.channel=?) AND (?=0 OR o.status='keep')
 		GROUP BY group_key ORDER BY group_key`, channel, channel, pendingFlag)
 	if err != nil {
@@ -437,18 +448,24 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 	dayStart, dayEnd := warehouseDay(effectiveNow)
 	rankSQL := scheduleRankSQL(effectiveNow, dayStart, dayEnd)
 	if cursor != "" {
-		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
-		pageArgs = append(pageArgs, parsed.Rank, parsed.Rank, parsed.Sort, parsed.Rank, parsed.Sort, parsed.NegID)
+		tierSQL := "CASE WHEN o.status='prepared' THEN 1 ELSE 0 END"
+		pageTests = append(pageTests, "("+rankSQL+" > ? OR ("+rankSQL+" = ? AND "+tierSQL+" > ?) OR ("+
+			rankSQL+" = ? AND "+tierSQL+" = ? AND "+scheduleSortSQL+" > ?) OR ("+
+			rankSQL+" = ? AND "+tierSQL+" = ? AND "+scheduleSortSQL+" = ? AND -o.id > ?))")
+		pageArgs = append(pageArgs, parsed.Rank, parsed.Rank, parsed.Tier,
+			parsed.Rank, parsed.Tier, parsed.Sort,
+			parsed.Rank, parsed.Tier, parsed.Sort, parsed.NegID)
 	}
 	// Batasi pesanan sebelum join agar satu query mencakup semua item pada halaman.
 	query := `WITH selected AS (
-		SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.revision,` + rankSQL + ` AS rank_key,` + scheduleSortSQL + ` AS sort_key
+		SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.created_at,o.revision,` + rankSQL + ` AS rank_key,
+			CASE WHEN o.status='prepared' THEN 1 ELSE 0 END AS tier_key,` + scheduleSortSQL + ` AS sort_key
 		FROM orders o WHERE ` + strings.Join(pageTests, " AND ") + `
-		ORDER BY rank_key,sort_key,-o.id LIMIT 21
-	) SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.revision,
-		i.id,i.variant_id,i.model_name,i.motif_name,i.size,i.quantity,i.unit_price,
+		ORDER BY rank_key,tier_key,sort_key,-o.id LIMIT 21
+	) SELECT o.id,o.customer_name,o.channel,o.delivery_address,o.status,o.fulfillment_at,o.created_at,o.revision,
+		i.id,i.variant_id,i.model_name,i.motif_name,i.size,i.quantity,i.prepared_quantity,i.created_at,i.unit_price,
 		COALESCE('/api/photos/'||i.photo_id||'?thumbnail=1',i.legacy_photo), ` + hideOrderMotifName + `
-		FROM selected o JOIN order_items i ON i.order_id=o.id ORDER BY o.rank_key,o.sort_key,-o.id,i.id`
+		FROM selected o JOIN order_items i ON i.order_id=o.id ORDER BY o.rank_key,o.tier_key,o.sort_key,-o.id,i.id`
 	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return PreparationPage{}, err
@@ -457,18 +474,23 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 	for rows.Next() {
 		var order PreparationOrder
 		var item OrderItem
-		if err := rows.Scan(&order.ID, &order.Customer, &order.Channel, &order.Address, &order.Status, &order.FulfillmentAt, &order.Revision,
-			&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
+		if err := rows.Scan(&order.ID, &order.Customer, &order.Channel, &order.Address, &order.Status, &order.FulfillmentAt, &order.CreatedAt, &order.Revision,
+			&item.ID, &item.VariantID, &item.ModelName, &item.MotifName, &item.Size, &item.Quantity, &item.PreparedQuantity, &item.CreatedAt, &item.UnitPrice, &item.PhotoURL, &item.HideMotifName); err != nil {
 			return page, err
 		}
 		if len(page.Orders) == 0 || page.Orders[len(page.Orders)-1].ID != order.ID {
 			if len(page.Orders) == 20 {
 				last := page.Orders[19]
+				tier := 0
+				if last.Status == "prepared" {
+					tier = 1
+				}
 				page.Next = orderPageCursor{
 					Rank:  scheduleRank(last.Status, last.FulfillmentAt, effectiveNow, dayStart, dayEnd),
 					Sort:  scheduleSort(last.Status, last.FulfillmentAt),
 					NegID: -last.ID,
 					Now:   effectiveNow,
+					Tier:  tier,
 				}.encode()
 				break
 			}
