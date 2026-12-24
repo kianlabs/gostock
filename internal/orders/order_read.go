@@ -232,14 +232,29 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		add(`(instr(lower(o.customer_name),lower(?))>0 OR CAST(o.id AS TEXT)=? OR
 			(?<>'' AND instr(o.customer_phone,?)>0))`, f.Search, strings.TrimLeft(raw, "0"), digits, digits)
 	}
+	effectiveNow := f.Now
+	var cursor orderPageCursor
+	if f.Cursor != "" {
+		var err error
+		cursor, err = parseOrderPageCursor(f.Cursor)
+		if err != nil {
+			return OrderPage{}, httpapi.InputError("Penanda halaman pesanan tidak valid.")
+		}
+		if cursor.Now > 0 {
+			effectiveNow = cursor.Now
+		}
+	}
+	dayStart, dayEnd := warehouseDay(effectiveNow)
+	todayKey := "date:" + time.Unix(effectiveNow, 0).In(WIB).Format("2006-01-02")
+
 	switch f.Status {
 	case "active":
 		add("o.status IN ('keep','prepared') AND NOT " + RefundOnlySQL)
 	case "expiring":
-		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", f.Now+2*3600)
+		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", effectiveNow+2*3600)
 	case "overdue":
-		// Filter khusus saja; urutan tetap pencatatan terbaru.
-		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", f.Now)
+		// Filter khusus Keep yang melewati batas keep_until (terkunci ke waktu cursor saat paginasi).
+		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", effectiveNow)
 	case "":
 		// Daftar pencatatan tidak menampilkan pesanan batal; riwayatnya lewat
 		// filter Dibatalkan atau pembayaran refunded yang eksplisit.
@@ -270,29 +285,14 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		add("o.fulfillment_at>=? AND o.fulfillment_at<?", f.DayStart, f.DayEnd)
 	}
 
-	effectiveNow := f.Now
-	var cursor orderPageCursor
-	if f.Cursor != "" {
-		var err error
-		cursor, err = parseOrderPageCursor(f.Cursor)
-		if err != nil {
-			return OrderPage{}, httpapi.InputError("Penanda halaman pesanan tidak valid.")
-		}
-		if cursor.Now > 0 {
-			effectiveNow = cursor.Now
-		}
-	}
-	dayStart, dayEnd := warehouseDay(effectiveNow)
-	todayKey := "date:" + time.Unix(effectiveNow, 0).In(WIB).Format("2006-01-02")
-
 	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
-	// Urutan grup: overdue -> hari ini & mendatang ASC -> belum dijadwalkan -> riwayat lampau DESC.
+	// Urutan grup selaras dengan scheduleRankSQL: overdue (0) -> tanpa jadwal (1) -> hari ini & mendatang ASC (2) -> riwayat lampau DESC (3).
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
 		COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
 		` GROUP BY group_key ORDER BY
-			CASE WHEN group_key='overdue' THEN 0 WHEN group_key='unscheduled' THEN 2 WHEN group_key>=? THEN 1 ELSE 3 END,
+			CASE WHEN group_key='overdue' THEN 0 WHEN group_key='unscheduled' THEN 1 WHEN group_key>=? THEN 2 ELSE 3 END,
 			CASE WHEN group_key>=? AND group_key<>'unscheduled' THEN group_key ELSE '' END ASC,
 			group_key DESC`
 	groupArgs := append([]any{effectiveNow}, args...)

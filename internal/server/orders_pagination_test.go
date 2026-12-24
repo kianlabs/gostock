@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
@@ -92,6 +93,32 @@ func TestScheduleAwareOrderPaginationHasNoDuplicatesOrGaps(t *testing.T) {
 		if got[i] != want {
 			t.Fatalf("prefix[%d] = %d, want %d (got %v)", i, got[i], want, got[:6])
 		}
+	}
+
+	// P2-1: paginasi status=overdue memakai waktu cursor (effectiveNow), bukan f.Now baru.
+	cutoff := time.Date(now.Year(), now.Month(), now.Day(), 15, 0, 0, 0, orders.WIB).Unix()
+	if _, err := f.db.Exec("UPDATE orders SET status='keep',keep_until=?,fulfillment_at=? WHERE id=?", cutoff-60, cutoff-60, overdue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE orders SET status='keep',keep_until=?,fulfillment_at=? WHERE id=?", cutoff, cutoff+3600, todayOrder); err != nil {
+		t.Fatal(err)
+	}
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
+	beforeCutoff, err := repo.List(t.Context(), orders.OrderFilter{Status: "overdue", Now: cutoff - 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeCutoff.Groups) != 1 || beforeCutoff.Groups[0].Count != 1 {
+		t.Fatalf("before cutoff overdue groups = %+v, want 1", beforeCutoff.Groups)
+	}
+	// Kirim cursor dengan Now=cutoff-1 saat server Now sudah melewati cutoff: grup tidak boleh drift.
+	cursorPinned := fmt.Sprintf("0.%d.%d.%d.0", cutoff-120, -999999, cutoff-1)
+	pinnedPage, err := repo.List(t.Context(), orders.OrderFilter{Status: "overdue", Now: cutoff + 10, Cursor: cursorPinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(pinnedPage.Groups) != fmt.Sprint(beforeCutoff.Groups) {
+		t.Fatalf("overdue pagination drifted across cutoff: %+v vs %+v", pinnedPage.Groups, beforeCutoff.Groups)
 	}
 }
 

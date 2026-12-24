@@ -73,13 +73,13 @@ func TestOrderListGroupsByFulfillmentDateWIBAndPreservesHistory(t *testing.T) {
 	yesterdayKey := "date:" + now.AddDate(0, 0, -1).Format("2006-01-02")
 	twoDaysAgoKey := "date:" + now.AddDate(0, 0, -2).Format("2006-01-02")
 
-	// Urutan grup: overdue -> hari ini & mendatang ASC -> tanpa jadwal -> riwayat lampau DESC.
+	// Urutan grup selaras dengan scheduleRankSQL: overdue -> tanpa jadwal -> hari ini & mendatang ASC -> riwayat lampau DESC.
 	// Pesanan dicatat hari ini untuk besok masuk grup besok (count 1, qty 2), BUKAN hari ini.
 	wantGroups := []orders.OrderGroup{
 		{Key: "overdue", Count: 1, Quantity: 3},
+		{Key: "unscheduled", Count: 1, Quantity: 1},
 		{Key: todayKey, Count: 1, Quantity: 1},
 		{Key: tomorrowKey, Count: 1, Quantity: 2},
-		{Key: "unscheduled", Count: 1, Quantity: 1},
 		{Key: yesterdayKey, Count: 1, Quantity: 4},
 		{Key: twoDaysAgoKey, Count: 1, Quantity: 1},
 	}

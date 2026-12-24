@@ -31,8 +31,16 @@ const eventLabels: Record<string, string> = {
   set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
 
-function orderHeaderStatus(order: OrderDetail) {
+function orderHeaderStatus(order: OrderDetail, now: number) {
   if (isRefundOnly(order)) return { label: "Perlu refund", className: "bg-destructive/15 text-destructive" };
+  const isActive = order.status === "keep" || order.status === "prepared";
+  const overdue = isActive && order.keep_until <= now;
+  if (overdue) {
+    return {
+      label: order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas",
+      className: "bg-destructive/15 text-destructive",
+    };
+  }
   if (order.status === "keep" && order.keep_extension_count > 0) return { label: "Pending", className: "bg-keep/15 text-keep" };
   if (order.status === "keep") return { label: statuses.keep, className: "bg-keep/15 text-keep" };
   if (order.status === "prepared") return { label: statuses.prepared, className: "bg-info/15 text-info" };
@@ -42,11 +50,12 @@ function orderHeaderStatus(order: OrderDetail) {
 
 export function OrderDetailScreen({ id }: { id: number }) {
   const order = useQuery({ queryKey: [...ordersKey, id], queryFn: ({ signal }) => fetchOrder(id, signal) });
-  const badge = order.data ? orderHeaderStatus(order.data) : undefined;
+  const now = useOrderTime(order.data?.server_now);
+  const badge = order.data ? orderHeaderStatus(order.data, now) : undefined;
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
-      action={order.data && badge && <span key={order.data.status} className={`app-count shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>{badge.label}</span>} />
+      action={order.data && badge && <span key={badge.label} className={`app-count shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>{badge.label}</span>} />
     {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
       kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
     }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
@@ -531,10 +540,12 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
 }) {
   const netPaid = latest.amount_paid - latest.amount_refunded;
   const initialTarget = action === "pay" ? latest.outstanding_amount : netPaid;
+  const initialAmount = initialTarget > 0 ? String(initialTarget) : "";
+  const [initialReference] = useState(() => (action === "refund" || action === "cancel" ? `refund-${latest.id}-${Date.now()}` : ""));
   const [rows, setRows] = useState<PaymentEntryDraft[]>(() => [{
     account_id: 0,
-    amount: initialTarget > 0 ? String(initialTarget) : "",
-    reference: action === "refund" || action === "cancel" ? `refund-${latest.id}-${Date.now()}` : "",
+    amount: initialAmount,
+    reference: initialReference,
   }]);
   const defaultRefundReason = action === "cancel" ? "Pembatalan pesanan" : "";
   const [reason, setReason] = useState("");
@@ -550,7 +561,9 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  }, () => !!reason || refundReason !== defaultRefundReason || rows.some((row) => row.account_id || (action === "pay" && !!row.reference)));
+  }, () => !!reason || refundReason !== defaultRefundReason
+    || rows.length > 1
+    || rows.some((row) => row.account_id !== 0 || row.amount !== initialAmount || row.reference !== initialReference));
   if (stale) {
     const available = action === "pay" ? latest.status !== "cancelled" && latest.outstanding_amount > 0
       : action === "refund" ? latest.status !== "cancelled" && latest.amount_paid - latest.amount_refunded > 0

@@ -42,9 +42,10 @@ function isBulkEligible(item: SynergyItem): boolean {
 export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const paramKey = params.toString();
   const [prevParamKey, setPrevParamKey] = useState(paramKey);
-  const existingOrderId = Number(params.get("pesanan")) || undefined;
-  const routeTab: Tab = existingOrderId || params.get("tab") === "entry" ? "entry" : "active";
+  const routeOrderId = Number(params.get("pesanan")) || undefined;
+  const routeTab: Tab = routeOrderId || params.get("tab") === "entry" ? "entry" : "active";
   const [tab, setTab] = useState<Tab>(routeTab);
+  const [entryOrderId, setEntryOrderId] = useState<number | undefined>(routeOrderId);
   const [storeFilter, setStoreFilter] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkValue, setBulkValue] = useState("10000");
@@ -90,13 +91,13 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     setChildLocks((current) => updateUncertainLocks(current, source, locked));
   }, []);
   const navigationLocked = bulk.locked || toggleStore.locked || childLocks.size > 0;
-  // Sinkronkan tab saat berpindah antara #/sinergi, #/sinergi?tab=entry, dan #/sinergi?pesanan=ID.
-  if (paramKey !== prevParamKey) {
+  // Sinkronkan tab dan target pesanan hanya saat tidak terkunci uncertain agar
+  // QuickEntry tidak pernah di-unmount sebelum snapshot retry selesai.
+  if (paramKey !== prevParamKey && !navigationLocked) {
     setPrevParamKey(paramKey);
-    if (!navigationLocked) {
-      setTab(routeTab);
-      setSelected(new Set());
-    }
+    setTab(routeTab);
+    setEntryOrderId(routeOrderId);
+    setSelected(new Set());
   }
   // Draft biasa (belum disubmit) dipisahkan dari kunci transaksi belum pasti (NEW14).
   const [childDirty, setChildDirty] = useState<ReadonlySet<string>>(new Set());
@@ -195,7 +196,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       </p>
     )}
 
-    {tab === "entry" && <QuickEntry key={existingOrderId ?? "new"} existingOrderId={existingOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
+    {tab === "entry" && <QuickEntry key={entryOrderId ?? "new"} existingOrderId={entryOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
 
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">

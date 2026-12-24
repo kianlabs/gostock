@@ -71,7 +71,12 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
     },
   });
   const settleConflict = isInventoryConflict(settle.error);
-  const hasDraft = note.trim() !== "" || rows !== undefined;
+  const hasRowDraft = (preview.data?.items.length ?? 0) > 0 && cashDue > 0 && rows !== undefined
+    && (rows.length > 1
+      || rows[0]?.account_id !== 1
+      || (rows[0]?.amount.trim() !== "" && rows[0]?.amount.trim() !== String(cashDue))
+      || rows[0]?.reference.trim() !== "");
+  const hasDraft = note.trim() !== "" || hasRowDraft;
   useDraftGuard(settle.locked || hasDraft, settle.locked ? UNCERTAIN_MESSAGE : undefined);
   useReportUncertainLock(`settlement-${store.id}`, settle.locked, onLockedChange);
   useReportUncertainLock(`settlement-${store.id}`, hasDraft && !settle.locked, onDirtyChange);
