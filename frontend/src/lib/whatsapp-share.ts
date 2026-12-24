@@ -101,7 +101,7 @@ export function sharePlan(nav: ShareNavigator, files: readonly File[], caption: 
       return false;
     }
   };
-  if (files.length > 0 && can({ files: [...files], text: caption })) return "files-with-caption";
+  if (files.length > 0 && caption && can({ files: [...files], text: caption })) return "files-with-caption";
   if (files.length > 0 && can({ files: [...files] })) return "files-only";
   if (caption && can({ text: caption })) return "caption-only";
   return "fallback";

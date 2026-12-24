@@ -47,7 +47,9 @@ export function WhatsAppShareScreen() {
   const caption = captionOverride ?? shareCaption(selected);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
-  const plan = files ? sharePlan(navigator, files, caption) : undefined;
+  // Bagikan foto selalu tanpa caption agar caption tidak menempel pada gambar di WhatsApp;
+  // caption disalin terpisah lewat tombol Salin caption.
+  const plan = files ? sharePlan(navigator, files, "") : undefined;
   const secure = window.isSecureContext;
 
   function toggle(item: ShareCandidate) {
@@ -92,29 +94,22 @@ export function WhatsAppShareScreen() {
     if (!files || sharing) return;
     setError(undefined);
     setNotice(undefined);
-    const currentPlan = sharePlan(navigator, files, caption);
-    if (currentPlan === "fallback") {
-      setError(new Error("HP ini tidak mendukung bagikan foto langsung. Salin caption, lalu simpan foto dan kirim manual dari WhatsApp."));
+    const currentPlan = sharePlan(navigator, files, "");
+    if (currentPlan !== "files-only") {
+      setError(new Error("HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption untuk kirim manual dari WhatsApp."));
       return;
     }
-    const data: ShareData = currentPlan === "files-with-caption"
-      ? { files, text: caption }
-      : currentPlan === "files-only" ? { files } : { text: caption };
     setSharing(true);
-    navigator.share(data)
+    navigator.share({ files })
       .then(() => {
-        setNotice(currentPlan === "files-only"
-          ? "Share sheet selesai dibuka (foto saja, tanpa caption). Ini belum bukti terkirim — salin caption lalu periksa dan kirim manual di grup WhatsApp."
-          : currentPlan === "caption-only"
-            ? "Share sheet selesai dibuka (teks saja, tanpa foto). Ini belum bukti terkirim — periksa grup WhatsApp dan lampirkan foto manual."
-            : "Share sheet selesai dibuka. Ini belum bukti pesan terkirim — periksa grup WhatsApp dan pastikan terkirim manual.");
+        setNotice("Share sheet foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — periksa grup WhatsApp, lalu tempel caption secara terpisah.");
         emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
         if (caught instanceof DOMException && caught.name === "AbortError") {
           setNotice("Bagikan dibatalkan. Foto dan caption masih siap di sini.");
         } else {
-          setError(new Error("Bagikan gagal. Coba salin caption dan simpan foto, lalu kirim manual dari WhatsApp."));
+          setError(new Error("Bagikan gagal. Coba simpan foto dan salin caption, lalu kirim manual dari WhatsApp."));
         }
       })
       .finally(() => setSharing(false));
@@ -152,8 +147,8 @@ export function WhatsAppShareScreen() {
     </p>}
     <ol className="mb-4 grid gap-1 rounded-motif bg-card p-4 text-sm text-muted-foreground">
       <li>1. Centang foto (maksimal {MAX_SHARE_PHOTOS}).</li>
-      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan</strong>.</li>
-      <li>3. Pilih grup WhatsApp sendiri, periksa, lalu kirim manual.</li>
+      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan foto</strong> (caption tidak menempel ke gambar).</li>
+      <li>3. Tekan <strong className="text-foreground">Salin caption</strong> untuk ditempel terpisah di grup WhatsApp.</li>
     </ol>
 
     {catalog.isPending ? <CatalogState status={{ kind: "loading" }} />
@@ -212,14 +207,8 @@ export function WhatsAppShareScreen() {
           {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
             Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
           </p>}
-          {plan === "files-only" && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
-            HP ini membagikan foto tanpa caption. Salin caption dulu, lalu tempel di grup setelah foto terkirim.
-          </p>}
-          {plan === "caption-only" && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
-            HP ini hanya mendukung bagikan teks tanpa foto. Simpan foto lalu lampirkan manual di WhatsApp.
-          </p>}
           {plan === "fallback" && secure && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
-            HP ini tidak mendukung bagikan foto langsung. Salin caption dan simpan foto, lalu kirim manual dari WhatsApp.
+            HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption, lalu kirim manual dari WhatsApp.
           </p>}
           <div className="grid gap-2 sm:grid-cols-2">
             {!files
@@ -228,12 +217,9 @@ export function WhatsAppShareScreen() {
                   {preparing ? "Menyiapkan foto…" : `Siapkan ${selected.length} foto`}
                 </Button>
               : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
-                  disabled={sharing || !secure} onClick={share}>
+                  disabled={sharing || !secure || plan !== "files-only"} onClick={share}>
                   <Share2 aria-hidden="true" className="size-5" />
-                  {sharing ? "Membuka bagikan…"
-                    : plan === "files-with-caption" ? "Bagikan foto + caption"
-                    : plan === "caption-only" ? "Bagikan caption saja (tanpa foto)"
-                    : "Bagikan foto (tanpa caption)"}
+                  {sharing ? "Membuka bagikan…" : "Bagikan foto"}
                 </Button>}
             <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
               disabled={!caption} onClick={() => { void copyCaption(); }}>

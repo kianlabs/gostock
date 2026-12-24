@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePlan,
@@ -55,6 +56,7 @@ test("rencana bagikan mengikuti canShare, bukan tebakan", () => {
   const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
   const share = async () => undefined;
   assert.equal(sharePlan({ share, canShare: () => true }, [file], "halo"), "files-with-caption");
+  assert.equal(sharePlan({ share, canShare: () => true }, [file], ""), "files-only");
   assert.equal(
     sharePlan({ share, canShare: (data) => !data.text }, [file], "halo"),
     "files-only",
@@ -77,4 +79,10 @@ test("resize maks 1080px menjaga rasio dan nama file aman", () => {
     shareFileName({ motifId: 9, productName: "Gamis A/B", motifName: "Motif 001!", photoUrl: "/api/photos/x", ready: 1, sizes: [] }),
     "gamis-a-b-motif-001.jpg",
   );
+});
+
+test("layar Bagikan WA mengirim foto saja tanpa menempelkan caption ke gambar", () => {
+  const screen = readFileSync(new URL("./src/components/share/whatsapp-share-screen.tsx", import.meta.url), "utf8");
+  assert.ok(screen.includes("navigator.share({ files })"));
+  assert.ok(!screen.includes("{ files, text:"));
 });
