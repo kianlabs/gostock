@@ -220,8 +220,14 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
           </Field>
           <Field label="Ongkir (Rp, terpisah dari share)">
             <input className={fieldClass} inputMode="numeric" value={shippingFee}
+              aria-invalid={feeInvalid || undefined}
               onChange={(event) => setShippingFee(event.currentTarget.value)} />
           </Field>
+          {feeInvalid && (
+            <p role="alert" className="text-sm text-destructive">
+              Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000 (contoh: 50000 atau 50.000).
+            </p>
+          )}
         </div>}
       </>}
 
@@ -286,8 +292,10 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
     {!existingOrderId && <>
       <Field label="Jadwal ambil/kirim (WIB, opsional — terpisah dari batas Keep)">
         <input type="date" className={fieldClass} value={fulfillmentDate}
+          aria-invalid={!!fulfillmentError || undefined}
           onChange={(event) => setFulfillmentDate(event.currentTarget.value)} />
       </Field>
+      {fulfillmentError && <p role="alert" className="text-sm text-destructive">{fulfillmentError}</p>}
       <Field label="Catatan (opsional)">
         <input className={fieldClass} maxLength={500} value={notes}
           onChange={(event) => setNotes(event.currentTarget.value)} />
