@@ -142,22 +142,6 @@ func parseOrderPageCursor(raw string) (orderPageCursor, error) {
 	return cursor, nil
 }
 
-func parseListCursor(raw string) (int64, int, error) {
-	parts := strings.Split(raw, ".")
-	if len(parts) != 2 {
-		return 0, 0, fmt.Errorf("invalid order list cursor")
-	}
-	created, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || created <= 0 {
-		return 0, 0, fmt.Errorf("invalid order list cursor time")
-	}
-	id, err := strconv.Atoi(parts[1])
-	if err != nil || id <= 0 {
-		return 0, 0, fmt.Errorf("invalid order list cursor id")
-	}
-	return created, id, nil
-}
-
 // Ikuti urutan scheduleRankSQL dari pesanan aktif terlambat hingga riwayat.
 func scheduleRank(status string, fulfillment, now, dayStart, dayEnd int64) int {
 	if status != "keep" && status != "prepared" {
@@ -182,7 +166,7 @@ func scheduleSort(status string, fulfillment int64) int64 {
 	if status == "keep" || status == "prepared" {
 		return fulfillment
 	}
-	return 0
+	return -fulfillment
 }
 
 func warehouseDay(now int64) (int64, int64) {
@@ -198,10 +182,10 @@ func scheduleRankSQL(now, dayStart, dayEnd int64) string {
 		WHEN o.fulfillment_at=0 THEN 1
 		WHEN o.fulfillment_at>=%d AND o.fulfillment_at<%d THEN 2
 		WHEN o.fulfillment_at>=%d THEN 3
-		ELSE 1 END`, now, dayStart, dayEnd, dayStart)
+		ELSE 1 END`, now, dayStart, dayEnd, dayEnd)
 }
 
-const scheduleSortSQL = `CASE WHEN o.status IN ('keep','prepared') THEN o.fulfillment_at ELSE 0 END`
+const scheduleSortSQL = `CASE WHEN o.status IN ('keep','prepared') THEN o.fulfillment_at ELSE -o.fulfillment_at END`
 
 func scheduleCursorFilter(rankSQL string) string {
 	return `(` + rankSQL + ` > ? OR (` + rankSQL + ` = ? AND ` + scheduleSortSQL + ` > ?) OR (` +
@@ -221,8 +205,12 @@ type OrderPage struct {
 	ServerNow int64        `json:"server_now"`
 }
 
-// Grup daftar pesanan memakai tanggal pencatatan WIB, bukan jadwal.
-const orderGroupKeySQL = `'date:' || date(o.created_at,'unixepoch','+7 hours')`
+// Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB (UX-07).
+// Waktu pencatatan (created_at) tetap disimpan terpisah sebagai histori.
+const orderGroupKeySQL = `CASE
+	WHEN o.status IN ('keep','prepared') AND o.fulfillment_at>0 AND o.fulfillment_at<? THEN 'overdue'
+	WHEN o.fulfillment_at=0 THEN 'unscheduled'
+	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
 func (r *Repository) readSnapshot(ctx context.Context) (*sql.Conn, func(), error) {
 	return database.ReadSnapshot(ctx, r.db)
@@ -279,16 +267,36 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		add("o.channel=?", f.Channel)
 	}
 	if f.DayStart > 0 {
-		add("o.created_at>=? AND o.created_at<?", f.DayStart, f.DayEnd)
+		add("o.fulfillment_at>=? AND o.fulfillment_at<?", f.DayStart, f.DayEnd)
 	}
 
+	effectiveNow := f.Now
+	var cursor orderPageCursor
+	if f.Cursor != "" {
+		var err error
+		cursor, err = parseOrderPageCursor(f.Cursor)
+		if err != nil {
+			return OrderPage{}, httpapi.InputError("Penanda halaman pesanan tidak valid.")
+		}
+		if cursor.Now > 0 {
+			effectiveNow = cursor.Now
+		}
+	}
+	dayStart, dayEnd := warehouseDay(effectiveNow)
+	todayKey := "date:" + time.Unix(effectiveNow, 0).In(WIB).Format("2006-01-02")
+
 	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
+	// Urutan grup: overdue -> hari ini & mendatang ASC -> belum dijadwalkan -> riwayat lampau DESC.
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
 		COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
-		` GROUP BY group_key ORDER BY group_key DESC`
-	groupArgs := args
+		` GROUP BY group_key ORDER BY
+			CASE WHEN group_key='overdue' THEN 0 WHEN group_key='unscheduled' THEN 2 WHEN group_key>=? THEN 1 ELSE 3 END,
+			CASE WHEN group_key>=? AND group_key<>'unscheduled' THEN group_key ELSE '' END ASC,
+			group_key DESC`
+	groupArgs := append([]any{effectiveNow}, args...)
+	groupArgs = append(groupArgs, todayKey, todayKey)
 	conn, release, err := r.readSnapshot(ctx)
 	if err != nil {
 		return OrderPage{}, err
@@ -315,24 +323,20 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		return OrderPage{}, err
 	}
 
+	rankSQL := scheduleRankSQL(effectiveNow, dayStart, dayEnd)
 	pageTests, pageArgs := append([]string{}, tests...), append([]any{}, args...)
 	if f.Cursor != "" {
-		created, id, err := parseListCursor(f.Cursor)
-		if err != nil {
-			return OrderPage{}, httpapi.InputError("Penanda halaman pesanan tidak valid.")
-		}
-		// Tie-breaker id membuat pesanan sedetik yang sama tidak dobel/hilang.
-		pageTests = append(pageTests, "(o.created_at<? OR (o.created_at=? AND o.id<?))")
-		pageArgs = append(pageArgs, created, created, id)
+		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
+		pageArgs = append(pageArgs, cursor.Rank, cursor.Rank, cursor.Sort, cursor.Rank, cursor.Sort, cursor.NegID)
 	}
 	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(pageTests, " AND ") +
-		" ORDER BY o.created_at DESC, o.id DESC LIMIT 31"
+		" ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id LIMIT 31"
 	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
 	}
 	defer rows.Close()
-	page := OrderPage{Orders: []Order{}, Groups: groups, ServerNow: f.Now}
+	page := OrderPage{Orders: []Order{}, Groups: groups, ServerNow: effectiveNow}
 	for rows.Next() {
 		order, err := scanOrder(rows)
 		if err != nil {
@@ -343,7 +347,12 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	if len(page.Orders) > 30 {
 		page.Orders = page.Orders[:30]
 		last := page.Orders[29]
-		page.Next = fmt.Sprintf("%d.%d", last.CreatedAt, last.ID)
+		page.Next = orderPageCursor{
+			Rank:  scheduleRank(last.Status, last.FulfillmentAt, effectiveNow, dayStart, dayEnd),
+			Sort:  scheduleSort(last.Status, last.FulfillmentAt),
+			NegID: -last.ID,
+			Now:   effectiveNow,
+		}.encode()
 	}
 	return page, rows.Err()
 }

@@ -9,38 +9,56 @@ import (
 	"time"
 
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
+func TestOrderListGroupsByFulfillmentDateWIBAndPreservesHistory(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
-	variant := f.createMotif(model, `[{"size":"All Size","stock":20}]`).Variants[0]
+	variant := f.createMotif(model, `[{"size":"All Size","stock":30}]`).Variants[0]
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 
+	// Tetapkan waktu referensi: Kamis 24 Des 2026 pukul 22.00 WIB.
+	// Pesanan Keep yang dicatat Kamis untuk jadwal ambil/kirim Jumat harus masuk grup Jumat.
 	now := time.Now().In(orders.WIB)
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, orders.WIB).Unix()
-	makeOrder := func(key string, quantity int) int {
+	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, orders.WIB)
+	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix()
+	tomorrowEnd := todayEnd + 24*3600
+	dayAfterEnd := todayEnd + 2*24*3600
+	yesterdayEnd := todayEnd - 24*3600
+	twoDaysAgoEnd := todayEnd - 2*24*3600
+
+	makeOrder := func(key string, quantity int, schedule int64) int {
 		t.Helper()
-		return createMVPOrder(t, f, mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: quantity}), key).ID
+		input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: quantity})
+		input.FulfillmentAt = schedule
+		return createMVPOrder(t, f, input, key).ID
 	}
-	// Jadwal, status, dan pembayaran sengaja berlawanan dengan urutan catat:
-	// tidak satu pun boleh mengubah urutan daftar.
-	overdueOld := makeOrder("sort-overdue-old", 2)
-	completed := makeOrder("sort-completed", 1)
-	overdueNew := makeOrder("sort-overdue-new", 3)
-	prepared := makeOrder("sort-prepared", 1)
-	cancelled := makeOrder("sort-cancelled", 4)
+
+	// Kasus UAT utama: dicatat hari ini (Kamis), jadwal besok (Jumat).
+	recordedTodayForTomorrow := makeOrder("uat-thu-for-fri", 2, tomorrowEnd)
+	todayActive := makeOrder("group-today", 1, todayEnd)
+	overdueActive := makeOrder("group-overdue", 3, tomorrowEnd)
+	unscheduledActive := makeOrder("group-unscheduled", 1, tomorrowEnd)
+	completedYesterday := makeOrder("group-completed-yest", 4, tomorrowEnd)
+	completedOlder := makeOrder("group-completed-older", 1, tomorrowEnd)
+	cancelledOrder := makeOrder("group-cancelled", 2, tomorrowEnd)
+
+	origCreated := mvpOrderDetail(t, f, recordedTodayForTomorrow).CreatedAt
+	origKeepUntil := mvpOrderDetail(t, f, recordedTodayForTomorrow).KeepUntil
+
 	updates := []struct {
 		id     int
 		fields string
 		args   []any
 	}{
-		{overdueOld, "created_at=?,status='keep',payment_status='unpaid',fulfillment_at=?,keep_until=?", []any{midnight - 60, midnight - 86400, now.Unix() - 3600}},
-		{completed, "created_at=?,status='completed',payment_status='paid',fulfillment_at=?", []any{midnight + 60, midnight + 86400}},
-		{overdueNew, "created_at=?,status='keep',payment_status='unpaid',fulfillment_at=?,keep_until=?", []any{midnight + 60, midnight - 86400, now.Unix() - 60}},
-		{prepared, "created_at=?,status='prepared',payment_status='paid',fulfillment_at=?", []any{midnight + 7200, midnight + 2*86400}},
-		{cancelled, "created_at=?,status='cancelled',payment_status='unpaid',fulfillment_at=?", []any{midnight - 86400 - 60, midnight}},
+		{overdueActive, "status='keep',payment_status='unpaid',fulfillment_at=?,keep_until=?", []any{now.Add(-time.Hour).Unix(), now.Add(-30 * time.Minute).Unix()}},
+		{unscheduledActive, "status='keep',payment_status='unpaid',fulfillment_at=0", nil},
+		{completedYesterday, "status='completed',payment_status='paid',fulfillment_at=?,created_at=?", []any{yesterdayEnd, todayMidnight.Unix() - 3600}},
+		{completedOlder, "status='completed',payment_status='paid',fulfillment_at=?,created_at=?", []any{twoDaysAgoEnd, todayMidnight.Unix() - 2*86400}},
+		{cancelledOrder, "status='cancelled',payment_status='unpaid',fulfillment_at=?", []any{todayEnd}},
 	}
 	for _, update := range updates {
 		args := append(append([]any{}, update.args...), update.id)
@@ -50,9 +68,33 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 	}
 
 	list := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
-	// Sedetik yang sama: id lebih besar (dicatat belakangan) di atas.
-	// Pesanan batal tidak tampil di daftar pencatatan bawaan.
-	wantIDs := []int{prepared, overdueNew, completed, overdueOld}
+	todayKey := "date:" + now.Format("2006-01-02")
+	tomorrowKey := "date:" + now.AddDate(0, 0, 1).Format("2006-01-02")
+	yesterdayKey := "date:" + now.AddDate(0, 0, -1).Format("2006-01-02")
+	twoDaysAgoKey := "date:" + now.AddDate(0, 0, -2).Format("2006-01-02")
+
+	// Urutan grup: overdue -> hari ini & mendatang ASC -> tanpa jadwal -> riwayat lampau DESC.
+	// Pesanan dicatat hari ini untuk besok masuk grup besok (count 1, qty 2), BUKAN hari ini.
+	wantGroups := []orders.OrderGroup{
+		{Key: "overdue", Count: 1, Quantity: 3},
+		{Key: todayKey, Count: 1, Quantity: 1},
+		{Key: tomorrowKey, Count: 1, Quantity: 2},
+		{Key: "unscheduled", Count: 1, Quantity: 1},
+		{Key: yesterdayKey, Count: 1, Quantity: 4},
+		{Key: twoDaysAgoKey, Count: 1, Quantity: 1},
+	}
+	if len(list.Groups) != len(wantGroups) {
+		t.Fatalf("groups = %+v, want %+v", list.Groups, wantGroups)
+	}
+	for i, want := range wantGroups {
+		if list.Groups[i] != want {
+			t.Fatalf("group[%d] = %+v, want %+v (all %+v)", i, list.Groups[i], want, list.Groups)
+		}
+	}
+
+	// Urutan pesanan mengikuti prioritas jadwal: overdue, unscheduled, hari ini, besok, selesai (terbaru dahulu).
+	// Pesanan batal tidak muncul di daftar default.
+	wantIDs := []int{overdueActive, unscheduledActive, todayActive, recordedTodayForTomorrow, completedYesterday, completedOlder}
 	if len(list.Orders) != len(wantIDs) {
 		t.Fatalf("orders = %d, want %d", len(list.Orders), len(wantIDs))
 	}
@@ -61,24 +103,41 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 			t.Fatalf("order[%d] = %d, want %d (all %+v)", i, list.Orders[i].ID, want, list.Orders)
 		}
 	}
-	todayKey := "date:" + now.Format("2006-01-02")
-	yesterdayKey := "date:" + now.AddDate(0, 0, -1).Format("2006-01-02")
-	wantGroups := []orders.OrderGroup{
-		{Key: todayKey, Count: 3, Quantity: 5},
-		{Key: yesterdayKey, Count: 1, Quantity: 2},
+
+	// Filter tanggal memakai fulfillment_at WIB: filter tanggal besok menemukan pesanan yang dicatat hari ini.
+	byTomorrow := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, 1).Format("2006-01-02"), "", ""))
+	if len(byTomorrow.Orders) != 1 || byTomorrow.Orders[0].ID != recordedTodayForTomorrow ||
+		len(byTomorrow.Groups) != 1 || byTomorrow.Groups[0].Key != tomorrowKey {
+		t.Fatalf("tomorrow date filter = orders %+v groups %+v", byTomorrow.Orders, byTomorrow.Groups)
 	}
-	if len(list.Groups) != len(wantGroups) {
-		t.Fatalf("groups = %+v, want %+v", list.Groups, wantGroups)
-	}
-	for i, want := range wantGroups {
-		if list.Groups[i] != want {
-			t.Fatalf("group[%d] = %+v, want %+v", i, list.Groups[i], want)
+	// Filter tanggal hari ini tidak boleh menarik pesanan berjadwal besok (walau dicatat hari ini).
+	byToday := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.Format("2006-01-02"), "", ""))
+	for _, ord := range byToday.Orders {
+		if ord.ID == recordedTodayForTomorrow {
+			t.Fatalf("tomorrow-scheduled order leaked into today date filter: %+v", byToday.Orders)
 		}
 	}
 
-	// Riwayat batal tetap bisa dibuka lewat filter eksplisit, detailnya utuh.
+	// Reschedule memindahkan pesanan dari grup besok ke grup lusa tanpa mengubah created_at maupun keep_until.
+	detail := mvpOrderDetail(t, f, recordedTodayForTomorrow)
+	sendOrderAction(t, f, recordedTodayForTomorrow, "reschedule-day-after", orders.OrderAction{
+		Action: "edit_info", FulfillmentAt: &dayAfterEnd, ExpectedRevision: detail.Revision,
+	}, http.StatusOK)
+	afterResched := mvpOrderDetail(t, f, recordedTodayForTomorrow)
+	if afterResched.CreatedAt != origCreated || afterResched.KeepUntil != origKeepUntil {
+		t.Fatalf("reschedule altered created_at/keep_until: got %d/%d want %d/%d",
+			afterResched.CreatedAt, afterResched.KeepUntil, origCreated, origKeepUntil)
+	}
+	dayAfterKey := "date:" + now.AddDate(0, 0, 2).Format("2006-01-02")
+	reschedList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, 2).Format("2006-01-02"), "", ""))
+	if len(reschedList.Orders) != 1 || reschedList.Orders[0].ID != recordedTodayForTomorrow ||
+		len(reschedList.Groups) != 1 || reschedList.Groups[0].Key != dayAfterKey {
+		t.Fatalf("after reschedule = orders %+v groups %+v", reschedList.Orders, reschedList.Groups)
+	}
+
+	// Riwayat batal tetap bisa dibuka lewat filter eksplisit.
 	cancelledList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=cancelled", "", ""))
-	if len(cancelledList.Orders) != 1 || cancelledList.Orders[0].ID != cancelled || len(cancelledList.Groups) != 1 || cancelledList.Groups[0].Count != 1 {
+	if len(cancelledList.Orders) != 1 || cancelledList.Orders[0].ID != cancelledOrder || len(cancelledList.Groups) != 1 || cancelledList.Groups[0].Count != 1 {
 		t.Fatalf("cancelled filter = %+v groups %+v", cancelledList.Orders, cancelledList.Groups)
 	}
 	// Pencarian bawaan juga tidak memunculkan pesanan batal.
@@ -88,22 +147,67 @@ func TestOrderListSortsByRecordingDateNewestFirst(t *testing.T) {
 			t.Fatalf("search leaked cancelled order: %+v", search.Orders)
 		}
 	}
-	// Filter overdue khusus: hanya yang lewat batas, tetap terbaru dahulu.
+	// Filter overdue khusus (berdasarkan keep_until <= now) tetap bekerja.
 	overdue := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=overdue", "", ""))
-	if len(overdue.Orders) != 2 || overdue.Orders[0].ID != overdueNew || overdue.Orders[1].ID != overdueOld {
+	if len(overdue.Orders) != 1 || overdue.Orders[0].ID != overdueActive {
 		t.Fatalf("overdue filter = %+v", overdue.Orders)
 	}
-	// Pencarian dan filter lain tetap jalan di atas urutan yang sama.
-	paid := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?q=Uji&payment=paid", "", ""))
-	if len(paid.Orders) != 2 || paid.Orders[0].ID != prepared || paid.Orders[1].ID != completed {
-		t.Fatalf("paid search = %+v", paid.Orders)
+	// Picking list tetap berdasarkan jadwal dan tidak terpengaruh.
+	prep := decodeInventoryResponse[orders.PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))
+	if prep.TotalOrders != 4 || prep.TotalPcs != 7 {
+		t.Fatalf("preparation totals = %d/%d, want 4/7", prep.TotalOrders, prep.TotalPcs)
 	}
-	byDate := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, -1).Format("2006-01-02"), "", ""))
-	if len(byDate.Orders) != 1 || byDate.Orders[0].ID != overdueOld {
-		t.Fatalf("date filter = %+v", byDate.Orders)
+	// Cursor format lama (2-part created.id) ditolak dengan 400.
+	requireInventoryStatus(t, f.json(http.MethodGet, "/api/orders?before=1766590000.1", "", ""), http.StatusBadRequest)
+}
+
+func TestKeepOrderRecordedThursdayAfterCutoffForFridayEntersFridayGroup(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"All Size","stock":10}]`).Variants[0]
+	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Mamah Uji", Phone: "081234567890"})
+
+	thursdayNight := time.Date(2026, 12, 24, 22, 0, 0, 0, orders.WIB)
+	fridaySchedule := time.Date(2026, 12, 25, 23, 59, 0, 0, orders.WIB).Unix()
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
+
+	// Kasus 1: jadwal eksplisit Jumat, dicatat Kamis malam.
+	inExplicit := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
+	inExplicit.FulfillmentAt = fridaySchedule
+	r1, err := repo.Create(t.Context(), inExplicit, database.Operation{Scope: "orders:create", Key: "thu-fri-explicit", Fingerprint: "fp1"}, thursdayNight)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Cursor lama format jadwal ditolak, bukan diam-diam salah halaman.
-	requireInventoryStatus(t, f.json(http.MethodGet, "/api/orders?before=0.1.-1", "", ""), http.StatusBadRequest)
+	// Kasus 2: jadwal kosong dicatat Kamis 22.00 WIB -> cutoff Keep Jumat 15.00 WIB -> fulfillment_at Jumat 15.00 WIB.
+	inDefault := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1})
+	inDefault.FulfillmentAt = 0
+	r2, err := repo.Create(t.Context(), inDefault, database.Operation{Scope: "orders:create", Key: "thu-fri-default", Fingerprint: "fp2"}, thursdayNight)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := repo.List(t.Context(), orders.OrderFilter{Now: thursdayNight.Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Groups) != 1 || page.Groups[0] != (orders.OrderGroup{Key: "date:2026-12-25", Count: 2, Quantity: 3}) {
+		t.Fatalf("groups = %+v, want single Friday group date:2026-12-25 (2 orders, 3 pcs)", page.Groups)
+	}
+	if len(page.Orders) != 2 {
+		t.Fatalf("orders = %d, want 2", len(page.Orders))
+	}
+	for _, ord := range page.Orders {
+		if ord.CreatedAt != thursdayNight.Unix() {
+			t.Fatalf("order %d created_at = %d, want Thursday %d", ord.ID, ord.CreatedAt, thursdayNight.Unix())
+		}
+		if ord.KeepUntil != time.Date(2026, 12, 25, 15, 0, 0, 0, orders.WIB).Unix() {
+			t.Fatalf("order %d keep_until = %d, want Friday 15:00 WIB", ord.ID, ord.KeepUntil)
+		}
+	}
+	// Urutan di grup Jumat: r2 (15:00) sebelum r1 (23:59).
+	if page.Orders[0].ID != r2.ID || page.Orders[1].ID != r1.ID {
+		t.Fatalf("friday order sequence = [%d,%d], want [%d,%d]", page.Orders[0].ID, page.Orders[1].ID, r2.ID, r1.ID)
+	}
 }
 
 func TestOrderListsKeepOneSnapshotDuringWrites(t *testing.T) {

@@ -10,69 +10,88 @@ import (
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestOrderPaginationByRecordingTimeHasNoDuplicatesOrGaps(t *testing.T) {
+func TestScheduleAwareOrderPaginationHasNoDuplicatesOrGaps(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
 	variant := f.createMotif(model, `[{"size":"All Size","stock":80}]`).Variants[0]
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 
 	now := time.Now().In(orders.WIB)
-	tomorrow := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix() + 24*3600
-	var ids []int
-	for i := 0; i < 36; i++ {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix()
+	tomorrow := today + 24*3600
+	yesterday := today - 24*3600
+	twoDaysAgo := today - 2*24*3600
+	makeOrder := func(key string, schedule int64) int {
+		t.Helper()
 		input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1})
-		input.FulfillmentAt = tomorrow
-		ids = append(ids, createMVPOrder(t, f, input, fmt.Sprintf("page-%d", i)).ID)
+		input.FulfillmentAt = schedule
+		return createMVPOrder(t, f, input, key).ID
 	}
-	// Urutan catat dibalik dari urutan id dan status dicampur; beberapa
-	// pesanan berbagi detik yang sama untuk menguji tie-breaker id.
-	base := now.Unix()
-	for i, id := range ids {
-		created := base - int64(i/3)*60
-		status := "keep"
-		if i%3 == 0 {
-			status = "completed"
+	overdue := makeOrder("page-overdue", tomorrow)
+	unscheduled := makeOrder("page-unscheduled", tomorrow)
+	todayOrder := makeOrder("page-today", today)
+	tomorrowOrder := makeOrder("page-tomorrow", tomorrow)
+	var history []int
+	for i := 0; i < 32; i++ {
+		history = append(history, makeOrder(fmt.Sprintf("page-history-%d", i), tomorrow))
+	}
+	if _, err := f.db.Exec("UPDATE orders SET fulfillment_at=? WHERE id=?", now.Add(-time.Hour).Unix(), overdue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE orders SET fulfillment_at=0 WHERE id=?", unscheduled); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range history {
+		sched := yesterday
+		if i%2 == 0 {
+			sched = twoDaysAgo
 		}
-		if _, err := f.db.Exec("UPDATE orders SET created_at=?,status=? WHERE id=?", created, status, id); err != nil {
+		if _, err := f.db.Exec("UPDATE orders SET status='completed',fulfillment_at=? WHERE id=?", sched, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Yang paling lama dicatat dibuat overdue: tidak boleh dipin ke atas.
-	if _, err := f.db.Exec("UPDATE orders SET status='keep',keep_until=? WHERE id=?", base-3600, ids[35]); err != nil {
-		t.Fatal(err)
+
+	first := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
+	if len(first.Orders) != 30 {
+		t.Fatalf("first page = %d orders, want 30", len(first.Orders))
+	}
+	visible := map[int]bool{}
+	for _, order := range first.Orders {
+		visible[order.ID] = true
+	}
+	for _, mustSee := range []int{overdue, unscheduled, todayOrder, tomorrowOrder} {
+		if !visible[mustSee] {
+			t.Fatalf("active priority order %d missing from first page", mustSee)
+		}
 	}
 
+	seen := map[int]bool{}
 	var got []int
-	var groups []orders.OrderGroup
-	for cursor := ""; ; {
-		url := "/api/orders"
-		if cursor != "" {
-			url += "?before=" + cursor
-		}
-		page := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, url, "", ""))
-		if groups == nil {
-			groups = page.Groups
-			if len(page.Orders) != 30 {
-				t.Fatalf("first page = %d orders, want 30", len(page.Orders))
-			}
-		} else if fmt.Sprint(page.Groups) != fmt.Sprint(groups) {
-			t.Fatalf("group totals changed across pages: %+v vs %+v", page.Groups, groups)
+	for page := first; ; {
+		if fmt.Sprint(page.Groups) != fmt.Sprint(first.Groups) {
+			t.Fatalf("group totals changed across pages: %+v vs %+v", page.Groups, first.Groups)
 		}
 		for _, order := range page.Orders {
+			if seen[order.ID] {
+				t.Fatalf("duplicate order %d across pages", order.ID)
+			}
+			seen[order.ID] = true
 			got = append(got, order.ID)
 		}
 		if page.Next == "" {
 			break
 		}
-		cursor = page.Next
+		page = decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?before="+page.Next, "", ""))
 	}
-	// ids[0..2] sedetik: id terbesar dahulu, lalu kelompok detik berikutnya.
-	var want []int
-	for i := 0; i < len(ids); i += 3 {
-		want = append(want, ids[i+2], ids[i+1], ids[i])
+	if len(seen) != 36 {
+		t.Fatalf("pagination visited %d orders, want 36 (got %v)", len(seen), got)
 	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("pagination order = %v, want %v", got, want)
+	// Empat pesanan aktif harus selalu mendahului riwayat selesai.
+	wantPrefix := []int{overdue, unscheduled, todayOrder, tomorrowOrder}
+	for i, want := range wantPrefix {
+		if got[i] != want {
+			t.Fatalf("prefix[%d] = %d, want %d (got %v)", i, got[i], want, got[:6])
+		}
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestOrderGroupStaysRecordingDateAcrossWIBMidnight(t *testing.T) {
+func TestOrderGroupMovesToOverdueAcrossWIBMidnight(t *testing.T) {
 	f := newInventoryFixture(t)
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 	beforeMidnight := time.Date(2026, 12, 31, 23, 59, 0, 0, orders.WIB)
@@ -48,9 +48,9 @@ func TestOrderGroupStaysRecordingDateAcrossWIBMidnight(t *testing.T) {
 	if len(beforePage.Groups) != 1 || beforePage.Groups[0].Key != beforeKey {
 		t.Fatalf("before midnight groups = %+v, want %q", beforePage.Groups, beforeKey)
 	}
-	// Grup tidak berubah karena jadwal lewat; overdue hanya filter khusus.
-	if len(afterPage.Groups) != 1 || afterPage.Groups[0].Key != beforeKey {
-		t.Fatalf("after midnight groups = %+v, want %q", afterPage.Groups, beforeKey)
+	// UX-07: pesanan aktif yang melewati jadwal ambil/kirim masuk grup overdue.
+	if len(afterPage.Groups) != 1 || afterPage.Groups[0].Key != "overdue" {
+		t.Fatalf("after midnight groups = %+v, want overdue", afterPage.Groups)
 	}
 	if afterPage.Groups[0].Quantity != 2 {
 		t.Fatalf("group total = %d, want 2", afterPage.Groups[0].Quantity)

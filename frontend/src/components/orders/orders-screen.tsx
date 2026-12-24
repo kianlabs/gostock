@@ -23,7 +23,13 @@ export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }
 
 export function OrderCard({ order, now, showCustomer = true }: { order: Order; now: number; showCustomer?: boolean }) {
   const refundOnly = isRefundOnly(order);
-  const overdue = !refundOnly && (order.status === "keep" || order.status === "prepared") && order.keep_until <= now;
+  const isActive = order.status === "keep" || order.status === "prepared";
+  const overdue = !refundOnly && isActive && order.keep_until <= now;
+  const isPending = !refundOnly && order.status === "keep" && order.keep_extension_count > 0;
+  const statusLabel = refundOnly ? "Perlu refund / pembatalan"
+    : overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas")
+    : isPending ? "Pending"
+    : statuses[order.status];
   const statusClass = refundOnly || overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
     : order.status === "prepared" ? "text-info" : order.status === "completed" ? "text-ready" : "text-muted-foreground";
   return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -40,20 +46,20 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
           : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
       </p>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
-        <span className={statusClass}>{refundOnly ? "Perlu refund / pembatalan" : overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas") : statuses[order.status]}</span>
-        {!refundOnly && (order.status === "keep" || order.status === "prepared") && (
+        <span className={`font-medium ${statusClass}`}>{statusLabel}</span>
+        {!refundOnly && isActive && (
           <span className={overdue ? "text-destructive" : "text-muted-foreground"}>
             {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
           </span>
         )}
-        <span className={refundOnly ? "text-destructive" : order.payment_status === "paid" ? "text-ready" : "text-keep"}>
+        <span className={refundOnly ? "text-destructive" : order.payment_status === "paid" ? "text-ready" : order.payment_status === "refunded" ? "text-muted-foreground" : "text-keep"}>
           {refundOnly ? `Sisa kewajiban refund ${formatRupiah(order.refund_due ?? 0)}`
             : `${payments[order.payment_status]}${order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}`}
         </span>
-        {(order.status === "keep" || order.status === "prepared") && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
+        {isActive && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
           <span className="text-keep">Belum disiapkan {order.quantity - order.prepared_quantity} pcs</span>
         )}
-        <span className="ml-auto text-muted-foreground">{orderNumber(order.id)} · {orderDate.format(order.created_at * 1000)}</span>
+        <span className="ml-auto text-muted-foreground">{orderNumber(order.id)} · Dicatat {orderDate.format(order.created_at * 1000)}</span>
       </div>
     </div>
   </a>;
@@ -176,7 +182,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
         status === "cancelled" && statuses.cancelled, status === "active" && "Keep dan siap",
       ].filter(Boolean).join(" · ")}</p>}
     {status === "expiring" && <p className="mb-3 text-sm text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
-    {status === "overdue" && <p className="mb-3 text-sm text-destructive">Keep yang sudah lewat batas, terbaru dahulu</p>}
+    {status === "overdue" && <p className="mb-3 text-sm text-destructive">Keep yang sudah lewat batas</p>}
     <OrderResults result={result} filtered={hasFilters || !!customer} />
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
@@ -190,7 +196,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
         <Field label="Penerimaan"><select className={fieldClass} value={channel} onChange={(e) => { const v = e.currentTarget.value; setChannel(v); updateHash({ channel: v }); }}>
           <option value="">Semua</option>{Object.entries(deliveries).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
-        <Field label="Tanggal pencatatan (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => { const v = e.currentTarget.value; setDate(v); updateHash({ date: v }); }} /></Field>
+        <Field label="Tanggal jadwal ambil/kirim (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => { const v = e.currentTarget.value; setDate(v); updateHash({ date: v }); }} /></Field>
         <div className={hasFilters ? "grid grid-cols-2 gap-2" : "grid"}>
           {hasFilters && <Button variant="secondary" className={actionClass} onClick={resetFilters}>Reset filter</Button>}
           <Button className={actionClass} onClick={() => setFilter(false)}>Lihat pesanan</Button>
@@ -219,7 +225,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const groups = [...(result.data.pages[0]?.groups ?? [])];
   const byKey = new Map<string, Order[]>();
   for (const order of orders) {
-    const key = orderGroupKey(order);
+    const key = orderGroupKey(order, reference);
     const entries = byKey.get(key) ?? [];
     entries.push(order);
     byKey.set(key, entries);
@@ -229,12 +235,18 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
     if (!known.has(key)) groups.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.quantity, 0) });
   }
   const today = wibDateValue(reference);
+  const tomorrow = addWibDays(today, 1);
   const yesterday = addWibDays(today, -1);
   return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2">
       {groups.map((item) => {
         const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
-        const label = scheduleDateLabel(date);
-        const badge = date === today ? "Hari ini" : date === yesterday ? "Kemarin" : "";
+        const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
+        const badge = item.key === "overdue" ? "Perlu ditangani"
+          : date === today ? "Hari ini"
+          : date === tomorrow ? "Besok"
+          : date === yesterday ? "Kemarin" : "";
+        const badgeClass = item.key === "overdue" ? "text-destructive"
+          : date === yesterday ? "text-muted-foreground" : "text-info";
         const open = !closed[item.key];
         const entries = byKey.get(item.key) ?? [];
         return <li key={item.key}>
@@ -244,7 +256,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
             <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-baseline gap-x-2 font-semibold">{label}
-                {badge && <span className="text-xs font-medium text-info">{badge}</span>}
+                {badge && <span className={`text-xs font-medium ${badgeClass}`}>{badge}</span>}
               </span>
               <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs</span>
             </span>

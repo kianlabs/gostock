@@ -5,7 +5,8 @@ import type { Customer } from "./src/api/customers.ts";
 import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
 import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
-const order = (created_at: number) => ({ created_at }) as Order;
+const order = (status: Order["status"], fulfillment_at: number, created_at = fulfillment_at) =>
+  ({ status, fulfillment_at, created_at }) as Order;
 const legacyOrder = {
   channel: "courier", delivery_address: "A", shipping_fee: 5000, notes: "Awal",
   fulfillment_at: 0, payment_status: "unpaid", amount_paid: 0, amount_refunded: 0,
@@ -21,10 +22,22 @@ test("WIB calendar days and manual schedule values do not depend on the browser 
   assert.match(label, /21 Desember/);
 });
 
-test("order list groups by WIB recording date, including the midnight boundary", () => {
-  // 16:59:59 UTC = 23:59:59 WIB; satu detik kemudian tanggal WIB berganti.
-  assert.equal(orderGroupKey(order(Date.UTC(2026, 11, 20, 16, 59, 59) / 1000)), "date:2026-12-20");
-  assert.equal(orderGroupKey(order(Date.UTC(2026, 11, 20, 17, 0, 0) / 1000)), "date:2026-12-21");
+test("order list groups by WIB fulfillment_at (UX-07): Thursday Keep for Friday enters Friday group", () => {
+  const thursdayNight = Date.parse("2026-12-24T22:00:00+07:00") / 1000;
+  const fridaySchedule = Date.parse("2026-12-25T23:59:00+07:00") / 1000;
+  const pastSchedule = Date.parse("2026-12-24T15:00:00+07:00") / 1000;
+  // Pesanan dicatat Kamis untuk jadwal Jumat wajib masuk grup Jumat.
+  assert.equal(orderGroupKey(order("keep", fridaySchedule, thursdayNight), thursdayNight), "date:2026-12-25");
+  // Pesanan aktif lewat jadwal masuk grup overdue; selesai tetap pada tanggal jadwalnya.
+  assert.equal(orderGroupKey(order("keep", pastSchedule, thursdayNight), thursdayNight), "overdue");
+  assert.equal(orderGroupKey(order("completed", pastSchedule, thursdayNight), thursdayNight), "date:2026-12-24");
+  // Pesanan tanpa jadwal masuk grup unscheduled.
+  assert.equal(orderGroupKey(order("keep", 0, thursdayNight), thursdayNight), "unscheduled");
+  // Batas tengah malam WIB tetap presisi.
+  const beforeMid = Date.UTC(2026, 11, 20, 16, 59, 59) / 1000;
+  const afterMid = Date.UTC(2026, 11, 20, 17, 0, 0) / 1000;
+  assert.equal(orderGroupKey(order("keep", beforeMid, beforeMid), beforeMid - 10), "date:2026-12-20");
+  assert.equal(orderGroupKey(order("keep", afterMid, beforeMid), beforeMid - 10), "date:2026-12-21");
 });
 
 test("preparation groups use the warehouse pickup date", () => {
