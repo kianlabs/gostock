@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePhotoCaption, sharePlan,
+  resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePlan,
 } from "./src/lib/whatsapp-share.ts";
 import type { Product } from "./src/types/product.ts";
 
@@ -79,18 +79,10 @@ test("resize maks 1080px menjaga rasio dan nama file aman", () => {
   );
 });
 
-test("layar Bagikan WA mendukung bagikan semua foto tanpa caption dan bagikan per foto gaya Mamah", () => {
+test("layar Bagikan WA bagikan semua foto tanpa caption menempel dan kirim teks penutup terpisah", () => {
   const screen = readFileSync(new URL("./src/components/share/whatsapp-share-screen.tsx", import.meta.url), "utf8");
   assert.ok(screen.includes("navigator.share({ files })"));
-  assert.ok(screen.includes("shareSinglePhoto("));
-  assert.ok(screen.includes("Caption per foto"));
-  assert.equal(sharePhotoCaption(shareCandidates(products)[0]), "Ready size M");
-  assert.equal(sharePhotoCaption({
-    productId: 2, motifId: 2, productName: "Deva Set Palazo", motifName: "Motif 1", photoUrl: "/api/photos/y",
-    ready: 4, sizes: [{ size: "L", ready: 2, price: 85000 }, { size: "XL", ready: 2, price: 85000 }],
-  }), "Ready size L dan XL");
-  assert.equal(sharePhotoCaption({
-    productId: 3, motifId: 3, productName: "Virra Maxy", motifName: "Motif 1", photoUrl: "/api/photos/z",
-    ready: 2, sizes: [{ size: "All Size", ready: 2, price: 70000 }],
-  }), "Ready All Size");
+  assert.ok(screen.includes("shareClosingText"));
+  assert.ok(!screen.includes("Caption per foto"));
+  assert.ok(!screen.includes("shareSinglePhoto("));
 });

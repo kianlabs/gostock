@@ -10,7 +10,7 @@ import { Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import {
-  MAX_SHARE_PHOTOS, prepareShareFiles, shareCandidates, shareCaption, sharePhotoCaption, sharePlan,
+  MAX_SHARE_PHOTOS, prepareShareFiles, shareCandidates, shareCaption, sharePlan,
   type ShareCandidate,
 } from "@/lib/whatsapp-share";
 
@@ -23,9 +23,7 @@ export function WhatsAppShareScreen() {
   const [search, setSearch] = useState("");
   const [openedModels, setOpenedModels] = useState<Record<number, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [captionMode, setCaptionMode] = useState<"combined" | "per-photo">("per-photo");
   const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
-  const [perPhotoDrafts, setPerPhotoDrafts] = useState<{ key: string; texts: Record<number, string> }>();
   const [prepared, setPrepared] = useState<{ key: string; files: File[] }>();
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -66,11 +64,8 @@ export function WhatsAppShareScreen() {
     `${item.motifId}:${item.productName}:${item.motifName}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
   ).join("|");
   const captionOverride = captionDraft?.key === selectionKey ? captionDraft.text : undefined;
-  const perPhotoOverrides = perPhotoDrafts?.key === selectionKey ? perPhotoDrafts.texts : undefined;
-  const staleCaption = ((!!captionDraft && captionDraft.key !== selectionKey)
-    || (!!perPhotoDrafts && perPhotoDrafts.key !== selectionKey)) && selected.length > 0;
+  const staleCaption = !!captionDraft && captionDraft.key !== selectionKey && selected.length > 0;
   const caption = captionOverride ?? shareCaption(selected);
-  const photoCaptionFor = (item: ShareCandidate) => perPhotoOverrides?.[item.motifId] ?? sharePhotoCaption(item);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
   const plan = files ? sharePlan(navigator, files, "") : undefined;
@@ -80,7 +75,6 @@ export function WhatsAppShareScreen() {
     setError(undefined);
     setNotice(undefined);
     setCaptionDraft(undefined);
-    setPerPhotoDrafts(undefined);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(item.motifId)) next.delete(item.motifId);
@@ -127,45 +121,14 @@ export function WhatsAppShareScreen() {
     setSharing(true);
     navigator.share({ files })
       .then(() => {
-        setNotice("Share sheet semua foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — tulis caption per foto di WhatsApp lalu kirim teks penutup secara terpisah.");
+        setNotice("Share sheet semua foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — pastikan terkirim manual di grup WhatsApp, lalu kirim teks penutup terpisah.");
         emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
         if (caught instanceof DOMException && caught.name === "AbortError") {
-          setNotice("Bagikan dibatalkan. Foto dan caption masih siap di sini.");
+          setNotice("Bagikan dibatalkan. Foto dan teks masih siap di sini.");
         } else {
-          setError(new Error("Bagikan gagal. Coba simpan foto dan salin caption, lalu kirim manual dari WhatsApp."));
-        }
-      })
-      .finally(() => setSharing(false));
-  }
-
-  function shareSinglePhoto(index: number, text: string) {
-    const file = files?.[index];
-    if (!file || sharing) return;
-    setError(undefined);
-    setNotice(undefined);
-    const singlePlan = sharePlan(navigator, [file], text);
-    if (singlePlan !== "files-with-caption" && singlePlan !== "files-only") {
-      setError(new Error("HP ini tidak mendukung bagikan foto langsung. Gunakan Salin lalu kirim manual dari WhatsApp."));
-      return;
-    }
-    const payload: ShareData = singlePlan === "files-with-caption"
-      ? { files: [file], text }
-      : { files: [file] };
-    setSharing(true);
-    navigator.share(payload)
-      .then(() => {
-        setNotice(singlePlan === "files-with-caption"
-          ? `Share sheet foto ${index + 1} + caption selesai dibuka. Ini belum bukti terkirim — pastikan terkirim manual di grup WhatsApp.`
-          : `Share sheet foto ${index + 1} selesai dibuka (HP ini tidak menerima caption bersama foto; tekan Salin lalu tempel manual). Ini belum bukti terkirim.`);
-        emitToast({ title: `Foto ${index + 1} dibuka di share sheet` });
-      })
-      .catch((caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === "AbortError") {
-          setNotice("Bagikan dibatalkan. Foto dan caption masih siap di sini.");
-        } else {
-          setError(new Error("Bagikan gagal. Coba tekan Salin dan simpan foto, lalu kirim manual dari WhatsApp."));
+          setError(new Error("Bagikan gagal. Coba simpan foto dan salin teks, lalu kirim manual dari WhatsApp."));
         }
       })
       .finally(() => setSharing(false));
@@ -247,7 +210,7 @@ export function WhatsAppShareScreen() {
           {selected.length > 0 && (
             <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs font-semibold"
               onClick={() => sharePanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-              Lihat caption &amp; bagikan ↓
+              Lihat teks &amp; bagikan ↓
             </Button>
           )}
         </div>
@@ -303,92 +266,21 @@ export function WhatsAppShareScreen() {
               })}
             </ul>}
 
-        {selected.length > 0 && <section ref={sharePanelRef} className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Mode caption">
-            <Button type="button" variant={captionMode === "per-photo" ? "default" : "secondary"}
-              className="h-11 rounded-full px-4 text-sm"
-              aria-pressed={captionMode === "per-photo"}
-              onClick={() => setCaptionMode("per-photo")}>
-              Caption per foto
-            </Button>
-            <Button type="button" variant={captionMode === "combined" ? "default" : "secondary"}
-              className="h-11 rounded-full px-4 text-sm"
-              aria-pressed={captionMode === "combined"}
-              onClick={() => setCaptionMode("combined")}>
-              Teks harga penutup
-            </Button>
-          </div>
-          {captionMode === "combined" ? (
-            <label className="grid gap-1.5 text-sm text-muted-foreground">
-              Teks penutup terpisah (nama model &amp; harga)
-              <textarea value={caption} rows={Math.min(8, caption.split("\n").length + 1)}
-                onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
-                className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
-            </label>
-          ) : (
-            <div className="grid gap-3">
-              <ul className="grid gap-3" aria-label="Caption per foto">
-                {selected.map((item, index) => {
-                  const text = photoCaptionFor(item);
-                  return <li key={item.motifId} className="grid gap-2 rounded-motif bg-card p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">
-                        {index + 1}. {item.productName} — {item.motifName}
-                      </p>
-                      <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
-                        onClick={() => { void copyText(text, `Caption foto ${index + 1}`); }}>
-                        <Copy aria-hidden="true" className="size-4" /> Salin
-                      </Button>
-                    </div>
-                    <input value={text}
-                      aria-label={`Caption foto ${index + 1} ${item.productName} ${item.motifName}`}
-                      onChange={(event) => setPerPhotoDrafts({
-                        key: selectionKey,
-                        texts: { ...(perPhotoOverrides ?? {}), [item.motifId]: event.currentTarget.value },
-                      })}
-                      className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
-                    {files?.[index] && (
-                      <Button type="button" className="h-11 gap-2 rounded-full px-4 text-sm font-semibold"
-                        disabled={sharing || !secure}
-                        onClick={() => shareSinglePhoto(index, text)}>
-                        <Share2 aria-hidden="true" className="size-4" /> Bagikan foto {index + 1} + caption
-                      </Button>
-                    )}
-                  </li>;
-                })}
-              </ul>
-              <div className="grid gap-2 rounded-motif bg-card p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold">Teks penutup (kirim terpisah di akhir)</p>
-                  <div className="flex gap-2">
-                    <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
-                      onClick={() => { void copyText(caption, "Teks penutup"); }}>
-                      <Copy aria-hidden="true" className="size-4" /> Salin
-                    </Button>
-                    {secure && typeof navigator.share === "function" && (
-                      <Button type="button" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm font-semibold"
-                        disabled={sharing || !caption}
-                        onClick={shareClosingText}>
-                        <Share2 aria-hidden="true" className="size-4" /> Bagikan teks
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <textarea value={caption} rows={Math.min(6, caption.split("\n").length + 1)}
-                  aria-label="Teks penutup model dan harga"
-                  onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
-                  className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
-              </div>
-            </div>
-          )}
+        {selected.length > 0 && <section ref={sharePanelRef} className="mt-5 grid gap-3" aria-label="Teks penutup dan bagikan">
+          <label className="grid gap-1.5 text-sm text-muted-foreground">
+            Teks penutup terpisah (nama model &amp; harga)
+            <textarea value={caption} rows={Math.min(8, caption.split("\n").length + 1)}
+              onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
+              className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+          </label>
           {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
-            Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.
+            Data stok, harga, atau pilihan motif berubah sejak teks diedit. Teks direset mengikuti data terbaru; periksa kembali sebelum membagikan.
           </p>}
           {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
             Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
           </p>}
           {plan === "fallback" && secure && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
-            HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption, lalu kirim manual dari WhatsApp.
+            HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin teks, lalu kirim manual dari WhatsApp.
           </p>}
           <div className="grid gap-2 sm:grid-cols-2">
             {!files
@@ -402,9 +294,14 @@ export function WhatsAppShareScreen() {
                   {sharing ? "Membuka bagikan…" : `Bagikan semua (${selected.length} foto)`}
                 </Button>}
             <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
-              disabled={!caption} onClick={() => { void copyText(caption, "Caption"); }}>
-              <Copy aria-hidden="true" className="size-5" /> Salin caption
+              disabled={!caption} onClick={() => { void copyText(caption, "Teks penutup"); }}>
+              <Copy aria-hidden="true" className="size-5" /> Salin teks
             </Button>
+            {secure && typeof navigator.share === "function" && <Button type="button" variant="secondary"
+              className="h-[54px] gap-2 rounded-motif text-base"
+              disabled={sharing || !caption} onClick={shareClosingText}>
+              <Share2 aria-hidden="true" className="size-5" /> Bagikan teks
+            </Button>}
             {files && <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
               onClick={savePhotos}>
               <Download aria-hidden="true" className="size-5" /> Simpan foto

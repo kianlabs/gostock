@@ -54,23 +54,6 @@ function formatShortPrice(price: number): string {
   return formatRupiah(price);
 }
 
-function formatSizeList(sizes: readonly string[]): string {
-  if (sizes.length === 0) return "";
-  if (sizes.length === 1) return sizes[0];
-  if (sizes.length === 2) return `${sizes[0]} dan ${sizes[1]}`;
-  return `${sizes.slice(0, -1).join(", ")}, dan ${sizes[sizes.length - 1]}`;
-}
-
-// Format caption per foto persis gaya promosi harian Mamah:
-// contoh "Ready size L dan XL", "Ready size XL", atau "Ready All Size".
-export function sharePhotoCaption(item: ShareCandidate): string {
-  const sizes = item.sizes.map((size) => size.size);
-  if (sizes.length === 1 && sizes[0].toLowerCase() === "all size") {
-    return "Ready All Size";
-  }
-  return `Ready size ${formatSizeList(sizes)}`;
-}
-
 // Teks penutup terpisah setelah semua foto motif terkirim:
 // contoh "Deva Set Palazo harga 85" (satu baris per model).
 export function shareCaption(selected: readonly ShareCandidate[]): string {
