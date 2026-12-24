@@ -191,7 +191,7 @@ func TestCancelRefundsNetAtomicallyAndCompletedRefundKeepsStock(t *testing.T) {
 		RefundReason: "Barang kembali belum diterima",
 		Payments:     []orders.PaymentEntryInput{{AccountID: 1, Amount: 71000, Reference: "R-DONE"}}}, http.StatusOK)
 	assertMVPStock(t, f, model, 9, 0)
-	if got := mvpOrderDetail(t, f, doneID); got.Status != "completed" || got.OutstandingAmount != 71000 {
+	if got := mvpOrderDetail(t, f, doneID); got.Status != "completed" || got.PaymentStatus != "refunded" || got.OutstandingAmount != 0 {
 		t.Fatalf("completed refund = %+v", got.Order)
 	}
 }

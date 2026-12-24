@@ -24,9 +24,16 @@ const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owne
 	o.subtotal,o.subtotal+o.shipping_fee,
 	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0),
 	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0),
-	o.subtotal+o.shipping_fee
-		-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
-		+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0),
+	CASE
+		WHEN o.status IN ('cancelled','completed')
+			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) > 0
+			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) = 0
+			THEN 0
+		ELSE o.subtotal+o.shipping_fee
+			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+			+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+	END,
 	o.keep_until,o.keep_initial_until,COALESCE(o.keep_extended_at,0),o.keep_extension_count,o.fulfillment_at,
 	o.created_at,o.updated_at,o.revision,
 	COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +

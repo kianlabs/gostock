@@ -34,12 +34,20 @@ type PaymentRecord struct {
 
 func (o Order) totalAmount() int64 { return o.Subtotal + o.ShippingFee }
 func (o Order) netPaid() int64     { return o.AmountPaid - o.AmountRefunded }
-func (o Order) outstanding() int64 { return o.totalAmount() - o.netPaid() }
+func (o Order) isFullyRefundedClosed() bool {
+	return (o.Status == "cancelled" || o.Status == "completed") && o.AmountRefunded > 0 && o.netPaid() == 0
+}
+func (o Order) outstanding() int64 {
+	if o.isFullyRefundedClosed() {
+		return 0
+	}
+	return o.totalAmount() - o.netPaid()
+}
 
 // Status pembayaran selalu turunan ledger agar sisa tagihan tidak basi.
 func syncPaymentStatus(order *Order) {
 	switch {
-	case order.Status == "cancelled" && order.AmountRefunded > 0 && order.netPaid() == 0:
+	case order.isFullyRefundedClosed():
 		order.PaymentStatus = "refunded"
 	case order.totalAmount() > 0 && order.outstanding() <= 0:
 		order.PaymentStatus = "paid"

@@ -137,6 +137,11 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 013 menormalisasi batas Keep aktif lama (yang belum pernah memakai
+Pending) ke cutoff harian 15.00 WIB tanpa perpanjangan otomatis atau
+histori fiktif, serta menetapkan status pembayaran `refunded` dan sisa
+tagihan nol bagi pesanan selesai yang sudah direfund penuh.
+
 Skema 012 menambahkan Sinergi Toko dan Buku Kas. Master `partner_stores`
 hanya nama dengan identitas stabil; toko diarsipkan, tidak dihapus.
 `synergy_items` menyimpan snapshot toko, nama barang, ukuran/warna, pcs,
@@ -230,7 +235,7 @@ serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
 frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
 motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
 objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–012). Objek tambahan atau definisi SQL manual yang berbeda dapat
+(001–013). Objek tambahan atau definisi SQL manual yang berbeda dapat
 ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
 pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
 tertunda; pada skema 009, verifier juga memeriksa batas

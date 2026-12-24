@@ -42,6 +42,9 @@ var paymentFoundationSchema string
 //go:embed migrations/012_synergy_finance.sql
 var synergyFinanceSchema string
 
+//go:embed migrations/013_remediation_d03_d04.sql
+var remediationD03D04Schema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -55,6 +58,7 @@ var Migrations = [...]string{
 	keepPendingSchema,
 	paymentFoundationSchema,
 	synergyFinanceSchema,
+	remediationD03D04Schema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.
