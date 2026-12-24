@@ -1,5 +1,6 @@
 import type { Customer } from "@/api/customers";
 import type { Delivery, Order, OrderInput, OrderSelection, Payment } from "@/api/orders";
+import { fulfillmentForDate } from "./order-schedule.ts";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data.ts";
 
 export interface OrderFormDraft {
@@ -37,6 +38,14 @@ export function wibTimestamp(value: string): number | undefined | null {
   if (!Number.isFinite(parsed)) return null;
   const seconds = Math.floor(parsed / 1000);
   return toWibInputValue(seconds) === clean ? seconds : null;
+}
+
+// Samakan tanggal kalender (YYYY-MM-DD) dengan jadwal pesanan reguler (23:59 WIB)
+// agar tanggal hari ini tetap valid setelah pukul 15.00 WIB tanpa mengubah batas Keep.
+export function fulfillmentDateTimestamp(date: string): number | undefined | null {
+  const clean = date.trim();
+  if (!clean) return undefined;
+  return wibTimestamp(fulfillmentForDate(clean));
 }
 
 const wibCalendar = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" });

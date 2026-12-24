@@ -74,3 +74,26 @@ func TestOrderScheduleRejectsCustomKeepAndExpiredFulfillment(t *testing.T) {
 		t.Fatalf("schedule conflated with keep: %d %d %v", keep, fulfillment, err)
 	}
 }
+
+func TestOrderScheduleAfter1500WIBToday2359PreservesKeepCutoff(t *testing.T) {
+	// REV07-SCH01: setelah 15.00 WIB, jadwal hari ini pukul 23:59 WIB tetap valid
+	// sementara cutoff Keep tetap otomatis pukul 15.00 WIB hari berikutnya.
+	after1500 := time.Date(2026, 12, 25, 15, 5, 0, 0, WIB)
+	today1500 := time.Date(2026, 12, 25, 15, 0, 0, 0, WIB).Unix()
+	today2359 := time.Date(2026, 12, 25, 23, 59, 0, 0, WIB).Unix()
+	tomorrow1500 := time.Date(2026, 12, 26, 15, 0, 0, 0, WIB).Unix()
+
+	if _, _, err := orderSchedule(OrderInput{FulfillmentAt: today1500}, after1500); err == nil {
+		t.Fatal("today 15:00 WIB schedule after 15:05 WIB should be rejected")
+	}
+	keep, fulfillment, err := orderSchedule(OrderInput{FulfillmentAt: today2359}, after1500)
+	if err != nil {
+		t.Fatalf("today 23:59 WIB schedule after 15:05 WIB rejected: %v", err)
+	}
+	if keep != tomorrow1500 {
+		t.Fatalf("keep_until = %s, want %s", time.Unix(keep, 0).In(WIB), time.Unix(tomorrow1500, 0).In(WIB))
+	}
+	if fulfillment != today2359 {
+		t.Fatalf("fulfillment_at = %s, want %s", time.Unix(fulfillment, 0).In(WIB), time.Unix(today2359, 0).In(WIB))
+	}
+}

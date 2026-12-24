@@ -12,7 +12,8 @@ import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { parseRupiahAmount, paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
-import { fulfillmentExpired, fulfillmentInRange, parseShippingFee, wibTimestamp } from "@/components/orders/order-form-data";
+import { fulfillmentDateTimestamp, fulfillmentExpired, fulfillmentInRange, parseShippingFee } from "@/components/orders/order-form-data";
+import { wibDateValue } from "@/components/orders/order-schedule";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import {
@@ -103,9 +104,7 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
   const feeInvalid = channel !== "btc" && parsedFee === undefined;
   const fee = parsedFee ?? 0;
   const total = subtotal + fee;
-  const fulfillmentValue = fulfillmentDate.trim()
-    ? wibTimestamp(`${fulfillmentDate.trim()}T15:00`)
-    : undefined;
+  const fulfillmentValue = fulfillmentDateTimestamp(fulfillmentDate);
   const nowUnix = useOrderTime(existing.data?.server_now);
   const fulfillmentError = fulfillmentDate.trim()
     ? (fulfillmentValue === null || fulfillmentValue === undefined
@@ -311,7 +310,7 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
 
     {!existingOrderId && <>
       <Field label="Jadwal ambil/kirim (WIB, opsional — terpisah dari batas Keep)">
-        <input type="date" className={fieldClass} value={fulfillmentDate}
+        <input type="date" className={fieldClass} min={wibDateValue(nowUnix)} value={fulfillmentDate}
           aria-invalid={!!fulfillmentError || undefined}
           onChange={(event) => setFulfillmentDate(event.currentTarget.value)} />
       </Field>

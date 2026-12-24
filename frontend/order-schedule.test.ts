@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
 import type { Customer } from "./src/api/customers.ts";
-import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
+import { buildOrderInput, freshOrderInput, fulfillmentDateTimestamp, fulfillmentExpired, fulfillmentInRange, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
 import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
 const order = (status: Order["status"], fulfillment_at: number, created_at = fulfillment_at) =>
@@ -113,4 +114,47 @@ test("keep cutoff 15.00 WIB and one pending day", () => {
   assert.equal(keepCutoff(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
   assert.equal(pendingDeadline(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
   assert.equal(pendingDeadline(wib("2026-12-22T15:00:00")), wib("2026-12-23T15:00:00"));
+});
+
+test("REV07-SCH01: Sinergi Quick Entry aligns calendar date to 23:59 WIB after 15:00 without changing Keep cutoff", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  const after1500 = wib("2026-12-25T15:05:00");
+  const lateNight = wib("2026-12-25T23:58:00");
+
+  // Tanggal hari ini pada entry Sinergi harus sama dengan pesanan biasa (23:59 WIB),
+  // sehingga tetap bisa dipilih dan masuk grup Hari ini setelah pukul 15.00 WIB.
+  const todayTs = fulfillmentDateTimestamp("2026-12-25");
+  assert.equal(todayTs, wibTimestamp(fulfillmentForDate("2026-12-25")));
+  assert.equal(todayTs, wib("2026-12-25T23:59:00"));
+  assert.equal(fulfillmentExpired(todayTs!, after1500), false);
+  assert.equal(fulfillmentInRange(todayTs!, after1500), true);
+  assert.equal(fulfillmentInRange(todayTs!, lateNight), true);
+  assert.equal(orderGroupKey(order("keep", todayTs!, after1500), after1500), "date:2026-12-25");
+
+  // Keep cutoff tetap 15.00 WIB hari berikutnya setelah pukul 15.00 WIB.
+  assert.equal(keepCutoff(after1500), wib("2026-12-26T15:00:00"));
+
+  // Input kosong tetap opsional (undefined) dan tanggal tak valid ditolak (null).
+  assert.equal(fulfillmentDateTimestamp(""), undefined);
+  assert.equal(fulfillmentDateTimestamp("   "), undefined);
+  assert.equal(fulfillmentDateTimestamp("2026-02-30"), null);
+
+  // Guard sumber QuickEntry: tidak boleh mengunci tanggal ke T15:00.
+  const quickEntry = readFileSync(new URL("./src/components/synergy/quick-entry.tsx", import.meta.url), "utf8");
+  assert.ok(!quickEntry.includes("T15:00"), "quick-entry.tsx must not hardcode T15:00 for calendar fulfillment dates");
+  assert.ok(quickEntry.includes("fulfillmentDateTimestamp(fulfillmentDate)"));
+});
+
+test("REV07-SCH02: frontend group keys align with backend across active, completed, overdue, unscheduled, today, future", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  const now = wib("2026-12-25T16:00:00");
+  assert.equal(orderGroupKey(order("keep", wib("2026-12-25T15:00:00")), now), "overdue");
+  assert.equal(orderGroupKey(order("prepared", wib("2026-12-24T23:59:00")), now), "overdue");
+  assert.equal(orderGroupKey(order("keep", 0), now), "unscheduled");
+  assert.equal(orderGroupKey(order("completed", 0), now), "unscheduled");
+  assert.equal(orderGroupKey(order("keep", wib("2026-12-25T23:59:00")), now), "date:2026-12-25");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-25T23:59:00")), now), "date:2026-12-25");
+  assert.equal(orderGroupKey(order("prepared", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-24T23:59:00")), now), "date:2026-12-24");
 });
