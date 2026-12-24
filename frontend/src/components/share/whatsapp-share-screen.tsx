@@ -73,9 +73,7 @@ export function WhatsAppShareScreen() {
   const photoCaptionFor = (item: ShareCandidate) => perPhotoOverrides?.[item.motifId] ?? sharePhotoCaption(item);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
-  // Bagikan foto selalu tanpa caption agar caption tidak menempel pada gambar di WhatsApp;
-  // caption disalin terpisah lewat tombol Salin caption.
-  const plan = files ? sharePlan(navigator, files, "") : undefined;
+  const plan = files ? sharePlan(navigator, files, caption) : undefined;
   const secure = window.isSecureContext;
 
   function toggle(item: ShareCandidate) {
@@ -121,15 +119,22 @@ export function WhatsAppShareScreen() {
     if (!files || sharing) return;
     setError(undefined);
     setNotice(undefined);
-    const currentPlan = sharePlan(navigator, files, "");
-    if (currentPlan !== "files-only") {
+    const currentPlan = sharePlan(navigator, files, caption);
+    if (currentPlan === "fallback") {
       setError(new Error("HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption untuk kirim manual dari WhatsApp."));
       return;
     }
+    const data: ShareData = currentPlan === "files-with-caption"
+      ? { files, text: caption }
+      : currentPlan === "files-only" ? { files } : { text: caption };
     setSharing(true);
-    navigator.share({ files })
+    navigator.share(data)
       .then(() => {
-        setNotice("Share sheet semua foto selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — kirim teks penutup secara terpisah di grup WhatsApp.");
+        setNotice(currentPlan === "files-with-caption"
+          ? "Share sheet foto + caption selesai dibuka. Ini belum bukti terkirim — periksa grup WhatsApp dan pastikan terkirim manual."
+          : currentPlan === "files-only"
+            ? "Share sheet foto selesai dibuka (HP ini tidak menerima caption bersama foto; salin caption lalu tempel manual). Ini belum bukti terkirim."
+            : "Share sheet teks selesai dibuka (tanpa foto). Ini belum bukti terkirim — lampirkan foto manual di WhatsApp.");
         emitToast({ title: "Share sheet ditutup" });
       })
       .catch((caught: unknown) => {
@@ -226,8 +231,8 @@ export function WhatsAppShareScreen() {
     </p>}
     <ol className="mb-4 grid gap-1 rounded-motif bg-card p-4 text-sm text-muted-foreground">
       <li>1. Centang foto (maksimal {MAX_SHARE_PHOTOS}).</li>
-      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan foto</strong> (caption tidak menempel ke gambar).</li>
-      <li>3. Tekan <strong className="text-foreground">Salin caption</strong> untuk ditempel terpisah di grup WhatsApp.</li>
+      <li>2. Tekan <strong className="text-foreground">Siapkan foto</strong>, lalu <strong className="text-foreground">Bagikan semua + caption</strong>.</li>
+      <li>3. Pilih grup WhatsApp sendiri, periksa, lalu kirim manual.</li>
     </ol>
 
     {catalog.isPending ? <CatalogState status={{ kind: "loading" }} />
@@ -306,6 +311,40 @@ export function WhatsAppShareScreen() {
             </ul>}
 
         {selected.length > 0 && <section ref={sharePanelRef} className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
+          <div className="grid gap-2 sm:grid-cols-2">
+            {!files
+              ? <Button type="button" className="h-[54px] rounded-motif text-base font-semibold"
+                  disabled={preparing} onClick={() => { void prepare(); }}>
+                  {preparing ? "Menyiapkan foto…" : `Siapkan ${selected.length} foto`}
+                </Button>
+              : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
+                  disabled={sharing || !secure || plan === "fallback"} onClick={share}>
+                  <Share2 aria-hidden="true" className="size-5" />
+                  {sharing ? "Membuka bagikan…"
+                    : plan === "files-with-caption"
+                      ? `Bagikan semua (${selected.length} foto) + caption`
+                      : plan === "caption-only"
+                        ? "Bagikan teks saja (tanpa foto)"
+                        : `Bagikan semua (${selected.length} foto)`}
+                </Button>}
+            <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
+              disabled={!caption} onClick={() => { void copyText(caption, "Caption"); }}>
+              <Copy aria-hidden="true" className="size-5" /> Salin caption
+            </Button>
+            {files && <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
+              onClick={savePhotos}>
+              <Download aria-hidden="true" className="size-5" /> Simpan foto
+            </Button>}
+          </div>
+          {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
+            Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.
+          </p>}
+          {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
+            Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
+          </p>}
+          {plan === "fallback" && secure && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
+            HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption, lalu kirim manual dari WhatsApp.
+          </p>}
           <div className="flex flex-wrap gap-2" role="group" aria-label="Mode caption">
             <Button type="button" variant={captionMode === "per-photo" ? "default" : "secondary"}
               className="h-11 rounded-full px-4 text-sm"
@@ -383,37 +422,6 @@ export function WhatsAppShareScreen() {
               </div>
             </div>
           )}
-          {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
-            Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.
-          </p>}
-          {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
-            Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
-          </p>}
-          {plan === "fallback" && secure && <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground">
-            HP ini tidak mendukung bagikan foto langsung. Simpan foto dan salin caption, lalu kirim manual dari WhatsApp.
-          </p>}
-          <div className="grid gap-2 sm:grid-cols-2">
-            {!files
-              ? <Button type="button" className="h-[54px] rounded-motif text-base font-semibold"
-                  disabled={preparing} onClick={() => { void prepare(); }}>
-                  {preparing ? "Menyiapkan foto…" : `Siapkan ${selected.length} foto`}
-                </Button>
-              : <Button type="button" className="h-[54px] gap-2 rounded-motif text-base font-semibold"
-                  disabled={sharing || !secure || plan !== "files-only"} onClick={share}>
-                  <Share2 aria-hidden="true" className="size-5" />
-                  {sharing ? "Membuka bagikan…" : selected.length > 1 ? `Bagikan semua (${selected.length} foto)` : "Bagikan foto saja"}
-                </Button>}
-            {captionMode === "combined" && (
-              <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
-                disabled={!caption} onClick={() => { void copyText(caption, "Caption"); }}>
-                <Copy aria-hidden="true" className="size-5" /> Salin caption
-              </Button>
-            )}
-            {files && <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
-              onClick={savePhotos}>
-              <Download aria-hidden="true" className="size-5" /> Simpan foto
-            </Button>}
-          </div>
         </section>}
       </>}
     <div className="mt-3 grid gap-2">

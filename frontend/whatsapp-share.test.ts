@@ -79,9 +79,9 @@ test("resize maks 1080px menjaga rasio dan nama file aman", () => {
   );
 });
 
-test("layar Bagikan WA mendukung bagikan batch tanpa caption dan bagikan per foto + caption gaya Mamah", () => {
+test("layar Bagikan WA mendukung bagikan semua foto + caption dan bagikan per foto gaya Mamah", () => {
   const screen = readFileSync(new URL("./src/components/share/whatsapp-share-screen.tsx", import.meta.url), "utf8");
-  assert.ok(screen.includes("navigator.share({ files })"));
+  assert.ok(screen.includes("{ files, text: caption }"));
   assert.ok(screen.includes("shareSinglePhoto("));
   assert.ok(screen.includes("Caption per foto"));
   assert.equal(sharePhotoCaption(shareCandidates(products)[0]), "Ready size M");
