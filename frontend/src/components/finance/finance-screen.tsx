@@ -134,7 +134,7 @@ export function FinanceScreen() {
         <Field label="Kas / rekening">
           <select className={fieldClass} disabled={locked} value={accountId}
             onChange={(event) => setAccountId(Number(event.currentTarget.value))}>
-            <option value={0}>Semua kas/rekening</option>
+            <option value={0}>Semua rekening</option>
             {(accounts.data?.accounts ?? []).map((account) => (
               <option key={account.id} value={account.id}>{account.label}</option>
             ))}
@@ -171,11 +171,19 @@ export function FinanceScreen() {
               <span>Selisih kas tercatat</span><span>{formatRupiah(data.difference)}</span>
             </p>
             <p className="text-xs text-muted-foreground">
-              Selisih ini bukan laba dan bukan saldo rekening. Kredit toko tidak masuk kas;
-              settlement hanya mencatat uang aktual yang dibayar. Catatan manual yang sudah dikoreksi
-              dan baris pembaliknya tetap tampil di riwayat tetapi tidak dihitung sebagai arus kas.
-              Filter harian, mingguan, dan bulanan tidak memasukkan histori lama yang waktu aktualnya tidak diketahui (pilih Semua untuk melihat total keseluruhan).
+              Selisih ini bukan laba dan bukan saldo rekening.
             </p>
+            <details className="text-xs text-muted-foreground">
+              <summary className="app-control inline-flex min-h-11 cursor-pointer items-center text-info">
+                Ketentuan pencatatan kas
+              </summary>
+              <p className="pb-1">
+                Kredit toko tidak masuk kas; settlement hanya mencatat uang aktual yang dibayar.
+                Catatan manual yang sudah dikoreksi dan baris pembaliknya tetap tampil di riwayat
+                tetapi tidak dihitung sebagai arus kas. Filter harian, mingguan, dan bulanan tidak
+                memasukkan histori lama yang waktu aktualnya tidak diketahui (pilih Semua untuk melihat total keseluruhan).
+              </p>
+            </details>
             <div className="mt-2 grid gap-1 text-sm">
               {Object.entries(data.by_method).map(([method, totals]) => (
                 <p key={method} className="flex flex-wrap justify-between gap-2">
@@ -281,7 +289,7 @@ export function FinanceScreen() {
                   </p>
                   {entry.note && <p className="text-xs text-muted-foreground wrap-anywhere">{entry.note}</p>}
                   {entry.source_kind === "manual" && (
-                    <Button type="button" variant="ghost" className="h-11 justify-start rounded-full px-3 text-xs"
+                    <Button type="button" variant="secondary" className="mt-1 h-11 justify-self-start rounded-full px-3 text-xs"
                       disabled={locked} onClick={() => setCorrecting(entry)}>Koreksi catatan ini</Button>
                   )}
                 </li>)}

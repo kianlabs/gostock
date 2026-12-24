@@ -18,7 +18,7 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 
 const paymentLabels = { paid: "Lunas", unpaid: "Belum lunas", refunded: "Dikembalikan" } as const;
 
-export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange, onDirtyChange }: {
+export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange, onDirtyChange, hideCustomerLink }: {
   item: SynergyItem;
   selectable?: boolean;
   selected?: boolean;
@@ -26,6 +26,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   disabled?: boolean;
   onLockedChange?: UncertainLockReporter;
   onDirtyChange?: UncertainLockReporter;
+  hideCustomerLink?: boolean;
 }) {
   const [panel, setPanel] = useState<"price" | "cancel" | "return">();
   const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
@@ -79,17 +80,23 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
 
   return <article className="grid gap-2 rounded-motif bg-card p-3">
     <div className="flex items-start gap-2">
-      {selectable && <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!!selected} disabled={busy}
-        aria-label={`Pilih ${item.item_name} untuk potongan massal`}
-        onChange={(event) => onSelect?.(event.currentTarget.checked)} />}
+      {selectable && <label className="-mt-2 -ml-2 grid size-11 shrink-0 cursor-pointer place-items-center">
+        <input type="checkbox" className="size-5" checked={!!selected} disabled={busy}
+          aria-label={`Pilih ${item.item_name} untuk potongan massal`}
+          onChange={(event) => onSelect?.(event.currentTarget.checked)} />
+      </label>}
       <div className="min-w-0 flex-1">
         <p className="font-semibold wrap-anywhere">{item.item_name}
           {item.variant_label && <span className="font-normal text-muted-foreground"> · {item.variant_label}</span>}
         </p>
         <p className="text-sm text-muted-foreground wrap-anywhere">
           {item.store_name} · {item.quantity} pcs
-          {item.customer_name && <> · <a className="underline" href={`#/pesanan/${item.order_id}`}>{item.customer_name}</a></>}
         </p>
+        {item.customer_name && !hideCustomerLink && (
+          <a className="app-control inline-flex min-h-11 items-center text-sm text-info underline" href={`#/pesanan/${item.order_id}`}>
+            Pesanan {item.customer_name}
+          </a>
+        )}
       </div>
       <div className="shrink-0 text-right text-sm tabular-nums">
         {item.share_total !== undefined

@@ -31,12 +31,22 @@ const eventLabels: Record<string, string> = {
   set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
 
+function orderHeaderStatus(order: OrderDetail) {
+  if (isRefundOnly(order)) return { label: "Perlu refund", className: "bg-destructive/15 text-destructive" };
+  if (order.status === "keep" && order.keep_extension_count > 0) return { label: "Pending", className: "bg-keep/15 text-keep" };
+  if (order.status === "keep") return { label: statuses.keep, className: "bg-keep/15 text-keep" };
+  if (order.status === "prepared") return { label: statuses.prepared, className: "bg-info/15 text-info" };
+  if (order.status === "completed") return { label: statuses.completed, className: "bg-ready/15 text-ready" };
+  return { label: statuses[order.status], className: "bg-secondary text-muted-foreground" };
+}
+
 export function OrderDetailScreen({ id }: { id: number }) {
   const order = useQuery({ queryKey: [...ordersKey, id], queryFn: ({ signal }) => fetchOrder(id, signal) });
+  const badge = order.data ? orderHeaderStatus(order.data) : undefined;
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
-      action={order.data && <span key={order.data.status} className={`app-count text-xs ${isRefundOnly(order.data) ? "text-destructive" : "text-keep"}`}>{isRefundOnly(order.data) ? "Perlu refund / pembatalan" : statuses[order.data.status]}</span>} />
+      action={order.data && badge && <span key={order.data.status} className={`app-count shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>{badge.label}</span>} />
     {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
       kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
     }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
@@ -64,27 +74,29 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   });
   const renderItem = (item: OrderItem) => {
     const done = isItemPrepared(item);
-    return <li className={`flex flex-wrap items-center gap-3 py-2 ${done ? "opacity-60" : ""}`} key={item.id}>
-      <ItemPreparedCheckbox checked={done}
-        disabled={!active || itemMutation.busy || itemMutation.retryOnly || itemMutation.conflict}
-        label={`${done ? "Batalkan siap" : "Tandai siap"} ${orderItemName(item)} ukuran ${item.size}`}
-        onToggle={() => toggleItem(item)} />
-      <OrderThumbnail url={item.photo_url} />
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-2 font-semibold wrap-anywhere">
-          {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
-        </p>
-        <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}{done ? " · Sudah disiapkan" : ""}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <span className="text-sm tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
-        {active && (
-          <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
-            aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
-            onClick={() => setReducing(item)}>
-            Kurangi
-          </Button>
-        )}
+    return <li className={`grid gap-2 py-3 ${done ? "opacity-60" : ""}`} key={item.id}>
+      <div className="flex items-start gap-3">
+        <ItemPreparedCheckbox checked={done}
+          disabled={!active || itemMutation.busy || itemMutation.retryOnly || itemMutation.conflict}
+          label={`${done ? "Batalkan siap" : "Tandai siap"} ${orderItemName(item)} ukuran ${item.size}`}
+          onToggle={() => toggleItem(item)} />
+        <OrderThumbnail url={item.photo_url} />
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-2 font-semibold wrap-anywhere">
+            {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
+          </p>
+          <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}{done ? " · Sudah disiapkan" : ""}</p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
+            {active && (
+              <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
+                aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
+                onClick={() => setReducing(item)}>
+                Kurangi
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
     </li>;
   };
@@ -143,7 +155,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
             </details>
           : <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>)}
       </div>
-      {active && order.amount_paid - order.amount_refunded > 0 && (
+      {active && order.items.length > 0 && order.amount_paid - order.amount_refunded > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           Mengurangi barang yang sudah dibayar mewajibkan refund kelebihan dana pada transaksi yang sama.
         </p>
@@ -159,7 +171,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         ? <p className="rounded-motif bg-card px-3 py-3 text-sm text-muted-foreground">
             Belum ada barang toko lain pada pesanan ini. Barang Sinergi tidak mengurangi stok sendiri.
           </p>
-        : order.synergy_items.map((item) => <SynergyItemCard key={item.id} item={item} />)}
+        : order.synergy_items.map((item) => <SynergyItemCard key={item.id} item={item} hideCustomerLink />)}
       {order.has_unknown_price && <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
         Harga share belum lengkap. Lengkapi harga dulu sebelum totalan atau pembayaran.
       </p>}
@@ -524,8 +536,9 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     amount: initialTarget > 0 ? String(initialTarget) : "",
     reference: action === "refund" || action === "cancel" ? `refund-${latest.id}-${Date.now()}` : "",
   }]);
+  const defaultRefundReason = action === "cancel" ? "Pembatalan pesanan" : "";
   const [reason, setReason] = useState("");
-  const [refundReason, setRefundReason] = useState(action === "cancel" ? "Pembatalan pesanan" : "");
+  const [refundReason, setRefundReason] = useState(defaultRefundReason);
   const successLabels: Partial<Record<OrderAction["action"], string>> = {
     pay: "Pembayaran dicatat",
     refund: "Refund dicatat",
@@ -537,7 +550,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  }, () => !!reason || !!refundReason || rows.some((row) => row.account_id || row.reference));
+  }, () => !!reason || refundReason !== defaultRefundReason || rows.some((row) => row.account_id || (action === "pay" && !!row.reference)));
   if (stale) {
     const available = action === "pay" ? latest.status !== "cancelled" && latest.outstanding_amount > 0
       : action === "refund" ? latest.status !== "cancelled" && latest.amount_paid - latest.amount_refunded > 0
@@ -621,7 +634,15 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
             </Button>
           </div>
         ) : (
-          <p className="text-sm">{order.quantity} pcs akan dikurangi dari stok fisik dan Keep.</p>
+          <p className="text-sm">
+            {order.quantity - order.synergy_quantity > 0 && (
+              <span>{order.quantity - order.synergy_quantity} pcs barang sendiri akan dikurangi dari stok fisik dan Keep.</span>
+            )}
+            {order.quantity - order.synergy_quantity > 0 && order.synergy_quantity > 0 && " "}
+            {order.synergy_quantity > 0 && (
+              <span>{order.synergy_quantity} pcs barang Sinergi ditandai diserahkan (tanpa mengurangi stok sendiri).</span>
+            )}
+          </p>
         )
       )}
       {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}

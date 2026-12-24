@@ -41,10 +41,12 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
   });
-  const [rows, setRows] = useState<PaymentEntryDraft[]>([{ account_id: 1, amount: "", reference: "" }]);
+  const [rows, setRows] = useState<PaymentEntryDraft[]>();
   const [note, setNote] = useState("");
   const cashDue = preview.data?.cash_due ?? 0;
-  const paymentError = cashDue > 0 ? paymentDraftError(rows, cashDue) : undefined;
+  // Isi nominal awal otomatis sesuai bayar aktual agar tidak muncul error palsu sebelum disentuh.
+  const effectiveRows = rows ?? [{ account_id: 1, amount: cashDue > 0 ? String(cashDue) : "", reference: "" }];
+  const paymentError = cashDue > 0 ? paymentDraftError(effectiveRows, cashDue) : undefined;
 
   const settle = useUncertainMutation({
     mutationFn: ({ payload, key }: {
@@ -56,7 +58,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
     }),
     invalidate: [synergyKey, partnerStoresKey, ["finance"]],
     onSuccess: (settlement) => {
-      setRows([{ account_id: 1, amount: "", reference: "" }]);
+      setRows(undefined);
       setNote("");
       emitToast({
         title: "Settlement tercatat",
@@ -64,12 +66,12 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       });
     },
     onRecoveredCommit: () => {
-      setRows([{ account_id: 1, amount: "", reference: "" }]);
+      setRows(undefined);
       setNote("");
     },
   });
   const settleConflict = isInventoryConflict(settle.error);
-  const hasDraft = note.trim() !== "" || rows.some((row) => row.amount.trim() !== "");
+  const hasDraft = note.trim() !== "" || rows !== undefined;
   useDraftGuard(settle.locked || hasDraft, settle.locked ? UNCERTAIN_MESSAGE : undefined);
   useReportUncertainLock(`settlement-${store.id}`, settle.locked, onLockedChange);
   useReportUncertainLock(`settlement-${store.id}`, hasDraft && !settle.locked, onDirtyChange);
@@ -193,7 +195,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
     {data.items.length > 0 && <>
       {cashDue > 0
         ? <PaymentEntries label="Sumber uang setoran (tunai/rekening, boleh kombinasi)" target={cashDue}
-            rows={rows} onChange={setRows} disabled={settle.locked} />
+            rows={effectiveRows} onChange={setRows} disabled={settle.locked} />
         : <p className="rounded-search bg-secondary p-3 text-sm">Settlement tertutup kredit toko; tidak ada uang aktual yang dibayar.</p>}
       <Field label="Catatan settlement (opsional)">
         <input className={fieldClass} maxLength={300} value={note} disabled={settle.locked}
@@ -203,7 +205,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
         disabled={!!paymentError || navigationLocked || settleConflict || preview.isError}
         onClick={() => settle.send({
-          payments: cashDue > 0 ? toPaymentEntries(rows) : [], note: note.trim(),
+          payments: cashDue > 0 ? toPaymentEntries(effectiveRows) : [], note: note.trim(),
         })}>
         Konfirmasi settlement {formatRupiah(data.cash_due)}
       </Button>

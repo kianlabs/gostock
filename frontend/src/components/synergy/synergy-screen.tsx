@@ -40,8 +40,11 @@ function isBulkEligible(item: SynergyItem): boolean {
 }
 
 export function SynergyScreen({ params }: { params: URLSearchParams }) {
+  const paramKey = params.toString();
+  const [prevParamKey, setPrevParamKey] = useState(paramKey);
   const existingOrderId = Number(params.get("pesanan")) || undefined;
-  const [tab, setTab] = useState<Tab>(existingOrderId || params.get("tab") === "entry" ? "entry" : "active");
+  const routeTab: Tab = existingOrderId || params.get("tab") === "entry" ? "entry" : "active";
+  const [tab, setTab] = useState<Tab>(routeTab);
   const [storeFilter, setStoreFilter] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkValue, setBulkValue] = useState("10000");
@@ -87,6 +90,14 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     setChildLocks((current) => updateUncertainLocks(current, source, locked));
   }, []);
   const navigationLocked = bulk.locked || toggleStore.locked || childLocks.size > 0;
+  // Sinkronkan tab saat berpindah antara #/sinergi, #/sinergi?tab=entry, dan #/sinergi?pesanan=ID.
+  if (paramKey !== prevParamKey) {
+    setPrevParamKey(paramKey);
+    if (!navigationLocked) {
+      setTab(routeTab);
+      setSelected(new Set());
+    }
+  }
   // Draft biasa (belum disubmit) dipisahkan dari kunci transaksi belum pasti (NEW14).
   const [childDirty, setChildDirty] = useState<ReadonlySet<string>>(new Set());
   const reportDirty = useCallback<UncertainLockReporter>((source, dirty) => {
@@ -184,7 +195,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       </p>
     )}
 
-    {tab === "entry" && <QuickEntry existingOrderId={existingOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
+    {tab === "entry" && <QuickEntry key={existingOrderId ?? "new"} existingOrderId={existingOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
 
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">

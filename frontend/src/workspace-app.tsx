@@ -5,14 +5,14 @@ import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
-import { CustomersScreen } from "@/components/customers/customers-screen";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
-import { OrderDetailScreen } from "@/components/orders/order-detail";
 import { OrdersScreen } from "@/components/orders/orders-screen";
-import { PreparationScreen } from "@/components/orders/preparation-screen";
-import { QuickOrder } from "@/components/orders/quick-order";
-// Layar sekunder dimuat terpisah agar bundle awal (Beranda/Stok/Pesanan
-// yang dipakai Mama tiap hari) tidak ikut membesar.
+// Layar sekunder dan alur tulis dimuat terpisah agar bundle awal
+// (Beranda/Stok/Pesanan harian) tetap ringan di iPhone Safari & Galaxy A5.
+const CustomersScreen = lazy(() => import("@/components/customers/customers-screen").then((m) => ({ default: m.CustomersScreen })));
+const OrderDetailScreen = lazy(() => import("@/components/orders/order-detail").then((m) => ({ default: m.OrderDetailScreen })));
+const PreparationScreen = lazy(() => import("@/components/orders/preparation-screen").then((m) => ({ default: m.PreparationScreen })));
+const QuickOrder = lazy(() => import("@/components/orders/quick-order").then((m) => ({ default: m.QuickOrder })));
 const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-accounts-screen").then((m) => ({ default: m.PaymentAccountsScreen })));
 const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
 const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));

@@ -246,16 +246,21 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
         </div>}
       </>}
 
-    <div className="grid gap-2 rounded-search bg-secondary p-3">
-      <Field label="Toko asal baru (nama saja)">
-        <input className={fieldClass} maxLength={80} value={newStore} placeholder="Contoh: Toko Berkah"
-          onChange={(event) => setNewStore(event.currentTarget.value)} />
-      </Field>
-      <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
-        disabled={!newStore.trim() || locked} onClick={() => addStore.send({ name: newStore.trim() })}>
-        Tambah toko
-      </Button>
-    </div>
+    <details open={!!stores.data && stores.data.stores.length === 0} className="rounded-search bg-secondary px-3 py-1">
+      <summary className="app-control flex min-h-11 cursor-pointer items-center text-sm font-medium text-muted-foreground">
+        Tambah toko asal baru
+      </summary>
+      <div className="grid gap-2 pb-2">
+        <Field label="Toko asal baru (nama saja)">
+          <input className={fieldClass} maxLength={80} value={newStore} placeholder="Contoh: Toko Berkah"
+            onChange={(event) => setNewStore(event.currentTarget.value)} />
+        </Field>
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
+          disabled={!newStore.trim() || locked} onClick={() => addStore.send({ name: newStore.trim() })}>
+          Tambah toko
+        </Button>
+      </div>
+    </details>
 
     {rows.map((row, index) => <fieldset key={index} className="grid gap-2 rounded-motif bg-card p-3">
       <legend className="px-1 text-sm font-semibold">Barang {index + 1}</legend>
@@ -280,7 +285,7 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
             onChange={(event) => updateRow(index, { quantity: event.currentTarget.value })} />
         </Field>
         <Field label="Harga share / pcs (Rp)">
-          <input className={fieldClass} inputMode="numeric" value={row.share_price} placeholder="Kosong = belum tahu"
+          <input className={fieldClass} inputMode="numeric" value={row.share_price} placeholder="Belum tahu"
             onChange={(event) => updateRow(index, { share_price: event.currentTarget.value })} />
         </Field>
         <Field label="Potongan / pcs (Rp)">
@@ -332,7 +337,9 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
       {unknownPrice && <p className="text-keep">Ada harga share belum diisi; total belum final dan belum bisa dibayar.</p>}
       <p className="text-xs text-muted-foreground">Batas Keep otomatis pukul 15.00 WIB, Pending satu kali bila perlu.</p>
     </div>
-    {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
+    {formError && (dirty || feeInvalid || !!fulfillmentError || !!existingOrderId) && (
+      <p role="alert" className="text-sm text-destructive">{formError}</p>
+    )}
     </fieldset>
     <UncertainFeedback error={addStore.error} busy={addStore.busy}
       retryOnly={addStore.retryOnly} onRetry={addStore.retry} />

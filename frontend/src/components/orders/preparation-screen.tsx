@@ -127,7 +127,9 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
       {remaining > 0
         ? <p className="mt-1 text-sm font-semibold text-keep">Belum disiapkan {remaining} pcs{ready > 0 && <span className="text-ready"> · sudah disiapkan {ready} pcs</span>}</p>
-        : <p className="mt-1 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>}
+        : order.status === "prepared"
+          ? <p className="mt-1 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>
+          : <p className="mt-1 text-sm font-semibold text-info">Barang sendiri sudah disiapkan · menunggu barang Sinergi</p>}
       {pending.length > 0 && <ul className="my-2 divide-y divide-border">{pending.map((item) => renderItem(order, item))}</ul>}
       {done.length > 0 && (pending.length > 0
         ? <details className="my-2">
