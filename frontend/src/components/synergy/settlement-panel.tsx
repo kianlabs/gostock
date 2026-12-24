@@ -13,6 +13,7 @@ import { PaymentEntries } from "@/components/orders/payment-entries";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { SynergyItemCard } from "./synergy-item-card";
 
 export function SettlementPanel({ store }: { store: PartnerStore }) {
@@ -31,9 +32,11 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
   const cashDue = preview.data?.cash_due ?? 0;
   const paymentError = cashDue > 0 ? paymentDraftError(rows, cashDue) : undefined;
 
+  const releaseDraft = useDraftGuard(note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""));
   const settle = useMutation({
     mutationFn: () => createSettlement(store.id, cashDue > 0 ? toPaymentEntries(rows) : [], note.trim(), key),
     onSuccess: async (settlement) => {
+      releaseDraft();
       setKey(generateRequestKey());
       setRows([{ account_id: 1, amount: "", reference: "" }]);
       setNote("");

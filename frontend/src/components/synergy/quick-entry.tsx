@@ -14,6 +14,7 @@ import { PaymentEntries } from "@/components/orders/payment-entries";
 import { parseRupiahAmount, paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 
 interface Row {
   store_id: number;
@@ -98,6 +99,10 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
     ?? (paid && unknownPrice ? "Harga share wajib dilengkapi sebelum pembayaran." : undefined)
     ?? paymentError;
 
+  const dirty = !!customer || address.trim() !== "" || notes.trim() !== "" || newStore.trim() !== ""
+    || rows.some((row) => row.store_id !== 0 || row.item_name.trim() !== "" || row.variant_label.trim() !== ""
+      || row.share_price.trim() !== "");
+  const releaseDraft = useDraftGuard(dirty);
   const submit = useMutation({
     mutationFn: async () => {
       if (existingOrderId) {
@@ -121,6 +126,7 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
       return orderWrite("/api/orders", input, key);
     },
     onSuccess: async (receipt) => {
+      releaseDraft();
       setKey(generateRequestKey());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: synergyKey }),

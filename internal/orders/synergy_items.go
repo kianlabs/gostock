@@ -58,10 +58,10 @@ func validateSynergyInputs(inputs []SynergyInput) error {
 			input.Quantity <= 0 || input.Quantity > inventory.MaxValue {
 			return httpapi.InputError("Toko asal, nama barang, dan jumlah pcs Sinergi wajib valid.")
 		}
-		if input.SharePrice != nil && (*input.SharePrice <= 0 || *input.SharePrice > maxOrderTotal) {
+		if input.SharePrice != nil && (*input.SharePrice <= 0 || *input.SharePrice > maxOrderTotal/int64(input.Quantity)) {
 			return httpapi.InputError("Harga share per pcs tidak valid.")
 		}
-		if input.DeductionPerPcs != nil && (*input.DeductionPerPcs < 0 || *input.DeductionPerPcs > maxOrderTotal) {
+		if input.DeductionPerPcs != nil && (*input.DeductionPerPcs < 0 || *input.DeductionPerPcs > maxOrderTotal/int64(input.Quantity)) {
 			return httpapi.InputError("Potongan per pcs tidak valid.")
 		}
 		if input.SharePrice != nil && input.DeductionPerPcs != nil && *input.DeductionPerPcs > *input.SharePrice {

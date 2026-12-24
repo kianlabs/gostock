@@ -102,7 +102,7 @@ function AccountSheet({ account, onClose, onSaved }: {
           onChange={(e) => setLabel(e.currentTarget.value)} />
       </Field>
       <Field label="Jenis">
-        <select className={fieldClass} value={kind} onChange={(e) => setKind(e.currentTarget.value as "bank" | "cash")}>
+        <select className={fieldClass} value={kind} disabled={!!account} onChange={(e) => setKind(e.currentTarget.value as "bank" | "cash")}>
           <option value="bank">Rekening bank</option>
           <option value="cash">Kas tunai</option>
         </select>

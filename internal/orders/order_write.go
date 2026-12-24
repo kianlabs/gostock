@@ -281,6 +281,17 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			eventDetail = detail
 			notification = &notifications.Event{Type: notifications.PaymentReceived}
 		case "refund":
+			// Barang Sinergi yang sudah disetor ke toko hanya boleh
+			// direfund lewat retur agar kredit/uang toko ikut tercatat.
+			var settledSynergy bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM synergy_items
+				WHERE order_id=? AND settlement_status='settled'
+				AND fulfillment_status IN ('delivered','return_pending'))`, id).Scan(&settledSynergy); err != nil {
+				return err
+			}
+			if settledSynergy {
+				return orderConflict("Barang Sinergi sudah disetor ke toko. Gunakan retur barang Sinergi agar pengembalian toko tercatat.")
+			}
 			if order.netPaid() <= 0 {
 				return orderConflict("Tidak ada dana yang dapat dikembalikan.")
 			}

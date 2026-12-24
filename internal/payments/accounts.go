@@ -28,7 +28,7 @@ type Account struct {
 }
 
 type AccountInput struct {
-	Label      string `json:"label"`
+	Label      string  `json:"label"`
 	BankName   *string `json:"bank_name,omitempty"`
 	HolderName *string `json:"holder_name,omitempty"`
 	Kind       string  `json:"kind"`
@@ -130,6 +130,9 @@ func (r *repository) update(ctx context.Context, id int, input AccountInput, now
 		}
 		if input.Kind == "" {
 			input.Kind = current.Kind
+		}
+		if input.Kind != current.Kind {
+			return fmt.Errorf("%w: jenis penerima tidak dapat diubah. Buat penerima baru bila perlu.", database.ErrConflict)
 		}
 		if input.BankName == nil {
 			input.BankName = &current.BankName

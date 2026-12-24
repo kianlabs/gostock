@@ -14,6 +14,7 @@ import { Feedback, Field, fieldClass, ScreenHeader } from "@/components/layout/m
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 
 const manualCategories: { id: string; label: string }[] = [
   { id: "salary", label: "Ambil gaji" },
@@ -57,6 +58,7 @@ export function FinanceScreen() {
   const [manualDate, setManualDate] = useState(todayWib());
   const [manualNote, setManualNote] = useState("");
   const [manualKey, setManualKey] = useState(generateRequestKey);
+  const releaseDraft = useDraftGuard(manualAmount.trim() !== "" || manualNote.trim() !== "");
   const addManual = useMutation({
     mutationFn: () => createManualFinance({
       category: manualCategory,
@@ -67,6 +69,7 @@ export function FinanceScreen() {
       note: manualNote.trim(),
     }, manualKey),
     onSuccess: async () => {
+      releaseDraft();
       setManualKey(generateRequestKey());
       setManualAmount("");
       setManualNote("");

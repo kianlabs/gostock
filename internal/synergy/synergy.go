@@ -347,7 +347,7 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict("Harga barang yang sudah disetor, batal, atau retur tidak dapat diubah.")
 			}
-			if action.SharePrice == nil || *action.SharePrice <= 0 || *action.SharePrice > maxAmount {
+			if action.SharePrice == nil || *action.SharePrice <= 0 || *action.SharePrice > maxAmount/int64(state.Quantity) {
 				return httpapi.InputError("Harga share per pcs wajib lebih dari Rp0.")
 			}
 			if state.DeductionPerPcs != nil && *state.DeductionPerPcs > *action.SharePrice {
@@ -374,7 +374,7 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 				detail = "Potongan dikosongkan"
 				break
 			}
-			if action.DeductionPerPcs == nil || *action.DeductionPerPcs < 0 || *action.DeductionPerPcs > maxAmount {
+			if action.DeductionPerPcs == nil || *action.DeductionPerPcs < 0 || *action.DeductionPerPcs > maxAmount/int64(state.Quantity) {
 				return httpapi.InputError("Potongan per pcs tidak valid.")
 			}
 			if state.SharePrice != nil && *action.DeductionPerPcs > *state.SharePrice {
@@ -544,7 +544,7 @@ func confirmReturn(ctx context.Context, tx *sql.Tx, state itemState, action Item
 		if err := orders.RecordRefundEntries(ctx, tx, state.OrderID, action.Payments, refundReason, now); err != nil {
 			return err
 		}
-	} else if len(action.Payments) > 0 && state.SettlementStatus != "settled" {
+	} else if len(action.Payments) > 0 {
 		return conflict("Tidak ada kelebihan bayar untuk direfund.")
 	}
 
@@ -620,13 +620,21 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 			return err
 		}
 		ordersTouched := map[int]bool{}
+		seen := map[int]bool{}
 		for _, id := range input.ItemIDs {
+			if seen[id] {
+				return httpapi.InputError("Barang yang sama dipilih dua kali.")
+			}
+			seen[id] = true
 			state, err := loadItem(ctx, tx, id)
 			if err != nil {
 				return err
 			}
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict(fmt.Sprintf("Potongan %s tidak dapat diubah pada status sekarang.", state.ItemName))
+			}
+			if input.DeductionPerPcs > maxAmount/int64(state.Quantity) {
+				return httpapi.InputError(fmt.Sprintf("Potongan %s terlalu besar.", state.ItemName))
 			}
 			if state.SharePrice != nil && input.DeductionPerPcs > *state.SharePrice {
 				return httpapi.InputError(fmt.Sprintf("Potongan melebihi harga share %s.", state.ItemName))

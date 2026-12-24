@@ -89,6 +89,12 @@ func eligibleItems(ctx context.Context, tx *sql.Tx, storeID int) ([]orders.Syner
 
 func previewFrom(items []orders.SynergyItem, creditBalance int64) (gross, deduction, due, creditApplied, cashDue int64) {
 	for _, item := range items {
+		// Total per barang sudah dibatasi saat harga diisi; jaga jumlah
+		// lintas barang tetap dalam batas integer aman JavaScript.
+		if *item.ShareTotal > maxAmount-gross || *item.DeductionTotal > maxAmount-deduction {
+			gross, deduction = maxAmount, maxAmount
+			break
+		}
 		gross += *item.ShareTotal
 		deduction += *item.DeductionTotal
 	}

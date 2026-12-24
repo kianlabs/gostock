@@ -236,7 +236,7 @@ func createManual(ctx context.Context, db *sql.DB, input ManualInput, op databas
 	if input.OccurredAt == 0 {
 		input.OccurredAt = now.Unix()
 	}
-	if input.OccurredAt < 0 || input.OccurredAt > now.AddDate(1, 0, 0).Unix() {
+	if input.OccurredAt < 0 || input.OccurredAt > now.AddDate(0, 0, 1).Unix() {
 		return Receipt{}, httpapi.InputError("Tanggal pengeluaran tidak valid.")
 	}
 	var receipt Receipt
