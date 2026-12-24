@@ -36,8 +36,8 @@ func summary(ctx context.Context, db *sql.DB, now time.Time) (Dashboard, error) 
                 count(*) FILTER (WHERE payment_status='unpaid' AND status<>'cancelled' AND NOT refund_only) unpaid,
                 COALESCE(SUM(subtotal+shipping_fee-net_paid)
                     FILTER (WHERE payment_status='unpaid' AND status<>'cancelled' AND NOT refund_only),0) unpaid_amount,
-                count(*) FILTER (WHERE refund_only) refund_due,
-                COALESCE(SUM(MAX(0, net_paid)) FILTER (WHERE refund_only),0) refund_due_amount,
+                count(*) FILTER (WHERE refund_only AND net_paid>0) refund_due,
+                COALESCE(SUM(net_paid) FILTER (WHERE refund_only AND net_paid>0),0) refund_due_amount,
                 count(*) FILTER (WHERE status='prepared' AND NOT refund_only) prepared,
                 count(*) FILTER (WHERE status IN ('keep','prepared') AND NOT refund_only AND keep_until<=?) expiring
             FROM classified

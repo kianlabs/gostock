@@ -137,6 +137,13 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 015 adalah migrasi data saja: menutup parent pesanan aktif tanpa barang
+yang dana bersihnya sudah nol (termasuk database kandidat lama skema 013/014).
+Status menjadi cancelled/refunded bila ada refund, cancelled/unpaid bila tidak
+pernah menerima pembayaran. Revisi naik satu; histori pembayaran, Buku Kas,
+stok, dan kewajiban pengembalian fisik Sinergi tidak diubah. Pesanan dengan sisa
+refund positif tetap aktif untuk menyelesaikan refund atau pembatalan.
+
 Skema 014 menambahkan `db_metadata` (identitas instance database stabil yang
 independen dari rotasi PIN/auth revision) dan `aborted_operations`
 (cancellation fence atomik agar permintaan tertunda yang terlambat tiba
@@ -239,7 +246,7 @@ Skema 007 menyimpan urutan nomor motif per model di
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
 Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
-migrasi resmi sesuai versi snapshot (001–014). Objek tambahan atau definisi SQL
+migrasi resmi sesuai versi snapshot (001–015). Objek tambahan atau definisi SQL
 manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
 memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
 berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
@@ -248,8 +255,8 @@ batas Pending satu kali; pada skema 011, verifier memeriksa ledger pembayaran
 tidak melebihi total pesanan aktif/selesai; pada skema 012 ke atas, verifier
 memeriksa kredit tidak negatif, settlement seimbang, potongan tidak melebihi
 share, dan rekonsiliasi satu-ke-satu Buku Kas dengan ledger sumber. Prosedur
-upgrade dan rollback resmi dari production skema **009** ke **014** ada di
-bagian **Runbook upgrade dan rollback (009 ke 014)** di bawah (binary lama
+upgrade dan rollback resmi dari production skema **009** ke **015** ada di
+bagian **Runbook upgrade dan rollback (009 ke 015)** di bawah (binary lama
 menolak database berskema lebih baru, jadi rollback wajib memakai pasangan
 binary + frontend + snapshot yang cocok).
 
@@ -272,10 +279,10 @@ tunai, transfer tanpa rekening ditolak. Setelah HTTP 409, muat ulang dan tinjau 
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
-## Runbook upgrade dan rollback (009 ke 014)
+## Runbook upgrade dan rollback (009 ke 015)
 
-Production berjalan di skema **009**; kandidat ini memakai skema **014**
-(migrasi aditif 010–014). Binary lama menolak database berskema lebih baru,
+Production berjalan di skema **009**; kandidat ini memakai skema **015**
+(migrasi aditif 010–015). Binary lama menolak database berskema lebih baru,
 sehingga **rollback tidak boleh mengganti binary saja**.
 
 1. Hentikan penulisan ke aplikasi sebelum upgrade.
@@ -284,7 +291,7 @@ sehingga **rollback tidak boleh mengganti binary saja**.
    SQLite, foreign key, dan rekonsiliasi logis pembayaran/settlement/kredit/Buku Kas).
 3. Simpan pasangan binary, `frontend/dist`, pepper, dan kunci VAPID versi lama
    bersama snapshot pra-upgrade di direktori bersih terpisah.
-4. Uji pemulihan (restore) dan migrasi 009 ke 014 di salinan terisolasi terlebih
+4. Uji pemulihan (restore) dan migrasi 009 ke 015 di salinan terisolasi terlebih
    dahulu; jangan menguji langsung di database production.
 5. Setelah upgrade selesai, jalankan `gostock backup` dan `verify-backup` baru,
    lalu verifikasi health, login, daftar pesanan, Sinergi, dan Buku Kas.

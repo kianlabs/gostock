@@ -266,7 +266,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	}
 	switch f.Payment {
 	case "refund_due":
-		add(RefundOnlySQL)
+		add(RefundOnlySQL + " AND " + NetPaidSQL + " > 0")
 	case "paid", "unpaid":
 		add("o.payment_status=? AND NOT "+RefundOnlySQL, f.Payment)
 		if f.Payment == "unpaid" {
