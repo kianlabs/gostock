@@ -267,6 +267,29 @@ tunai, transfer tanpa rekening ditolak. Setelah HTTP 409, muat ulang dan tinjau 
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
+## Runbook upgrade dan rollback (009 ke 013)
+
+Production berjalan di skema **009**; kandidat ini memakai skema **013**
+(migrasi aditif 010–013). Binary lama menolak database berskema lebih baru,
+sehingga **rollback tidak boleh mengganti binary saja**.
+
+1. Hentikan penulisan ke aplikasi sebelum upgrade.
+2. Buat snapshot pra-upgrade memakai `gostock backup <file>` dan pastikan
+   `gostock verify-backup <file>` lulus (mencakup pemeriksaan skema, integritas
+   SQLite, foreign key, dan rekonsiliasi logis pembayaran/settlement/kredit/Buku Kas).
+3. Simpan pasangan binary, `frontend/dist`, pepper, dan kunci VAPID versi lama
+   bersama snapshot pra-upgrade di direktori bersih terpisah.
+4. Uji pemulihan (restore) dan migrasi 009 ke 013 di salinan terisolasi terlebih
+   dahulu; jangan menguji langsung di database production.
+5. Setelah upgrade selesai, jalankan `gostock backup` dan `verify-backup` baru,
+   lalu verifikasi health, login, daftar pesanan, Sinergi, dan Buku Kas.
+6. Bila rollback diperlukan **sebelum** ada transaksi baru pasca-upgrade:
+   hentikan layanan, pulihkan snapshot pra-upgrade beserta pasangan binary dan
+   `frontend/dist` lama di direktori bersih.
+7. Bila sudah ada transaksi baru pasca-upgrade: **jangan timpa database** tanpa
+   rekonsiliasi manual atas seluruh pesanan, pembayaran, refund, setoran, dan
+   catatan kas yang terjadi setelah waktu snapshot.
+
 ## Build binary
 
 Dari root, pilih perintah sesuai target. Jalankan binary bersama hasil build
