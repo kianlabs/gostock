@@ -47,6 +47,19 @@ export function shareCandidates(products: readonly Product[]): ShareCandidate[] 
   return result;
 }
 
+export function sharePhotoCaption(item: ShareCandidate): string {
+  const lines = [`${item.productName} — ${item.motifName}`];
+  const prices = [...new Set(item.sizes.map((size) => size.price))];
+  if (prices.length === 1) {
+    lines.push(`Harga ${formatRupiah(prices[0])}`);
+    lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} (${size.ready})`).join(", ")}`);
+  } else {
+    lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} ${formatRupiah(size.price)} (${size.ready})`).join(", ")}`);
+  }
+  lines.push("Silakan chat untuk keep ya kak. Stok bisa berubah.");
+  return lines.join("\n");
+}
+
 export function shareCaption(selected: readonly ShareCandidate[]): string {
   if (selected.length === 0) return "";
   const lines = ["Ready ya kak, silakan dilihat:", ""];

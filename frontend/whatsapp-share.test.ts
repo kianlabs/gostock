@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePlan,
+  resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePhotoCaption, sharePlan,
 } from "./src/lib/whatsapp-share.ts";
 import type { Product } from "./src/types/product.ts";
 
@@ -85,4 +85,9 @@ test("layar Bagikan WA mengirim foto saja tanpa menempelkan caption ke gambar", 
   const screen = readFileSync(new URL("./src/components/share/whatsapp-share-screen.tsx", import.meta.url), "utf8");
   assert.ok(screen.includes("navigator.share({ files })"));
   assert.ok(!screen.includes("{ files, text:"));
+  assert.ok(screen.includes("Caption per foto"));
+  const single = sharePhotoCaption(shareCandidates(products)[0]);
+  assert.match(single, /^Gamis A — Motif 001/);
+  assert.match(single, /Harga Rp100\.000/);
+  assert.match(single, /Ukuran ready: M \(3\)/);
 });

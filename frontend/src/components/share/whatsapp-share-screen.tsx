@@ -10,7 +10,7 @@ import { Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import {
-  MAX_SHARE_PHOTOS, prepareShareFiles, shareCandidates, shareCaption, sharePlan,
+  MAX_SHARE_PHOTOS, prepareShareFiles, shareCandidates, shareCaption, sharePhotoCaption, sharePlan,
   type ShareCandidate,
 } from "@/lib/whatsapp-share";
 
@@ -22,7 +22,9 @@ export function WhatsAppShareScreen() {
   });
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [captionMode, setCaptionMode] = useState<"combined" | "per-photo">("combined");
   const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
+  const [perPhotoDrafts, setPerPhotoDrafts] = useState<{ key: string; texts: Record<number, string> }>();
   const [prepared, setPrepared] = useState<{ key: string; files: File[] }>();
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -43,8 +45,11 @@ export function WhatsAppShareScreen() {
     `${item.motifId}:${item.productName}:${item.motifName}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
   ).join("|");
   const captionOverride = captionDraft?.key === selectionKey ? captionDraft.text : undefined;
-  const staleCaption = !!captionDraft && captionDraft.key !== selectionKey && selected.length > 0;
+  const perPhotoOverrides = perPhotoDrafts?.key === selectionKey ? perPhotoDrafts.texts : undefined;
+  const staleCaption = ((!!captionDraft && captionDraft.key !== selectionKey)
+    || (!!perPhotoDrafts && perPhotoDrafts.key !== selectionKey)) && selected.length > 0;
   const caption = captionOverride ?? shareCaption(selected);
+  const photoCaptionFor = (item: ShareCandidate) => perPhotoOverrides?.[item.motifId] ?? sharePhotoCaption(item);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
   // Bagikan foto selalu tanpa caption agar caption tidak menempel pada gambar di WhatsApp;
@@ -56,6 +61,7 @@ export function WhatsAppShareScreen() {
     setError(undefined);
     setNotice(undefined);
     setCaptionDraft(undefined);
+    setPerPhotoDrafts(undefined);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(item.motifId)) next.delete(item.motifId);
@@ -115,14 +121,15 @@ export function WhatsAppShareScreen() {
       .finally(() => setSharing(false));
   }
 
-  async function copyCaption() {
-    if (!caption) return;
+  async function copyText(text: string, label: string) {
+    if (!text) return;
     setError(undefined);
     try {
-      await navigator.clipboard.writeText(caption);
-      setNotice("Caption tersalin. Tempel di grup WhatsApp setelah foto terkirim.");
+      await navigator.clipboard.writeText(text);
+      setNotice(`${label} tersalin. Tempel di grup WhatsApp secara terpisah.`);
+      emitToast({ title: `${label} tersalin` });
     } catch {
-      setError(new Error("Caption gagal disalin otomatis. Tekan lama teks caption lalu pilih Salin."));
+      setError(new Error(`${label} gagal disalin otomatis. Tekan lama teks lalu pilih Salin.`));
     }
   }
 
@@ -195,12 +202,52 @@ export function WhatsAppShareScreen() {
             </ul>}
 
         {selected.length > 0 && <section className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
-          <label className="grid gap-1.5 text-sm text-muted-foreground">
-            Caption (bisa diubah)
-            <textarea value={caption} rows={Math.min(14, caption.split("\n").length + 1)}
-              onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
-              className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
-          </label>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Mode caption">
+            <Button type="button" variant={captionMode === "combined" ? "default" : "secondary"}
+              className="h-11 rounded-full px-4 text-sm"
+              aria-pressed={captionMode === "combined"}
+              onClick={() => setCaptionMode("combined")}>
+              Caption gabungan
+            </Button>
+            <Button type="button" variant={captionMode === "per-photo" ? "default" : "secondary"}
+              className="h-11 rounded-full px-4 text-sm"
+              aria-pressed={captionMode === "per-photo"}
+              onClick={() => setCaptionMode("per-photo")}>
+              Caption per foto
+            </Button>
+          </div>
+          {captionMode === "combined" ? (
+            <label className="grid gap-1.5 text-sm text-muted-foreground">
+              Caption gabungan (bisa diubah)
+              <textarea value={caption} rows={Math.min(14, caption.split("\n").length + 1)}
+                onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
+                className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+            </label>
+          ) : (
+            <ul className="grid gap-3" aria-label="Caption per foto">
+              {selected.map((item, index) => {
+                const text = photoCaptionFor(item);
+                return <li key={item.motifId} className="grid gap-2 rounded-motif bg-card p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">
+                      {index + 1}. {item.productName} — {item.motifName}
+                    </p>
+                    <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
+                      onClick={() => { void copyText(text, `Caption foto ${index + 1}`); }}>
+                      <Copy aria-hidden="true" className="size-4" /> Salin
+                    </Button>
+                  </div>
+                  <textarea value={text} rows={Math.min(8, text.split("\n").length + 1)}
+                    aria-label={`Caption foto ${index + 1} ${item.productName} ${item.motifName}`}
+                    onChange={(event) => setPerPhotoDrafts({
+                      key: selectionKey,
+                      texts: { ...(perPhotoOverrides ?? {}), [item.motifId]: event.currentTarget.value },
+                    })}
+                    className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+                </li>;
+              })}
+            </ul>
+          )}
           {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
             Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.
           </p>}
@@ -221,10 +268,12 @@ export function WhatsAppShareScreen() {
                   <Share2 aria-hidden="true" className="size-5" />
                   {sharing ? "Membuka bagikan…" : "Bagikan foto"}
                 </Button>}
-            <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
-              disabled={!caption} onClick={() => { void copyCaption(); }}>
-              <Copy aria-hidden="true" className="size-5" /> Salin caption
-            </Button>
+            {captionMode === "combined" && (
+              <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
+                disabled={!caption} onClick={() => { void copyText(caption, "Caption"); }}>
+                <Copy aria-hidden="true" className="size-5" /> Salin caption
+              </Button>
+            )}
             {files && <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
               onClick={savePhotos}>
               <Download aria-hidden="true" className="size-5" /> Simpan foto
