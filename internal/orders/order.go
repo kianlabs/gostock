@@ -26,18 +26,19 @@ type OrderSelection struct {
 }
 
 type OrderInput struct {
-	ConfirmedTotal *int64           `json:"confirmed_total,omitempty"`
-	CustomerID     int              `json:"customer_id"`
-	Owner          string           `json:"owner"`
-	Channel        string           `json:"channel"`
-	Address        string           `json:"delivery_address"`
-	ShippingFee    int              `json:"shipping_fee"`
-	Notes          string           `json:"notes"`
-	PaymentStatus  string           `json:"payment_status"`
-	PaymentMethod  string           `json:"payment_method"`
-	KeepUntil      int64            `json:"keep_until"`
-	FulfillmentAt  int64            `json:"fulfillment_at"`
-	Items          []OrderSelection `json:"items"`
+	ConfirmedTotal *int64              `json:"confirmed_total,omitempty"`
+	CustomerID     int                 `json:"customer_id"`
+	Owner          string              `json:"owner"`
+	Channel        string              `json:"channel"`
+	Address        string              `json:"delivery_address"`
+	ShippingFee    int                 `json:"shipping_fee"`
+	Notes          string              `json:"notes"`
+	PaymentStatus  string              `json:"payment_status"`
+	PaymentMethod  string              `json:"payment_method"`
+	Payments       []PaymentEntryInput `json:"payments,omitempty"`
+	KeepUntil      int64               `json:"keep_until"`
+	FulfillmentAt  int64               `json:"fulfillment_at"`
+	Items          []OrderSelection    `json:"items"`
 	// SourceDeviceID berasal dari header X-Device-ID, bukan body, dan tidak
 	// ikut sidik jari idempoten.
 	SourceDeviceID string `json:"-"`
@@ -59,21 +60,25 @@ type OrderItem struct {
 }
 
 type Order struct {
-	Revision      int64  `json:"revision"`
-	ID            int    `json:"id"`
-	CustomerID    int    `json:"customer_id"`
-	CustomerName  string `json:"customer_name"`
-	CustomerPhone string `json:"customer_phone"`
-	Owner         string `json:"owner"`
-	Channel       string `json:"channel"`
-	Address       string `json:"delivery_address"`
-	ShippingFee   int64  `json:"shipping_fee"`
-	Notes         string `json:"notes"`
-	Status        string `json:"status"`
-	PaymentStatus string `json:"payment_status"`
-	PaymentMethod string `json:"payment_method"`
-	Subtotal      int64  `json:"subtotal"`
-	Quantity      int64  `json:"quantity"`
+	Revision          int64  `json:"revision"`
+	ID                int    `json:"id"`
+	CustomerID        int    `json:"customer_id"`
+	CustomerName      string `json:"customer_name"`
+	CustomerPhone     string `json:"customer_phone"`
+	Owner             string `json:"owner"`
+	Channel           string `json:"channel"`
+	Address           string `json:"delivery_address"`
+	ShippingFee       int64  `json:"shipping_fee"`
+	Notes             string `json:"notes"`
+	Status            string `json:"status"`
+	PaymentStatus     string `json:"payment_status"`
+	PaymentMethod     string `json:"payment_method"`
+	Subtotal          int64  `json:"subtotal"`
+	TotalAmount       int64  `json:"total_amount"`
+	AmountPaid        int64  `json:"amount_paid"`
+	AmountRefunded    int64  `json:"amount_refunded"`
+	OutstandingAmount int64  `json:"outstanding_amount"`
+	Quantity          int64  `json:"quantity"`
 	// PreparedQuantity total pcs yang sudah disiapkan dari semua barang.
 	PreparedQuantity int64  `json:"prepared_quantity"`
 	PhotoURL         string `json:"photo_url"`
@@ -82,16 +87,17 @@ type Order struct {
 	KeepInitialUntil   int64 `json:"keep_initial_until"`
 	KeepExtendedAt     int64 `json:"keep_extended_at,omitempty"`
 	KeepExtensionCount int   `json:"keep_extension_count"`
-	FulfillmentAt    int64  `json:"fulfillment_at"`
-	CreatedAt        int64  `json:"created_at"`
-	UpdatedAt        int64  `json:"updated_at"`
+	FulfillmentAt      int64 `json:"fulfillment_at"`
+	CreatedAt          int64 `json:"created_at"`
+	UpdatedAt          int64 `json:"updated_at"`
 }
 
 type OrderDetail struct {
 	Order
-	Items     []OrderItem  `json:"items"`
-	Events    []OrderEvent `json:"events"`
-	ServerNow int64        `json:"server_now"`
+	Items     []OrderItem     `json:"items"`
+	Events    []OrderEvent    `json:"events"`
+	Payments  []PaymentRecord `json:"payments"`
+	ServerNow int64           `json:"server_now"`
 }
 
 type OrderEvent struct {
@@ -101,14 +107,16 @@ type OrderEvent struct {
 }
 
 type OrderAction struct {
-	Reason          string           `json:"reason,omitempty"`
-	Action          string           `json:"action"`
-	RefundConfirmed bool             `json:"refund_confirmed"`
-	PaymentMethod   string           `json:"payment_method"`
-	Items           []OrderSelection `json:"items"`
-	PaidConfirmed   bool             `json:"paid_confirmed"`
-	ItemID          int              `json:"item_id,omitempty"`
-	RemoveQuantity  int              `json:"remove_quantity,omitempty"`
+	Reason          string              `json:"reason,omitempty"`
+	Action          string              `json:"action"`
+	RefundConfirmed bool                `json:"refund_confirmed"`
+	PaymentMethod   string              `json:"payment_method"`
+	Items           []OrderSelection    `json:"items"`
+	PaidConfirmed   bool                `json:"paid_confirmed,omitempty"`
+	Payments        []PaymentEntryInput `json:"payments,omitempty"`
+	RefundReason    string              `json:"refund_reason,omitempty"`
+	ItemID          int                 `json:"item_id,omitempty"`
+	RemoveQuantity  int                 `json:"remove_quantity,omitempty"`
 	// Prepared wajib diisi pada set_item_prepared; pointer membedakan
 	// nilai false dari field yang tidak dikirim.
 	Prepared         *bool   `json:"prepared,omitempty"`
@@ -185,8 +193,14 @@ func validateOrder(input *OrderInput) error {
 	if !validShippingFee(fee) || !validOrderText(input.Address, input.Notes) {
 		return httpapi.InputError("Ongkir, alamat, atau catatan tidak valid.")
 	}
-	if (input.PaymentStatus != "paid" && input.PaymentStatus != "unpaid") || !validPaymentMethod(input.PaymentMethod) {
-		return httpapi.InputError("Pilih status dan metode pembayaran.")
+	if input.PaymentStatus != "paid" && input.PaymentStatus != "unpaid" {
+		return httpapi.InputError("Pilih status pembayaran.")
+	}
+	if len(input.Payments) == 0 && !validPaymentMethod(input.PaymentMethod) {
+		return httpapi.InputError("Pilih metode atau penerima pembayaran.")
+	}
+	if input.PaymentStatus == "unpaid" && len(input.Payments) > 0 {
+		return httpapi.InputError("Pesanan belum lunas tidak dapat mencatat pembayaran sebagian.")
 	}
 	return validateOrderItems(input.Items)
 }
@@ -286,8 +300,8 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 		}
 		nextFulfillment = candidate
 	}
-	if order.PaymentStatus == "paid" && nextFee != order.ShippingFee {
-		return "", orderConflict("Ongkir tidak dapat diubah pada pesanan yang sudah lunas karena mengubah total tagihan.")
+	if order.netPaid() > 0 && nextFee != order.ShippingFee {
+		return "", orderConflict("Ongkir tidak dapat diubah setelah ada pembayaran karena mengubah total tagihan.")
 	}
 	var changes []string
 	if nextChannel != order.Channel {

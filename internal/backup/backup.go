@@ -167,6 +167,16 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot prepared quantity check failed")
 		}
 	}
+	if version >= 11 {
+		var invalidPayment bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM orders o WHERE o.status<>'cancelled' AND
+			COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+			> o.subtotal+o.shipping_fee)`).Scan(&invalidPayment); err != nil || invalidPayment {
+			return errors.New("snapshot payment ledger check failed")
+		}
+	}
 	if version >= 10 {
 		var invalidKeep bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE keep_initial_until<=0 OR keep_extension_count NOT BETWEEN 0 AND 1 OR (keep_extension_count=1 AND keep_extended_at IS NULL))").Scan(&invalidKeep); err != nil || invalidKeep {

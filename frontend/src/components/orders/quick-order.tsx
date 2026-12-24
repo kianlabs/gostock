@@ -42,7 +42,6 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const [review, setReview] = useState<{ revision?: number; signature: string }>();
   const [enterFrom, setEnterFrom] = useState<"right" | "left">("right");
   const step = review ? 2 : 1;
-  const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [draft, setDraft] = useState<OrderFormDraft>(initialOrderForm);
   const [submitError, setSubmitError] = useState<string>();
   const customerId = existing ? 0 : Number(params.get("pelanggan"));
@@ -82,7 +81,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const formError = existing ? undefined : orderFormError(draft, now);
   const input = buildOrderInput(draft, items, now);
   const locked = mutation.busy || mutation.retryOnly;
-  const canSave = existing ? order?.payment_status !== "paid" || paidConfirmed : !!input;
+  const canSave = existing ? true : !!input;
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
   const reviewRequired = stale && !locked;
 
@@ -95,10 +94,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     mutation.reset();
     setEnterFrom("left");
     setReview(undefined);
-    if (resetPayment) {
-      setPaidConfirmed(false);
-      if (draft.paid) setDraft((prev) => ({ ...prev, paid: false }));
-    }
+    if (resetPayment && draft.paid) setDraft((prev) => ({ ...prev, paid: false }));
   }
 
   function next() {
@@ -139,7 +135,6 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
           setEnterFrom("left");
           setReview(undefined);
           if (current.reviewRequired) {
-            setPaidConfirmed(false);
             setDraft((prev) => (prev.paid ? { ...prev, paid: false } : prev));
           }
         });
@@ -172,7 +167,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     if (locked || !ready || !canSave || stale) return;
     if (existing && review?.revision) {
       mutation.send(`/api/orders/${existing}/actions`, {
-        action: "add_items", items, paid_confirmed: paidConfirmed,
+        action: "add_items", items,
         expected_revision: review.revision, confirmed_total: total,
       });
     } else if (!existing) {
@@ -241,12 +236,14 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
               Barang lama yang sudah disiapkan tetap siap. Barang tambahan ditandai <strong>Baru</strong> dan perlu disiapkan.
             </p>
           )}
-          {order?.payment_status === "paid" && <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4 accent-info" checked={paidConfirmed && !reviewRequired} disabled={locked || reviewRequired}
-              onChange={(e) => setPaidConfirmed(e.currentTarget.checked)} /> Pembayaran tambahan {formatRupiah(subtotal)} sudah diterima
-          </label>}
+          {order && order.amount_paid - order.amount_refunded > 0 && (
+            <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
+              Setelah ditambah, sisa tagihan menjadi {formatRupiah(order.outstanding_amount + subtotal)}.
+              Catat pembayaran tambahan dari detail pesanan; serah terima menunggu lunas.
+            </p>
+          )}
         </section> : <OrderInformation draft={draft} update={(next) => { setDraft(next); setSubmitError(undefined); }}
-          locked={locked || reviewRequired} error={formError ?? submitError} day={day} />}
+          locked={locked || reviewRequired} error={formError ?? submitError} day={day} total={total} />}
         <ul className="mt-4 divide-y divide-border rounded-motif bg-card px-3">
           {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex justify-between gap-2 py-2 text-sm">
             <span>{name} · {variant.size} × {quantity}</span><span className="tabular-nums">{formatRupiah(variant.price * quantity)}</span>

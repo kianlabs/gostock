@@ -1,8 +1,11 @@
 import { getDeviceId } from "../lib/device-id.ts";
+import type { PaymentEntryInput, PaymentRecord } from "./payments.ts";
+
+export type { PaymentEntryInput, PaymentRecord };
 import { apiRequest } from "./inventory.ts";
 
 export type Delivery = "btc" | "courier" | "direct";
-export type Payment = "cash" | "transfer";
+export type Payment = "cash" | "transfer" | "mixed";
 export type OrderStatus = "keep" | "prepared" | "completed" | "cancelled";
 
 export interface OrderSelection {
@@ -34,17 +37,22 @@ export interface OrderInput {
   notes: string;
   payment_status: "paid" | "unpaid";
   payment_method: Payment;
+  payments?: PaymentEntryInput[];
   keep_until?: number;
   fulfillment_at?: number;
   items: OrderSelection[];
 }
-export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
+export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at" | "payments"> {
   id: number;
   customer_name: string;
   customer_phone: string;
   status: OrderStatus;
   payment_status: "paid" | "unpaid" | "refunded";
   subtotal: number;
+  total_amount: number;
+  amount_paid: number;
+  amount_refunded: number;
+  outstanding_amount: number;
   quantity: number;
   prepared_quantity: number;
   photo_url: string;
@@ -60,13 +68,16 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
 export interface OrderDetail extends Order {
   items: OrderItem[];
   events: { kind: string; detail?: string; created_at: number }[];
+  payments: PaymentRecord[];
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep" | "refund";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
+  payments?: PaymentEntryInput[];
+  refund_reason?: string;
   payment_method?: Payment;
   items?: OrderSelection[];
   item_id?: number;
@@ -101,7 +112,8 @@ export interface OrderGroup {
 export const ordersKey = ["orders"] as const;
 export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
 export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
-export const payments = { unpaid: "Belum bayar", paid: "Lunas", refunded: "Dikembalikan" };
+export const payments = { unpaid: "Belum lunas", paid: "Lunas", refunded: "Dikembalikan" };
+export const paymentMethods: Record<Payment, string> = { cash: "Tunai", transfer: "Transfer", mixed: "Kombinasi" };
 export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 

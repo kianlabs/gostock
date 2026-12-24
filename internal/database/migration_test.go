@@ -220,3 +220,71 @@ func TestMigrationKeepPendingPreservesExistingDeadline(t *testing.T) {
 		t.Fatal("Pending kedua diterima skema")
 	}
 }
+
+func TestMigrationPaymentFoundationBackfillsHistoricalUnknown(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at) VALUES
+		(1,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','paid','transfer',100000,2000,2000,1000,2000,1500),
+		(2,1,'Bu Sari','6281234567890','Mama','btc',5000,'cancelled','refunded','cash',50000,2000,2000,1000,2000,1600),
+		(3,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','transfer',70000,2000,2000,1000,2000,1000)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var accounts int
+	if err := db.QueryRow("SELECT COUNT(*) FROM payment_accounts").Scan(&accounts); err != nil || accounts != 5 {
+		t.Fatalf("accounts = %d, %v", accounts, err)
+	}
+	rows, err := db.Query("SELECT order_id,kind,amount,account_label,method,is_historical FROM order_payments ORDER BY order_id,id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type entry struct {
+		orderID    int
+		kind       string
+		amount     int64
+		label      string
+		method     string
+		historical int
+	}
+	var got []entry
+	for rows.Next() {
+		var e entry
+		if err := rows.Scan(&e.orderID, &e.kind, &e.amount, &e.label, &e.method, &e.historical); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, e)
+	}
+	want := []entry{
+		{1, "payment", 100000, "Rekening tidak diketahui", "unknown", 1},
+		{2, "payment", 55000, "Kas tunai", "cash", 1},
+		{2, "refund", 55000, "Kas tunai", "cash", 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("historical entries = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("entry[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

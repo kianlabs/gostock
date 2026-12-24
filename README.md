@@ -13,6 +13,7 @@ dari penjualan berlebih (oversell).
 - Pesanan dengan reservasi stok atomik: stok yang sudah dipesan
   pelanggan tidak bisa terjual dua kali
 - Dashboard ringkasan toko dan daftar pesanan yang perlu disiapkan
+- Pembayaran tunai/transfer/kombinasi per rekening penerima, sisa tagihan, dan refund append-only
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
@@ -124,6 +125,19 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 011 menambahkan master penerima pembayaran `payment_accounts`
+(kas tunai; BRI, Mandiri, dan BCA atas nama Dendy Tri Hartanto; rekening
+tidak diketahui khusus histori; rekening Mamah ditambahkan manual tanpa
+menebak bank/detail) dan ledger append-only `order_payments`. Tidak ada
+nomor rekening, saldo, atau API bank. Pembayaran lama tunai dicatat ke kas,
+transfer lama tetap rekening tidak diketahui. Satu pencatatan pembayaran
+melunasi seluruh sisa tagihan (tunai, transfer, atau kombinasi), tanpa
+cicilan dan tanpa kelebihan bayar. Tambah barang setelah lunas menjadi sisa
+tagihan dan serah terima terblokir sampai lunas. Refund sebagian/penuh
+mencatat nominal, alasan, sumber, waktu, dan referensi; pembatalan dan
+pengurangan barang merefund kelebihan dana dalam transaksi yang sama.
+Refund setelah serah terima tidak mengembalikan stok otomatis.
+
 Skema 010 menyimpan cutoff Keep awal di `orders.keep_initial_until` beserta
 histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).
 Pesanan lama memakai `keep_until` yang sudah tercatat sebagai cutoff awal,
@@ -163,12 +177,13 @@ serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
 frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
 motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
 objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–010). Objek tambahan atau definisi SQL manual yang berbeda dapat
+(001–011). Objek tambahan atau definisi SQL manual yang berbeda dapat
 ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
 pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
 tertunda; pada skema 009, verifier juga memeriksa batas
 `prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
-batas Pending satu kali.
+batas Pending satu kali; pada skema 011, verifier memeriksa ledger
+pembayaran tidak melebihi total pesanan aktif/selesai.
 Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
 gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
 transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
@@ -180,11 +195,15 @@ menolak skema 6. Untuk rollback sebelum penulisan dibuka kembali, pulihkan
 snapshot pra-upgrade beserta versi aplikasi sebelumnya di direktori bersih.
 Jika sudah ada transaksi baru, rekonsiliasi dahulu agar transaksi tidak hilang.
 
-Setiap POST pesanan memerlukan `Idempotency-Key`. Kesembilan aksi pada pesanan
+Setiap POST pesanan memerlukan `Idempotency-Key`. Kesepuluh aksi pada pesanan
 yang sudah ada memerlukan `expected_revision` dari tampilan yang dikonfirmasi.
 Kirim `confirmed_total` dalam Rupiah termasuk ongkir saat membuat pesanan
-lunas, mencatat pelunasan, menambah barang lunas (total akhir), atau
-mengonfirmasi refund penuh. Setelah HTTP 409, muat ulang dan tinjau perubahan
+lunas, mencatat pelunasan, menambah barang setelah ada pembayaran (total
+akhir), atau membatalkan pesanan yang dananya harus direfund. Rincian
+penerima dikirim sebagai `payments` (`account_id`, `amount`, `reference`
+opsional untuk pembayaran dan wajib untuk refund eksplisit); totalnya harus
+persis sisa tagihan atau nominal refund. Tunai tanpa rincian masuk kas
+tunai, transfer tanpa rekening ditolak. Setelah HTTP 409, muat ulang dan tinjau perubahan
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
@@ -209,6 +228,7 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o out/android/gostock ./cmd/go
 - `internal/httpapi/` memuat aturan parsing, respons dan fingerprint request.
 - `internal/database/` mengelola SQLite, transaksi, bukti idempotensi dan SQL tersemat di `migrations/`.
 - `internal/backup/` membuat dan memverifikasi snapshot. `internal/privatefile/` menerbitkan berkas tanpa menimpa tujuan.
+- `internal/payments/` mengelola master rekening/kas penerima pembayaran.
 - `internal/notifications/` mengelola langganan Web Push, outbox, worker pengiriman, dan kunci VAPID.
 - `frontend/`: aplikasi web React + TypeScript
 - `seeds/`: data awal katalog

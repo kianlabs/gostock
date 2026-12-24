@@ -28,7 +28,10 @@ func summary(ctx context.Context, db *sql.DB, now time.Time) (Dashboard, error) 
 	err := db.QueryRowContext(ctx, `WITH counts AS (
 			SELECT count(*) FILTER (WHERE status IN ('keep','prepared')) active,
 			 count(*) FILTER (WHERE payment_status='unpaid' AND status<>'cancelled') unpaid,
-			 COALESCE(SUM(subtotal+shipping_fee) FILTER (WHERE payment_status='unpaid' AND status<>'cancelled'),0) unpaid_amount,
+			 COALESCE(SUM(subtotal+shipping_fee
+			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=orders.id AND p.kind='payment'),0)
+			+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=orders.id AND p.kind='refund'),0))
+			FILTER (WHERE payment_status='unpaid' AND status<>'cancelled'),0) unpaid_amount,
 			 count(*) FILTER (WHERE status='prepared') prepared,
 			 count(*) FILTER (WHERE status IN ('keep','prepared') AND keep_until<=?) expiring
 			FROM orders

@@ -14,7 +14,20 @@ import (
 )
 
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
-	o.shipping_fee,o.notes,o.status,o.payment_status,o.payment_method,o.subtotal,o.keep_until,o.keep_initial_until,COALESCE(o.keep_extended_at,0),o.keep_extension_count,o.fulfillment_at,
+	o.shipping_fee,o.notes,o.status,o.payment_status,
+	CASE
+		WHEN EXISTS(SELECT 1 FROM order_payments p WHERE p.order_id=o.id AND p.method='cash')
+			AND EXISTS(SELECT 1 FROM order_payments p WHERE p.order_id=o.id AND p.method IN ('transfer','unknown')) THEN 'mixed'
+		WHEN EXISTS(SELECT 1 FROM order_payments p WHERE p.order_id=o.id AND p.method='transfer') THEN 'transfer'
+		WHEN EXISTS(SELECT 1 FROM order_payments p WHERE p.order_id=o.id AND p.method='cash') THEN 'cash'
+		ELSE o.payment_method END,
+	o.subtotal,o.subtotal+o.shipping_fee,
+	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0),
+	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0),
+	o.subtotal+o.shipping_fee
+		-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+		+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0),
+	o.keep_until,o.keep_initial_until,COALESCE(o.keep_extended_at,0),o.keep_extension_count,o.fulfillment_at,
 	o.created_at,o.updated_at,o.revision,
 	COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0),
 	COALESCE((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id),0),
@@ -26,7 +39,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
-		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
+		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.TotalAmount, &order.AmountPaid, &order.AmountRefunded, &order.OutstandingAmount, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
 		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.PreparedQuantity, &order.PhotoURL)
 	return order, err
 }
@@ -309,7 +322,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 }
 
 func (r *Repository) orderDetail(ctx context.Context, id int) (OrderDetail, error) {
-	detail := OrderDetail{Items: []OrderItem{}, Events: []OrderEvent{}, ServerNow: time.Now().Unix()}
+	detail := OrderDetail{Items: []OrderItem{}, Events: []OrderEvent{}, Payments: []PaymentRecord{}, ServerNow: time.Now().Unix()}
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
 		var err error
 		detail.Order, err = scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderColumns+" FROM orders o WHERE o.id=?", id))
@@ -317,6 +330,10 @@ func (r *Repository) orderDetail(ctx context.Context, id int) (OrderDetail, erro
 			return err
 		}
 		detail.Items, err = readOrderItems(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		detail.Payments, err = readPayments(ctx, tx, id)
 		if err != nil {
 			return err
 		}

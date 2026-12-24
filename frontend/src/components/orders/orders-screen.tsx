@@ -41,7 +41,9 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
             {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
           </span>
         )}
-        <span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>{payments[order.payment_status]}</span>
+        <span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>
+          {payments[order.payment_status]}{order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}
+        </span>
         {(order.status === "keep" || order.status === "prepared") && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
           <span className="text-keep">Belum disiapkan {order.quantity - order.prepared_quantity} pcs</span>
         )}

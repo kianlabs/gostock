@@ -4,7 +4,7 @@ import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, payments, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem, type Payment } from "@/api/orders";
+import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError, StockQuantity } from "@/components/inventory/stock-controls";
@@ -20,10 +20,12 @@ import { OrderThumbnail } from "./orders-screen";
 import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
+import { PaymentEntries } from "./payment-entries";
+import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data";
 
 const eventLabels: Record<string, string> = {
   created: "Pesanan dicatat", paid: "Lunas saat dicatat", pay: "Pembayaran dicatat", prepare: "Barang siap",
-  complete: "Barang diserahkan", cancel: "Keep dibatalkan", refund: "Pengembalian dana dikonfirmasi",
+  complete: "Barang diserahkan", cancel: "Keep dibatalkan", refund: "Refund dicatat",
   add_items: "Barang ditambahkan", reduce_item: "Barang dikurangi", edit_info: "Informasi pesanan diperbarui",
   set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
@@ -86,7 +88,13 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     {retryLoad && <CatalogState status={{ kind: "error", message: "Pesanan gagal diperbarui.", onRetry: retryLoad }} />}
     <div className={`grid gap-1 text-sm ${panelClass}`}>
       <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
-        {payments[order.payment_status]} · {order.payment_method === "cash" ? "Cash" : "Transfer"}</strong></div>
+        {payments[order.payment_status]} · {paymentMethods[order.payment_method]}</strong></div>
+      <div className="flex justify-between gap-2"><span>Total tagihan</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
+      <div className="flex justify-between gap-2"><span>Sudah dibayar</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
+      {order.amount_refunded > 0 && <div className="flex justify-between gap-2"><span>Total refund</span><span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span></div>}
+      {order.outstanding_amount > 0 && order.status !== "cancelled" && (
+        <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa tagihan</span><span className="tabular-nums">{formatRupiah(order.outstanding_amount)}</span></div>
+      )}
       {active && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
       {active && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
       {expired && <p className="text-destructive">{order.keep_extension_count > 0 ? "Pending lewat batas." : "Keep lewat batas."} Stok masih direservasi, tidak dibatalkan otomatis.</p>}
@@ -123,9 +131,9 @@ function OrderRecord({ order, retryLoad }: OrderView) {
             </details>
           : <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>)}
       </div>
-      {active && !unpaid && (
+      {active && order.amount_paid - order.amount_refunded > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Pesanan lunas tidak mendukung pengurangan item sebagian. Batalkan pesanan dengan konfirmasi refund bila perlu.
+          Mengurangi barang yang sudah dibayar mewajibkan refund kelebihan dana pada transaksi yang sama.
         </p>
       )}
     </section>
@@ -149,11 +157,16 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <dl className={`grid gap-2 text-sm ${panelClass}`}>
       <Pair label="Subtotal" value={formatRupiah(order.subtotal)} />
       <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
-      <div className="border-t pt-2 text-lg font-semibold"><Pair label="Total" value={formatRupiah(order.subtotal + order.shipping_fee)} /></div>
+      <div className="border-t pt-2 text-lg font-semibold"><Pair label="Total" value={formatRupiah(order.total_amount)} /></div>
+      {order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
     </dl>
     <div className="grid gap-2">
-      {order.status !== "cancelled" && unpaid &&
-        <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>Tandai lunas</Button>}
+      {order.status !== "cancelled" && order.outstanding_amount > 0 &&
+        <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>
+          Catat pembayaran {formatRupiah(order.outstanding_amount)}
+        </Button>}
+      {order.status !== "cancelled" && order.amount_paid - order.amount_refunded > 0 &&
+        <Button variant="secondary" className={actionClass} onClick={() => choose("refund")}>Refund sebagian / penuh</Button>}
       {order.status === "keep" && <Button variant="secondary" className="h-12 rounded-full" onClick={() => choose("prepare")}>Tandai siap</Button>}
       {order.status === "prepared" && (
         unpaid ? (
@@ -171,6 +184,27 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       )}
       {active && <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>Batalkan keep</Button>}
     </div>
+    <section><h2 className="mb-2 font-semibold">Histori pembayaran</h2>
+      {order.payments.length ? <ul className="divide-y divide-border rounded-motif bg-card px-3">
+        {order.payments.map((payment) => (
+          <li key={payment.id} className="grid gap-0.5 py-2 text-sm">
+            <div className="flex flex-wrap justify-between gap-2">
+              <span className="font-semibold">{payment.kind === "refund" ? "Refund" : "Pembayaran"} · {payment.account_label}</span>
+              <span className={`tabular-nums ${payment.kind === "refund" ? "text-destructive" : "text-ready"}`}>
+                {payment.kind === "refund" ? "-" : "+"}{formatRupiah(payment.amount)}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {payment.method === "cash" ? "Tunai" : payment.method === "transfer" ? "Transfer" : "Metode tidak diketahui"}
+              {payment.is_historical ? " · Histori lama" : ""}
+              {payment.reference ? ` · Ref ${payment.reference}` : ""}
+              {" · "}{orderDate.format(payment.created_at * 1000)} WIB
+            </span>
+            {payment.reason && <span className="text-xs text-muted-foreground wrap-anywhere">{payment.reason}</span>}
+          </li>
+        ))}
+      </ul> : <p className="rounded-motif bg-card px-3 py-3 text-sm text-muted-foreground">Belum ada pembayaran tercatat.</p>}
+    </section>
     <section><h2 className="mb-2 font-semibold">Aktivitas pesanan</h2>
       <ul className="divide-y divide-border rounded-motif bg-card px-3">{order.events.map((event, index) =>
         <li key={`${event.kind}/${event.created_at}/${index}`} className="py-2 text-sm">
@@ -211,7 +245,7 @@ function OrderSummary({ order }: { order: OrderDetail }) {
   return <div className="grid gap-1 text-sm">
     <p className="text-muted-foreground">{order.customer_name} · Pesanan {orderNumber(order.id)}</p>
     <p>{statuses[order.status]} · {payments[order.payment_status]} · {order.quantity} pcs</p>
-    <strong className="tabular-nums">Total {formatRupiah(order.subtotal + order.shipping_fee)}</strong>
+    <strong className="tabular-nums">Total {formatRupiah(order.total_amount)}{order.outstanding_amount > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}</strong>
   </div>;
 }
 
@@ -256,40 +290,39 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
   onClose: () => void;
 }) {
   const [rawQty, setRawQty] = useState("1");
+  const [rows, setRows] = useState<PaymentEntryDraft[]>([{ account_id: 0, amount: "", reference: "" }]);
+  const [refundReason, setRefundReason] = useState("Pengurangan barang");
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({
       title: "Jumlah barang diperbarui",
       detail: `${orderItemName(original)} (${original.size}) · Pesanan ${orderNumber(latest.id)}`,
     });
     onClose();
-  }, () => rawQty !== "1");
+  }, () => rawQty !== "1" || rows.some((row) => row.account_id || row.amount || row.reference));
 
   const match = (entry: OrderItem) => entry.id === original.id && entry.variant_id === original.variant_id && entry.unit_price === original.unit_price;
   const item = order.items.find(match) ?? original;
   const current = latest.items.find(match);
   if (stale) return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose}
-    onReview={isActive(latest) && current && latest.payment_status === "unpaid" ? review : undefined}>
+    onReview={isActive(latest) && current ? review : undefined}>
     <p className="text-sm">{orderItemName(item)} · {item.size} · {current ? `${current.quantity} pcs tersisa` : "Barang sudah dihapus"}</p>
   </ReviewOrder>;
-  const isPaid = order.payment_status === "paid";
   const parsed = /^\d+$/.test(rawQty.trim()) ? Number(rawQty.trim()) : undefined;
   const qtyInvalid = parsed === undefined || parsed < 1 || parsed > item.quantity;
   const emptiesOrder = !qtyInvalid && order.quantity - parsed <= 0;
+  const netPaid = order.amount_paid - order.amount_refunded;
+  const requiredRefund = qtyInvalid || emptiesOrder ? 0
+    : Math.max(0, netPaid - (order.total_amount - parsed * item.unit_price));
+  const paymentError = requiredRefund > 0
+    ? paymentDraftError(rows, requiredRefund, { requireReference: true }) ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
+    : undefined;
   return (
     <InventorySheet title="Kurangi barang" dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
       <div className="mt-3 grid gap-3">
         <p className="text-sm text-muted-foreground">
           {orderItemName(item)} (Ukuran {item.size}) — saat ini {item.quantity} pcs
         </p>
-        {isPaid ? (
-          <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
-            <p>Pesanan sudah lunas. Pengurangan barang sebagian belum didukung karena pencatatan pengembalian dana sebagian belum tersedia.</p>
-            <Button type="button" variant="destructive" className={actionClass} onClick={() => discardAndRun(onCancelOrder)}>
-              Batalkan pesanan (dengan refund)
-            </Button>
-          </div>
-        ) : (
-          <>
+        <>
             <div className="flex items-center justify-between gap-2 rounded-search bg-secondary px-3 py-2">
               <span className="text-sm">Jumlah dikurangi</span>
               <StockQuantity
@@ -317,23 +350,34 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
                 <span className="mt-1 block">Barang lain yang sudah disiapkan tetap tercatat siap.</span>
               </p>
             )}
-          </>
-        )}
+            {!qtyInvalid && !emptiesOrder && requiredRefund > 0 && <>
+              <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
+                Kelebihan bayar {formatRupiah(requiredRefund)} wajib direfund pada transaksi yang sama.
+              </p>
+              <PaymentEntries label="Sumber refund" target={requiredRefund} rows={rows} onChange={setRows}
+                disabled={mutation.busy || mutation.retryOnly} requireReference />
+              <Field label="Alasan refund">
+                <input className={fieldClass} maxLength={300} value={refundReason} disabled={mutation.busy || mutation.retryOnly}
+                  onChange={(e) => setRefundReason(e.currentTarget.value)} />
+              </Field>
+              {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}
+            </>}
+        </>
         <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan perubahan pesanan…" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
-          {!isPaid && (
-            <Button type="button" variant="destructive" className={actionClass}
-              disabled={mutation.busy || (!mutation.retryOnly && (qtyInvalid || emptiesOrder))}
-              onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
-                action: "reduce_item",
-                item_id: item.id,
-                remove_quantity: parsed,
-                expected_revision: order.revision,
-              })}>
-              {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : parsed === item.quantity ? "Hapus item" : "Kurangi"}
-            </Button>
-          )}
+          <Button type="button" variant="destructive" className={actionClass}
+            disabled={mutation.busy || (!mutation.retryOnly && (qtyInvalid || emptiesOrder || !!paymentError))}
+            onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
+              action: "reduce_item",
+              item_id: item.id,
+              remove_quantity: parsed,
+              payments: requiredRefund > 0 ? toPaymentEntries(rows) : undefined,
+              refund_reason: requiredRefund > 0 ? refundReason.trim() : undefined,
+              expected_revision: order.revision,
+            })}>
+            {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : parsed === item.quantity ? "Hapus item" : "Kurangi"}
+          </Button>
         </div>
       </div>
     </InventorySheet>
@@ -352,7 +396,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
       draft.notes !== original.notes || draft.fulfillment !== original.fulfillment;
   });
   const { channel, address, fee, notes, fulfillment } = draft;
-  const isPaid = order.payment_status === "paid";
+  const isPaid = order.amount_paid - order.amount_refunded > 0;
   const parsedFee = channel === "btc" ? 0 : parseShippingFee(fee);
   const parsedSchedule = scheduleChange(order.fulfillment_at, fulfillment);
   const nextAddress = channel === "btc" ? "" : address.trim();
@@ -361,7 +405,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
   function validate() {
     if (channel !== "btc" && !nextAddress) return "Alamat penerimaan wajib diisi.";
     if (parsedFee === undefined) return "Ongkir harus berupa bilangan bulat 0 hingga Rp2.000.000.000.";
-    if (isPaid && parsedFee !== order.shipping_fee) return "Ongkir tidak dapat diubah pada pesanan yang sudah lunas.";
+    if (isPaid && parsedFee !== order.shipping_fee) return "Ongkir tidak dapat diubah setelah ada pembayaran.";
     if (order.subtotal + parsedFee > maxOrderTotal) return "Total harga pesanan melebihi batas.";
     if (parsedSchedule === null) return "Jadwal penerimaan wajib diisi dengan format yang valid.";
     if (parsedSchedule !== undefined && fulfillmentExpired(parsedSchedule, now)) {
@@ -401,7 +445,7 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
               <textarea rows={2} maxLength={500} className={fieldClass} value={address} disabled={mutation.busy || mutation.retryOnly}
                 onChange={(e) => setDraft({ ...draft, address: e.currentTarget.value })} />
             </Field>
-            <Field label={isPaid ? "Ongkir (Rp, terkunci karena lunas)" : "Ongkir (Rp)"}>
+            <Field label={isPaid ? "Ongkir (Rp, terkunci setelah pembayaran)" : "Ongkir (Rp)"}>
               <input type="text" inputMode="numeric" className={fieldClass} value={fee} disabled={isPaid || mutation.busy || mutation.retryOnly}
                 onChange={(e) => setDraft({ ...draft, fee: e.currentTarget.value })} />
             </Field>
@@ -443,11 +487,18 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   onSwitchAction: (next: OrderAction["action"]) => void;
   onClose: () => void;
 }) {
-  const [method, setMethod] = useState<Payment>(latest.payment_method);
-  const [refunded, setRefunded] = useState(false);
+  const netPaid = latest.amount_paid - latest.amount_refunded;
+  const initialTarget = action === "pay" ? latest.outstanding_amount : netPaid;
+  const [rows, setRows] = useState<PaymentEntryDraft[]>(() => [{
+    account_id: 0,
+    amount: initialTarget > 0 ? String(initialTarget) : "",
+    reference: action === "refund" || action === "cancel" ? `refund-${latest.id}-${Date.now()}` : "",
+  }]);
   const [reason, setReason] = useState("");
+  const [refundReason, setRefundReason] = useState(action === "cancel" ? "Pembatalan pesanan" : "");
   const successLabels: Partial<Record<OrderAction["action"], string>> = {
     pay: "Pembayaran dicatat",
+    refund: "Refund dicatat",
     prepare: "Barang ditandai siap",
     complete: "Serah terima selesai",
     cancel: "Keep dibatalkan", extend_keep: "Pending Keep dicatat",
@@ -456,35 +507,58 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  }, (current) => refunded || !!reason || method !== current.payment_method);
+  }, () => !!reason || !!refundReason || rows.some((row) => row.account_id || row.reference));
   if (stale) {
-    const available = action === "pay" ? latest.status !== "cancelled" && latest.payment_status === "unpaid"
-      : action === "prepare" ? latest.status === "keep"
-        : action === "complete" ? latest.status === "prepared" && latest.payment_status === "paid"
-          : action === "extend_keep" ? isActive(latest) && latest.keep_extension_count === 0
-            : isActive(latest);
-    return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? () => {
-      setRefunded(false);
-      if (method === order.payment_method) setMethod(latest.payment_method);
-      review();
-    } : undefined}>
+    const available = action === "pay" ? latest.status !== "cancelled" && latest.outstanding_amount > 0
+      : action === "refund" ? latest.status !== "cancelled" && latest.amount_paid - latest.amount_refunded > 0
+        : action === "prepare" ? latest.status === "keep"
+          : action === "complete" ? latest.status === "prepared" && latest.outstanding_amount <= 0
+            : action === "extend_keep" ? isActive(latest) && latest.keep_extension_count === 0
+              : isActive(latest);
+    return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? review : undefined}>
       <ul className="text-sm">{latest.items.map((item) => <li key={item.id} className="wrap-anywhere">
         {orderItemName(item)} · {item.size} × {item.quantity}
       </li>)}</ul>
     </ReviewOrder>;
   }
-  const total = order.subtotal + order.shipping_fee;
-  const needsRefund = action === "cancel" && order.payment_status === "paid";
-  const blockedUnpaidComplete = action === "complete" && order.payment_status !== "paid";
+  const total = order.total_amount;
+  const currentNetPaid = order.amount_paid - order.amount_refunded;
+  const needsRefund = action === "cancel" && currentNetPaid > 0;
+  const blockedUnpaidComplete = action === "complete" && order.outstanding_amount > 0;
+  const paymentTarget = action === "pay" ? order.outstanding_amount : currentNetPaid;
+  const paymentError = action === "pay"
+    ? paymentDraftError(rows, paymentTarget)
+    : action === "refund"
+      ? paymentDraftError(rows, paymentTarget, { exact: false, requireReference: true })
+        ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
+      : needsRefund
+        ? paymentDraftError(rows, paymentTarget, { requireReference: true })
+          ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
+        : undefined;
   const titles: Partial<Record<OrderAction["action"], string>> = {
-    pay: "Tandai lunas", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
+    pay: "Catat pembayaran", refund: "Refund dana", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
     cancel: "Batalkan keep pesanan?", add_items: "Tambah barang", extend_keep: "Pending Keep satu kali?",
   };
   return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
     <div className="mt-3 grid gap-3">
       <OrderSummary order={order} />
-      {action === "pay" && <Field label="Metode pembayaran"><select className={fieldClass} value={method} disabled={mutation.busy || mutation.retryOnly}
-        onChange={(e) => setMethod(e.currentTarget.value as Payment)}><option value="transfer">Transfer</option><option value="cash">Cash</option></select></Field>}
+      {action === "pay" && <>
+        <p className="text-sm">Sisa tagihan <strong>{formatRupiah(order.outstanding_amount)}</strong> harus dicatat lunas sekaligus, boleh kombinasi tunai dan transfer.</p>
+        <PaymentEntries label="Penerima pembayaran" target={paymentTarget} rows={rows} onChange={setRows}
+          disabled={mutation.busy || mutation.retryOnly} />
+      </>}
+      {action === "refund" && <>
+        <p className="text-sm">
+          Dana diterima bersih {formatRupiah(currentNetPaid)}. Refund sebagian atau penuh dicatat sebagai histori baru;
+          stok tidak berubah otomatis{order.status === "completed" ? " karena barang sudah diserahkan" : ""}.
+        </p>
+        <PaymentEntries label="Sumber refund" target={paymentTarget} rows={rows} onChange={setRows}
+          disabled={mutation.busy || mutation.retryOnly} requireReference />
+        <Field label="Alasan refund">
+          <textarea className={fieldClass} maxLength={300} rows={1} value={refundReason}
+            disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefundReason(e.currentTarget.value)} />
+        </Field>
+      </>}
       {action === "extend_keep" && (
         <p className="text-sm">
           Batas Keep berubah dari {orderDate.format(order.keep_until * 1000)} WIB menjadi Pending sampai{" "}
@@ -496,11 +570,22 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         <p className="text-sm">Stok Keep yang belum diserahkan kembali menjadi Ready.</p>
         <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} placeholder="Contoh: pelanggan batal ambil" maxLength={300} rows={1}
           value={reason} disabled={mutation.busy || mutation.retryOnly} onChange={(event) => setReason(event.currentTarget.value)} /></Field>
+        {needsRefund && <>
+          <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
+            Dana bersih {formatRupiah(currentNetPaid)} wajib direfund pada transaksi pembatalan yang sama.
+          </p>
+          <PaymentEntries label="Sumber refund" target={paymentTarget} rows={rows} onChange={setRows}
+            disabled={mutation.busy || mutation.retryOnly} requireReference />
+          <Field label="Alasan refund">
+            <input className={fieldClass} maxLength={300} value={refundReason}
+              disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefundReason(e.currentTarget.value)} />
+          </Field>
+        </>}
       </>}
       {action === "complete" && (
         blockedUnpaidComplete ? (
           <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm text-keep">
-            <p><strong>Pesanan belum lunas.</strong> Serah terima hanya dapat diselesaikan setelah pembayaran dicatat.</p>
+            <p><strong>Sisa tagihan {formatRupiah(order.outstanding_amount)}.</strong> Serah terima hanya dapat diselesaikan setelah lunas.</p>
             <Button type="button" className={actionClass} onClick={() => discardAndRun(() => onSwitchAction("pay"))}>
               Catat pembayaran
             </Button>
@@ -509,22 +594,26 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
           <p className="text-sm">{order.quantity} pcs akan dikurangi dari stok fisik dan Keep.</p>
         )
       )}
-      {needsRefund && <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" className="size-4 accent-info" checked={refunded} disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefunded(e.currentTarget.checked)} />
-        Dana {formatRupiah(total)} sudah dikembalikan seluruhnya
-      </label>}
+      {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}
       <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Memproses tindakan pesanan…" />
       <div className="grid grid-cols-2 gap-2">
         <Button variant="secondary" className={actionClass} onClick={() => discardAndRun(onClose)} disabled={mutation.busy || mutation.retryOnly}>Kembali</Button>
         {!blockedUnpaidComplete && (
-          <Button variant={action === "cancel" ? "destructive" : "default"} className={actionClass}
-            disabled={mutation.busy || (needsRefund && !refunded && !mutation.retryOnly)}
+          <Button variant={action === "cancel" || action === "refund" ? "destructive" : "default"} className={actionClass}
+            disabled={mutation.busy || (!mutation.retryOnly && !!paymentError)}
             onClick={mutation.retryOnly ? mutation.retry : () => mutation.send(`/api/orders/${order.id}/actions`, {
-              action, payment_method: method, refund_confirmed: refunded, reason,
+              action,
+              reason,
+              payments: action === "pay" || action === "refund" || needsRefund ? toPaymentEntries(rows) : undefined,
+              refund_reason: action === "refund" || needsRefund ? refundReason.trim() : undefined,
               expected_revision: order.revision,
               confirmed_total: action === "pay" || needsRefund ? total : undefined,
             })}>
-            {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi" : action === "cancel" ? "Batalkan keep" : action === "extend_keep" ? "Ya, Pending" : "Konfirmasi"}
+            {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi"
+              : action === "cancel" ? "Batalkan keep"
+              : action === "extend_keep" ? "Ya, Pending"
+              : action === "pay" ? "Catat lunas"
+              : action === "refund" ? "Catat refund" : "Konfirmasi"}
           </Button>
         )}
       </div>

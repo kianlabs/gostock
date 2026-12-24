@@ -4,13 +4,16 @@ import { addWibDays, chooseScheduleForDay, fulfillmentForDate, scheduleDateLabel
 import { CustomerPicker } from "@/components/customers/customer-picker";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { parseShippingFee, type OrderFormDraft } from "./order-form-data";
+import { PaymentEntries } from "./payment-entries";
+import { paymentDraftError } from "./payment-entry-data";
 
-export function OrderInformation({ draft, update, locked, error, day }: {
+export function OrderInformation({ draft, update, locked, error, day, total }: {
   draft: OrderFormDraft;
   update: (draft: OrderFormDraft) => void;
   locked: boolean;
   error?: string;
   day: string;
+  total: number;
 }) {
   const today = day;
   const tomorrow = addWibDays(today, 1);
@@ -50,14 +53,22 @@ export function OrderInformation({ draft, update, locked, error, day }: {
           {paid ? "Lunas" : "Belum bayar"}
         </label>)}
       </fieldset>
-      <fieldset className="grid grid-cols-2 gap-2">
-        <legend className="mb-1 text-xs text-muted-foreground">Metode pembayaran · Wajib</legend>
-        {(["transfer", "cash"] as const).map((method) => <label key={method}
-          className="flex min-h-11 items-center gap-2 rounded-search border border-transparent bg-secondary px-3 text-sm has-checked:border-foreground has-checked:bg-card">
-          <input type="radio" name="payment" className="size-4 accent-foreground" checked={draft.method === method} onChange={() => set("method", method)} />
-          {method === "cash" ? "Cash" : "Transfer"}
-        </label>)}
-      </fieldset>
+      {draft.paid ? <>
+        <PaymentEntries label="Penerima pembayaran" target={total} rows={draft.payments}
+          onChange={(payments) => set("payments", payments)} />
+        {paymentDraftError(draft.payments, total) && (
+          <p role="alert" className="text-sm text-keep">{paymentDraftError(draft.payments, total)}</p>
+        )}
+      </> : (
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="mb-1 text-xs text-muted-foreground">Rencana metode pembayaran</legend>
+          {(["transfer", "cash"] as const).map((method) => <label key={method}
+            className="flex min-h-11 items-center gap-2 rounded-search border border-transparent bg-secondary px-3 text-sm has-checked:border-foreground has-checked:bg-card">
+            <input type="radio" name="payment" className="size-4 accent-foreground" checked={draft.method === method} onChange={() => set("method", method)} />
+            {method === "cash" ? "Tunai" : "Transfer"}
+          </label>)}
+        </fieldset>
+      )}
     </section>
     <Field label="Dicatat untuk"><select className={fieldClass} value={draft.owner} onChange={(e) => set("owner", e.currentTarget.value as OrderFormDraft["owner"])}>
       <option value="Mama">Mamah</option><option value="Kyan">Kyan</option>

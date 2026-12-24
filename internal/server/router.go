@@ -18,6 +18,7 @@ import (
 	"github.com/kianlabs/gostock/internal/inventory"
 	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
+	"github.com/kianlabs/gostock/internal/payments"
 )
 
 // New membangun handler production. Notifier wajib berkunci persisten dan
@@ -87,6 +88,7 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *noti
 	inventory.Register(router, db)
 	customers.Register(router, db)
 	orders.Register(router, db, notificationService)
+	payments.Register(router, db)
 	notificationService.Register(router)
 	// Service worker frontend disajikan dari akar agar cakupannya "/".
 	if len(frontend) > 0 {

@@ -36,6 +36,9 @@ var preparedPerItemSchema string
 //go:embed migrations/010_keep_pending.sql
 var keepPendingSchema string
 
+//go:embed migrations/011_payment_foundation.sql
+var paymentFoundationSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -47,6 +50,7 @@ var Migrations = [...]string{
 	notificationsSchema,
 	preparedPerItemSchema,
 	keepPendingSchema,
+	paymentFoundationSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

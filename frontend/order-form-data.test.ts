@@ -59,7 +59,7 @@ test("fulfillment uses the warehouse calendar year and matches leap-day normaliz
 
 const before = {
   channel: "courier", delivery_address: "A", shipping_fee: 5000, notes: "Awal",
-  fulfillment_at: now - 23, payment_status: "unpaid",
+  fulfillment_at: now - 23, payment_status: "unpaid", amount_paid: 0, amount_refunded: 0,
 } as const;
 
 test("review preserves draft notes without reverting other edits to the order", () => {
@@ -69,7 +69,7 @@ test("review preserves draft notes without reverting other edits to the order", 
 });
 
 test("review cannot carry an obsolete fee or BTC switch into a paid delivery", () => {
-  const latest = { ...before, payment_status: "paid", shipping_fee: 15000 } as const;
+  const latest = { ...before, payment_status: "paid", amount_paid: 100000, shipping_fee: 15000 } as const;
   const draft = { ...infoDraft(before), channel: "btc" as const, fee: "0" };
   assert.deepEqual(reviewedInfo(before, latest, draft), infoDraft(latest));
 });

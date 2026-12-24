@@ -11,6 +11,7 @@ import { OrderDetailScreen } from "@/components/orders/order-detail";
 import { OrdersScreen } from "@/components/orders/orders-screen";
 import { PreparationScreen } from "@/components/orders/preparation-screen";
 import { QuickOrder } from "@/components/orders/quick-order";
+import { PaymentAccountsScreen } from "@/components/payments/payment-accounts-screen";
 
 function watchHash(notify: () => void) {
   let hash = location.hash;
@@ -153,6 +154,7 @@ export default function WorkspaceApp() {
       }
       break;
     case "siapkan": screen = <PreparationScreen params={params} />; break;
+    case "rekening": screen = <PaymentAccountsScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 

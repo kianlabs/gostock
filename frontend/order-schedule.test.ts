@@ -8,7 +8,7 @@ import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, f
 const order = (created_at: number) => ({ created_at }) as Order;
 const legacyOrder = {
   channel: "courier", delivery_address: "A", shipping_fee: 5000, notes: "Awal",
-  fulfillment_at: 0, payment_status: "unpaid",
+  fulfillment_at: 0, payment_status: "unpaid", amount_paid: 0, amount_refunded: 0,
 } as const;
 
 test("WIB calendar days and manual schedule values do not depend on the browser timezone", () => {
