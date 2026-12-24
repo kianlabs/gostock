@@ -15,12 +15,13 @@ import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import { fulfillmentLabel, pendingDeadline } from "./order-schedule";
 import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
-import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems, unpreparedPcs } from "./order-preparation";
+import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems } from "./order-preparation";
 import { OrderThumbnail } from "./orders-screen";
 import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
 import { PaymentEntries } from "./payment-entries";
+import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data";
 
 const eventLabels: Record<string, string> = {
@@ -51,7 +52,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const unpaid = order.payment_status !== "paid";
   const itemMutation = useOrderWrite();
   const { pending: pendingItems, done: doneItems } = splitPreparedItems(order.items);
-  const remainingPcs = unpreparedPcs(order.items);
+  const remainingPcs = Math.max(0, order.quantity - order.prepared_quantity);
   const toggleItem = (item: OrderItem) => itemMutation.send(`/api/orders/${order.id}/actions`, {
     action: "set_item_prepared", item_id: item.id,
     prepared: !isItemPrepared(item), expected_revision: order.revision,
@@ -89,7 +90,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <div className={`grid gap-1 text-sm ${panelClass}`}>
       <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
         {payments[order.payment_status]} · {paymentMethods[order.payment_method]}</strong></div>
-      <div className="flex justify-between gap-2"><span>Total tagihan</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
+      <div className="flex justify-between gap-2"><span>{order.has_unknown_price ? "Total sementara (harga Sinergi belum lengkap)" : "Total tagihan"}</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
       <div className="flex justify-between gap-2"><span>Sudah dibayar</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
       {order.amount_refunded > 0 && <div className="flex justify-between gap-2"><span>Total refund</span><span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span></div>}
       {order.outstanding_amount > 0 && order.status !== "cancelled" && (
@@ -137,6 +138,21 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         </p>
       )}
     </section>
+    <section className="grid gap-2">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold tracking-tight">Barang Sinergi ({order.synergy_quantity} pcs)</h2>
+        {active && <Button variant="ghost" className={actionClass} nativeButton={false}
+          render={<a href={`#/sinergi?pesanan=${order.id}`} />}><Plus aria-hidden="true" /> Tambah Sinergi</Button>}
+      </header>
+      {order.synergy_items.length === 0
+        ? <p className="rounded-motif bg-card px-3 py-3 text-sm text-muted-foreground">
+            Belum ada barang toko lain pada pesanan ini. Barang Sinergi tidak mengurangi stok sendiri.
+          </p>
+        : order.synergy_items.map((item) => <SynergyItemCard key={item.id} item={item} />)}
+      {order.has_unknown_price && <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
+        Harga share belum lengkap. Lengkapi harga dulu sebelum totalan atau pembayaran.
+      </p>}
+    </section>
     <section className={`grid gap-2 text-sm ${panelClass}`}>
       <header className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">Informasi pengiriman</h2>
@@ -161,7 +177,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       {order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
     </dl>
     <div className="grid gap-2">
-      {order.status !== "cancelled" && order.outstanding_amount > 0 &&
+      {order.status !== "cancelled" && order.outstanding_amount > 0 && !order.has_unknown_price &&
         <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>
           Catat pembayaran {formatRupiah(order.outstanding_amount)}
         </Button>}

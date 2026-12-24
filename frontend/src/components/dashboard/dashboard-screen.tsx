@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronRight, CircleAlert, ClipboardList, Clock, PackagePlus, Search, ShoppingBag, SquarePlus, Truck, Wallet } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleAlert, ClipboardList, Clock, Handshake, PackagePlus, Search, ShoppingBag, SquarePlus, Truck, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
@@ -67,6 +67,18 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
           </a></li>)}
         </ul>}
     </section>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <a className="app-control flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/sinergi">
+        <Handshake aria-hidden="true" className="size-5 text-info" />
+        <span className="font-semibold leading-5">Sinergi Toko<span className="block text-sm font-normal text-muted-foreground">Ambil, retur, settlement</span></span>
+        <ArrowRight className="ml-auto size-5" aria-hidden="true" />
+      </a>
+      <a className="app-control flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/kas">
+        <Wallet aria-hidden="true" className="size-5 text-info" />
+        <span className="font-semibold leading-5">Buku Kas<span className="block text-sm font-normal text-muted-foreground">Masuk, keluar, selisih tercatat</span></span>
+        <ArrowRight className="ml-auto size-5" aria-hidden="true" />
+      </a>
+    </div>
     <a className="app-control mt-3 flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/siapkan">
       <ClipboardList className="size-5 text-info" aria-hidden="true" />
       <span className="font-semibold leading-5">Siapkan barang<span className="block text-sm font-normal text-muted-foreground">Daftar ambil hari ini</span></span>

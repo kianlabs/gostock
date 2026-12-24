@@ -1,5 +1,7 @@
 import { getDeviceId } from "../lib/device-id.ts";
 import type { PaymentEntryInput, PaymentRecord } from "./payments.ts";
+import type { SynergyInput, SynergyItem } from "./synergy.ts";
+export type { SynergyInput, SynergyItem };
 
 export type { PaymentEntryInput, PaymentRecord };
 import { apiRequest } from "./inventory.ts";
@@ -41,8 +43,9 @@ export interface OrderInput {
   keep_until?: number;
   fulfillment_at?: number;
   items: OrderSelection[];
+  synergy_items?: SynergyInput[];
 }
-export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at" | "payments"> {
+export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "synergy_items" | "payment_status" | "keep_until" | "fulfillment_at" | "payments"> {
   id: number;
   customer_name: string;
   customer_phone: string;
@@ -54,6 +57,8 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
   amount_refunded: number;
   outstanding_amount: number;
   quantity: number;
+  synergy_quantity: number;
+  has_unknown_price: boolean;
   prepared_quantity: number;
   photo_url: string;
   keep_until: number;
@@ -67,6 +72,7 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
 }
 export interface OrderDetail extends Order {
   items: OrderItem[];
+  synergy_items: SynergyItem[];
   events: { kind: string; detail?: string; created_at: number }[];
   payments: PaymentRecord[];
   server_now?: number;
@@ -80,6 +86,7 @@ export interface OrderAction {
   refund_reason?: string;
   payment_method?: Payment;
   items?: OrderSelection[];
+  synergy_items?: SynergyInput[];
   item_id?: number;
   remove_quantity?: number;
   prepared?: boolean;

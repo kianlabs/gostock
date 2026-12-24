@@ -1,0 +1,221 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { ordersKey } from "@/api/orders";
+import {
+  fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
+  type SynergyItem, type SynergyItemAction,
+} from "@/api/synergy";
+import { formatRupiah } from "@/components/catalog/catalog-format";
+import { Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
+import { PaymentEntries } from "@/components/orders/payment-entries";
+import { paymentDraftError, parseRupiahAmount, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
+import { Button } from "@/components/ui/button";
+import { generateRequestKey } from "@/api/inventory";
+import { emitToast } from "@/lib/toast";
+
+const paymentLabels = { paid: "Lunas", unpaid: "Belum lunas", refunded: "Dikembalikan" } as const;
+
+export function SynergyItemCard({ item, selectable, selected, onSelect }: {
+  item: SynergyItem;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?: (selected: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [panel, setPanel] = useState<"price" | "cancel" | "return">();
+  const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
+  const [deduction, setDeduction] = useState(item.deduction_per_pcs === undefined ? "" : String(item.deduction_per_pcs));
+  const [reason, setReason] = useState("");
+  const [returnMethod, setReturnMethod] = useState<"cash" | "credit">("credit");
+  const [refundRows, setRefundRows] = useState<PaymentEntryDraft[]>([
+    { account_id: 1, amount: item.share_total ? String(item.share_total) : "", reference: `RETUR-${item.id}` },
+  ]);
+  const [storeRows, setStoreRows] = useState<PaymentEntryDraft[]>([
+    { account_id: 1, amount: item.settlement_due ? String(item.settlement_due) : "", reference: `TOKO-${item.id}` },
+  ]);
+  const [key, setKey] = useState(generateRequestKey);
+
+  const mutation = useMutation({
+    mutationFn: (action: SynergyItemAction) => synergyItemAction(item.id, action, key),
+    onSuccess: async () => {
+      setKey(generateRequestKey());
+      setPanel(undefined);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: synergyKey }),
+        queryClient.invalidateQueries({ queryKey: ordersKey }),
+        queryClient.invalidateQueries({ queryKey: ["partner-stores"] }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+      ]);
+      emitToast({ title: "Barang Sinergi diperbarui", detail: `${item.store_name} · ${item.item_name}` });
+    },
+  });
+  const busy = mutation.isPending;
+  const act = (action: SynergyItemAction) => mutation.mutate(action);
+  const editable = item.settlement_status === "unsettled"
+    && item.fulfillment_status !== "cancelled" && item.fulfillment_status !== "returned";
+  const refundTarget = item.share_total ?? 0;
+  const refundError = refundTarget > 0 && item.payment_status === "paid"
+    ? paymentDraftError(refundRows, refundTarget, { requireReference: true }) : undefined;
+  const storeError = item.settlement_status === "settled" && returnMethod === "cash"
+    ? paymentDraftError(storeRows, item.settlement_due ?? 0, { requireReference: true }) : undefined;
+
+  return <article className="grid gap-2 rounded-motif bg-card p-3">
+    <div className="flex items-start gap-2">
+      {selectable && <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!!selected}
+        aria-label={`Pilih ${item.item_name} untuk potongan massal`}
+        onChange={(event) => onSelect?.(event.currentTarget.checked)} />}
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold wrap-anywhere">{item.item_name}
+          {item.variant_label && <span className="font-normal text-muted-foreground"> · {item.variant_label}</span>}
+        </p>
+        <p className="text-sm text-muted-foreground wrap-anywhere">
+          {item.store_name} · {item.quantity} pcs
+          {item.customer_name && <> · <a className="underline" href={`#/pesanan/${item.order_id}`}>{item.customer_name}</a></>}
+        </p>
+      </div>
+      <div className="shrink-0 text-right text-sm tabular-nums">
+        {item.share_total !== undefined
+          ? <p className="font-semibold">{formatRupiah(item.share_total)}</p>
+          : <p className="font-semibold text-keep">Harga belum diisi</p>}
+        {item.settlement_due !== undefined
+          ? <p className="text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
+          : <p className="text-xs text-keep">Potongan belum lengkap</p>}
+      </div>
+    </div>
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+      <div><dt className="text-muted-foreground">Pemenuhan</dt><dd>{fulfillmentLabels[item.fulfillment_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Fisik</dt><dd>{physicalLabels[item.physical_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Pembayaran</dt><dd>{paymentLabels[item.payment_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Setoran</dt><dd>{settlementLabels[item.settlement_status]}</dd></div>
+    </dl>
+    {(item.share_price !== undefined || item.deduction_per_pcs !== undefined) && (
+      <p className="text-xs text-muted-foreground tabular-nums">
+        Share {item.share_price !== undefined ? `${formatRupiah(item.share_price)}/pcs` : "belum diisi"}
+        {" · "}Potongan {item.deduction_per_pcs !== undefined ? `${formatRupiah(item.deduction_per_pcs)}/pcs` : "belum diisi"}
+      </p>
+    )}
+    <Feedback error={mutation.error} pending={busy} />
+    <div className="flex flex-wrap gap-2">
+      {item.fulfillment_status === "keep" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "reserve" })}>Toko sudah menyisihkan</Button>
+      )}
+      {item.fulfillment_status === "reserved" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "pickup" })}>Sudah diambil</Button>
+      )}
+      {item.physical_status === "awaiting_return_pickup" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "return_pickup" })}>Ambil untuk dikembalikan</Button>
+      )}
+      {item.physical_status === "picked_up_for_return" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "return_to_store" })}>Sudah dikembalikan ke toko</Button>
+      )}
+      {editable && (
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => setPanel(panel === "price" ? undefined : "price")}>Harga & potongan</Button>
+      )}
+      {(item.fulfillment_status === "keep" || item.fulfillment_status === "reserved" || item.fulfillment_status === "picked_up") && (
+        <Button type="button" variant="ghost" className="h-11 rounded-full px-4 text-destructive" disabled={busy}
+          onClick={() => setPanel(panel === "cancel" ? undefined : "cancel")}>Batalkan barang</Button>
+      )}
+      {(item.fulfillment_status === "delivered" || item.fulfillment_status === "return_pending") && (
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => setPanel(panel === "return" ? undefined : "return")}>Retur barang</Button>
+      )}
+    </div>
+
+    {panel === "price" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Harga share / pcs (Rp)">
+          <input className={fieldClass} inputMode="numeric" value={price}
+            onChange={(event) => setPrice(event.currentTarget.value)} />
+        </Field>
+        <Field label="Potongan / pcs (Rp)">
+          <input className={fieldClass} inputMode="numeric" value={deduction}
+            placeholder="Kosong = belum tahu"
+            onChange={(event) => setDeduction(event.currentTarget.value)} />
+        </Field>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Harga wajib sebelum totalan/pembayaran. Potongan wajib sebelum settlement.
+        Setoran = (share − potongan) × pcs.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy || parseRupiahAmount(price) === undefined}
+          onClick={() => act({ action: "set_price", share_price: parseRupiahAmount(price) })}>Simpan harga</Button>
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
+          disabled={busy || (deduction.trim() !== "" && deduction.trim() !== "0" && parseRupiahAmount(deduction) === undefined)}
+          onClick={() => deduction.trim() === ""
+            ? act({ action: "set_deduction", clear_deduction: true })
+            : act({ action: "set_deduction", deduction_per_pcs: deduction.trim() === "0" ? 0 : parseRupiahAmount(deduction) })}>
+          Simpan potongan
+        </Button>
+      </div>
+    </div>}
+
+    {panel === "cancel" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <Field label="Alasan batal">
+        <input className={fieldClass} maxLength={300} value={reason}
+          onChange={(event) => setReason(event.currentTarget.value)} />
+      </Field>
+      {(item.physical_status === "set_aside" || item.physical_status === "picked_up") && (
+        <p className="text-sm text-keep">Barang sudah disisihkan: tetap diambil lalu dikembalikan ke toko asal.</p>
+      )}
+      {item.payment_status === "paid" && refundTarget > 0 && <>
+        <p className="text-sm">Kelebihan bayar pelanggan direfund pada transaksi yang sama.
+          Sesuaikan nominal bila pesanan punya barang lain.</p>
+        <PaymentEntries label="Refund ke pelanggan" target={refundTarget} rows={refundRows}
+          onChange={setRefundRows} requireReference />
+        {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
+      </>}
+      <Button type="button" variant="destructive" className="h-11 rounded-full px-4"
+        disabled={busy || !!refundError}
+        onClick={() => act({
+          action: "cancel", reason,
+          payments: item.payment_status === "paid" && refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+        })}>Konfirmasi batal</Button>
+    </div>}
+
+    {panel === "return" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <Field label="Alasan retur">
+        <input className={fieldClass} maxLength={300} value={reason}
+          onChange={(event) => setReason(event.currentTarget.value)} />
+      </Field>
+      {item.settlement_status === "settled" && <>
+        <Field label="Pengembalian dari toko">
+          <select className={fieldClass} value={returnMethod}
+            onChange={(event) => setReturnMethod(event.currentTarget.value as "cash" | "credit")}>
+            <option value="credit">Kredit untuk settlement berikutnya</option>
+            <option value="cash">Toko kembalikan uang sekarang</option>
+          </select>
+        </Field>
+        <p className="text-sm text-muted-foreground">
+          Nilai setoran barang ini {formatRupiah(item.settlement_due ?? 0)}.
+          Kredit bukan pemasukan kas; uang kembali masuk buku kas.
+        </p>
+        {returnMethod === "cash" && <>
+          <PaymentEntries label="Uang kembali dari toko masuk ke" target={item.settlement_due ?? 0}
+            rows={storeRows} onChange={setStoreRows} requireReference />
+          {storeError && <p role="alert" className="text-sm text-destructive">{storeError}</p>}
+        </>}
+      </>}
+      {item.payment_status === "paid" && refundTarget > 0 && <>
+        <p className="text-sm">Refund ke pelanggan dicatat bersamaan. Sesuaikan nominal bila pesanan punya barang lain.</p>
+        <PaymentEntries label="Refund ke pelanggan" target={refundTarget} rows={refundRows}
+          onChange={setRefundRows} requireReference />
+        {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
+      </>}
+      <Button type="button" className="h-11 rounded-full px-4"
+        disabled={busy || !!refundError || !!storeError}
+        onClick={() => act({
+          action: "return_confirm", reason,
+          return_method: item.settlement_status === "settled" ? returnMethod : undefined,
+          payments: item.payment_status === "paid" && refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+          store_payments: item.settlement_status === "settled" && returnMethod === "cash"
+            ? toPaymentEntries(storeRows) : undefined,
+        })}>Konfirmasi retur terkonfirmasi</Button>
+    </div>}
+  </article>;
+}
