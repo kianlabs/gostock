@@ -4,7 +4,7 @@ import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
+import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError, StockQuantity } from "@/components/inventory/stock-controls";
@@ -36,7 +36,7 @@ export function OrderDetailScreen({ id }: { id: number }) {
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
-      action={order.data && <span key={order.data.status} className="app-count text-xs text-keep">{statuses[order.data.status]}</span>} />
+      action={order.data && <span key={order.data.status} className={`app-count text-xs ${isRefundOnly(order.data) ? "text-destructive" : "text-keep"}`}>{isRefundOnly(order.data) ? "Perlu refund / pembatalan" : statuses[order.data.status]}</span>} />
     {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
       kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
     }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
@@ -49,7 +49,8 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
   const active = order.status === "keep" || order.status === "prepared";
-  const emptyActive = active && order.quantity === 0;
+  const emptyActive = isRefundOnly(order);
+  const editable = active && !emptyActive;
   const refundDue = order.refund_due ?? (emptyActive ? Math.max(0, order.amount_paid - order.amount_refunded) : 0);
   const unpaid = order.payment_status !== "paid";
   const itemMutation = useOrderWrite();
@@ -88,23 +89,24 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     </li>;
   };
   const now = useOrderTime(order.server_now);
-  const expired = active && order.keep_until <= now;
+  const expired = editable && order.keep_until <= now;
   return <div className="grid gap-4">
     {retryLoad && <CatalogState status={{ kind: "error", message: "Pesanan gagal diperbarui.", onRetry: retryLoad }} />}
     <div className={`grid gap-1 text-sm ${panelClass}`}>
-      <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
-        {payments[order.payment_status]} · {paymentMethods[order.payment_method]}</strong></div>
-      <div className="flex justify-between gap-2"><span>{order.has_unknown_price ? "Total sementara (harga Sinergi belum lengkap)" : "Total tagihan"}</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
-      <div className="flex justify-between gap-2"><span>Sudah dibayar</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
+      <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={emptyActive ? "app-count text-destructive" : order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
+        {emptyActive ? "Perlu refund / pembatalan" : `${payments[order.payment_status]} · ${paymentMethods[order.payment_method]}`}</strong></div>
+      <div className="flex justify-between gap-2"><span>{emptyActive ? "Ongkir tercatat" : order.has_unknown_price ? "Total sementara (harga Sinergi belum lengkap)" : "Total tagihan"}</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
+      <div className="flex justify-between gap-2"><span>{emptyActive ? "Dana belum dikembalikan" : "Sudah dibayar"}</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
       {order.amount_refunded > 0 && <div className="flex justify-between gap-2"><span>Total refund</span><span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span></div>}
       {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && (
         <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa tagihan</span><span className="tabular-nums">{formatRupiah(order.outstanding_amount)}</span></div>
       )}
+      {emptyActive && <p className="text-muted-foreground">Tidak ada barang aktif. Selesaikan pengembalian dana pelanggan dan pembatalan; pesanan tidak dapat ditambah atau dibayar lagi.</p>}
       {emptyActive && refundDue > 0 && (
-        <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa kewajiban refund</span><span className="tabular-nums">{formatRupiah(refundDue)}</span></div>
+        <div className="flex justify-between gap-2 font-semibold text-destructive"><span>Sisa kewajiban refund</span><span className="tabular-nums">{formatRupiah(refundDue)}</span></div>
       )}
-      {active && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
-      {active && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
+      {editable && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
+      {editable && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
       {expired && <p className="text-destructive">{order.keep_extension_count > 0 ? "Pending lewat batas." : "Keep lewat batas."} Stok masih direservasi, tidak dibatalkan otomatis.</p>}
     </div>
     <div className="flex items-center justify-between gap-2 px-3">
@@ -117,7 +119,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     </div>
     <section>
       <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang sendiri ({ownQuantity} pcs)</h2>
-        {active && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
+        {editable && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
       </header>
       {active && (order.items.length === 0
         ? <p className="mb-2 px-3 text-sm text-muted-foreground">Tidak ada barang stok sendiri pada pesanan ini.</p>
@@ -150,7 +152,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <section className="grid gap-2">
       <header className="flex items-center justify-between gap-2">
         <h2 className="text-xl font-semibold tracking-tight">Barang Sinergi ({order.synergy_quantity} pcs)</h2>
-        {active && <Button variant="ghost" className={actionClass} nativeButton={false}
+        {editable && <Button variant="ghost" className={actionClass} nativeButton={false}
           render={<a href={`#/sinergi?pesanan=${order.id}`} />}><Plus aria-hidden="true" /> Tambah Sinergi</Button>}
       </header>
       {order.synergy_items.length === 0
@@ -165,7 +167,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <section className={`grid gap-2 text-sm ${panelClass}`}>
       <header className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">Informasi pengiriman</h2>
-        {active && (
+        {editable && (
           <Button type="button" variant="ghost" className="min-h-11 rounded-full px-3 text-xs" onClick={() => choose("edit_info")}>
             <Pencil aria-hidden="true" className="size-3.5" /> Edit info
           </Button>
@@ -182,7 +184,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <dl className={`grid gap-2 text-sm ${panelClass}`}>
       <Pair label="Subtotal" value={formatRupiah(order.subtotal)} />
       <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
-      <div className="border-t pt-2 text-lg font-semibold"><Pair label="Total" value={formatRupiah(order.total_amount)} /></div>
+      <div className="border-t pt-2 text-lg font-semibold"><Pair label={emptyActive ? "Ongkir tercatat" : "Total"} value={formatRupiah(order.total_amount)} /></div>
       {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
       {emptyActive && refundDue > 0 && <Pair label="Sisa kewajiban refund" value={formatRupiah(refundDue)} />}
     </dl>
@@ -203,12 +205,12 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           <Button variant="secondary" className={actionClass} onClick={() => choose("complete")}>Selesaikan serah terima</Button>
         )
       )}
-      {active && order.keep_extension_count === 0 && (
+      {editable && order.keep_extension_count === 0 && (
         <Button variant="secondary" className={actionClass} onClick={() => choose("extend_keep")}>
           Pending sampai {orderDate.format(pendingDeadline(order.keep_initial_until || order.keep_until) * 1000)} WIB
         </Button>
       )}
-      {active && <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>Batalkan keep</Button>}
+      {active && <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>{emptyActive ? "Selesaikan pembatalan dan refund" : "Batalkan keep"}</Button>}
     </div>
     <section><h2 className="mb-2 font-semibold">Histori pembayaran</h2>
       {order.payments.length ? <ul className="divide-y divide-border rounded-motif bg-card px-3">
@@ -270,10 +272,10 @@ function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], o
 function OrderSummary({ order }: { order: OrderDetail }) {
   return <div className="grid gap-1 text-sm">
     <p className="text-muted-foreground">{order.customer_name} · Pesanan {orderNumber(order.id)}</p>
-    <p>{statuses[order.status]} · {payments[order.payment_status]} · {order.synergy_quantity > 0
+    <p>{isRefundOnly(order) ? "Perlu refund / pembatalan" : `${statuses[order.status]} · ${payments[order.payment_status]}`} · {order.synergy_quantity > 0
       ? `Total ${order.quantity} pcs (Sendiri ${order.quantity - order.synergy_quantity} · Sinergi ${order.synergy_quantity})`
       : `${order.quantity} pcs`}</p>
-    <strong className="tabular-nums">Total {formatRupiah(order.total_amount)}{order.outstanding_amount > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}</strong>
+    <strong className="tabular-nums">{isRefundOnly(order) ? `Sisa kewajiban refund ${formatRupiah(order.refund_due ?? 0)}` : `Total ${formatRupiah(order.total_amount)}${order.outstanding_amount > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}`}</strong>
   </div>;
 }
 
@@ -309,7 +311,7 @@ function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderVie
 }
 
 function isActive(order: OrderDetail) {
-  return order.status === "keep" || order.status === "prepared";
+  return (order.status === "keep" || order.status === "prepared") && !isRefundOnly(order);
 }
 
 function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrder, onClose }: OrderView & {
@@ -539,10 +541,10 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   if (stale) {
     const available = action === "pay" ? latest.status !== "cancelled" && latest.outstanding_amount > 0
       : action === "refund" ? latest.status !== "cancelled" && latest.amount_paid - latest.amount_refunded > 0
-        : action === "prepare" ? latest.status === "keep"
-          : action === "complete" ? latest.status === "prepared" && latest.outstanding_amount <= 0
+        : action === "prepare" ? isActive(latest) && latest.status === "keep"
+          : action === "complete" ? isActive(latest) && latest.status === "prepared" && latest.outstanding_amount <= 0
             : action === "extend_keep" ? isActive(latest) && latest.keep_extension_count === 0
-              : isActive(latest);
+              : action === "cancel" ? latest.status === "keep" || latest.status === "prepared" : isActive(latest);
     return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? review : undefined}>
       <ul className="text-sm">{latest.items.map((item) => <li key={item.id} className="wrap-anywhere">
         {orderItemName(item)} · {item.size} × {item.quantity}
@@ -595,7 +597,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         </p>
       )}
       {action === "cancel" && <>
-        <p className="text-sm">Stok Keep yang belum diserahkan kembali menjadi Ready.</p>
+        <p className="text-sm">{isRefundOnly(order) ? "Tidak ada stok aktif. Selesaikan pengembalian dana dan tutup pesanan." : "Stok Keep yang belum diserahkan kembali menjadi Ready."}</p>
         <Field label="Alasan pembatalan (opsional)"><textarea className={fieldClass} placeholder="Contoh: pelanggan batal ambil" maxLength={300} rows={1}
           value={reason} disabled={mutation.busy || mutation.retryOnly} onChange={(event) => setReason(event.currentTarget.value)} /></Field>
         {needsRefund && <>

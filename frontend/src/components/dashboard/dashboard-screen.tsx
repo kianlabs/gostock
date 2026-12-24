@@ -20,6 +20,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
   const work = [
     { label: "Keep aktif", count: data?.active, href: "#/pesanan?status=active", icon: Clock, color: "text-keep" },
     { label: "Belum bayar", count: data?.unpaid, detail: data?.unpaid_amount ? formatRupiah(data.unpaid_amount) : undefined, href: "#/pesanan?payment=unpaid", icon: Wallet, color: "text-keep" },
+    { label: "Perlu refund / pembatalan", count: data?.refund_due, detail: data?.refund_due_amount ? formatRupiah(data.refund_due_amount) : undefined, href: "#/pesanan?payment=refund_due", icon: Wallet, color: "text-destructive" },
     { label: "Siap diserahkan", count: data?.prepared, href: "#/pesanan?status=prepared", icon: Truck, color: "text-info" },
     { label: "Keep jatuh tempo", count: data?.expiring, href: "#/pesanan?status=expiring", icon: CircleAlert, color: "text-destructive" },
   ];
@@ -57,7 +58,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
     <section className="mt-[27px]">
       <div className="mb-1 flex items-center justify-between"><h2 className="text-xl font-semibold">Perlu ditangani</h2>
         <a className="app-control grid min-h-11 place-items-center rounded-search px-2 text-xs text-muted-foreground" href="#/pesanan">Lihat semua</a></div>
-      {data?.active === 0 && data.unpaid === 0 ? <CatalogState status={{ kind: "empty", message: "Tidak ada tugas hari ini.", action: { label: "Cek stok", onClick: () => { window.location.hash = "/stok"; } } }} /> :
+      {data?.active === 0 && data.unpaid === 0 && data.refund_due === 0 ? <CatalogState status={{ kind: "empty", message: "Tidak ada tugas hari ini.", action: { label: "Cek stok", onClick: () => { window.location.hash = "/stok"; } } }} /> :
         <ul className="divide-y divide-border">
           {work.map(({ label, count, detail, href, icon: Icon, color }) => <li key={href}><a className="app-control flex min-h-[51px] items-center gap-2 rounded-search px-4 max-[360px]:px-1" href={href}>
             <Icon className={`mr-1 size-5 shrink-0 ${color}`} aria-hidden="true" /><span className="min-w-0 flex-1">{label}</span>

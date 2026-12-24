@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
-import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, statuses, type Order } from "@/api/orders";
+import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, paymentFilters, isRefundOnly, statuses, type Order } from "@/api/orders";
 import { addWibDays, orderGroupKey, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
@@ -22,15 +22,16 @@ export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }
 }
 
 export function OrderCard({ order, now, showCustomer = true }: { order: Order; now: number; showCustomer?: boolean }) {
-  const overdue = (order.status === "keep" || order.status === "prepared") && order.keep_until <= now;
-  const statusClass = overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
+  const refundOnly = isRefundOnly(order);
+  const overdue = !refundOnly && (order.status === "keep" || order.status === "prepared") && order.keep_until <= now;
+  const statusClass = refundOnly || overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
     : order.status === "prepared" ? "text-info" : order.status === "completed" ? "text-ready" : "text-muted-foreground";
   return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-start justify-between gap-x-2">
         <p className="font-semibold wrap-anywhere">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
-        <p className="text-sm font-semibold tabular-nums wrap-anywhere">{formatRupiah(order.subtotal + order.shipping_fee)}</p>
+        <p className="text-sm font-semibold tabular-nums wrap-anywhere">{refundOnly ? formatRupiah(order.refund_due ?? 0) : formatRupiah(order.subtotal + order.shipping_fee)}</p>
       </div>
       {showCustomer && <p className="text-xs text-muted-foreground">+{order.customer_phone}</p>}
       <p className="text-sm text-muted-foreground">
@@ -39,14 +40,15 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
           : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
       </p>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
-        <span className={statusClass}>{overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas") : statuses[order.status]}</span>
-        {(order.status === "keep" || order.status === "prepared") && (
+        <span className={statusClass}>{refundOnly ? "Perlu refund / pembatalan" : overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas") : statuses[order.status]}</span>
+        {!refundOnly && (order.status === "keep" || order.status === "prepared") && (
           <span className={overdue ? "text-destructive" : "text-muted-foreground"}>
             {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
           </span>
         )}
-        <span className={order.payment_status === "paid" ? "text-ready" : "text-keep"}>
-          {payments[order.payment_status]}{order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}
+        <span className={refundOnly ? "text-destructive" : order.payment_status === "paid" ? "text-ready" : "text-keep"}>
+          {refundOnly ? `Sisa kewajiban refund ${formatRupiah(order.refund_due ?? 0)}`
+            : `${payments[order.payment_status]}${order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}`}
         </span>
         {(order.status === "keep" || order.status === "prepared") && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
           <span className="text-keep">Belum disiapkan {order.quantity - order.prepared_quantity} pcs</span>
@@ -154,6 +156,10 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
         <dd className="text-2xl font-semibold tracking-tight text-keep wrap-anywhere">{summary.data ? formatRupiah(summary.data.unpaid_amount) : summary.isError ? "—" : <span className="inline-block h-5 w-24 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
       </div>
     </dl>
+    {!!summary.data?.refund_due && <a href="#/pesanan?payment=refund_due" className="app-control mb-4 flex items-center justify-between gap-2 rounded-search bg-card p-3 text-sm text-destructive">
+      <span>Perlu refund / pembatalan ({summary.data.refund_due})</span>
+      <strong className="tabular-nums">{formatRupiah(summary.data.refund_due_amount)}</strong>
+    </a>}
     {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
     <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
@@ -166,7 +172,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     </div>
     {(payment || channel || date || status === "cancelled" || status === "active") &&
       <p className="mb-3 text-sm text-muted-foreground">{[
-        payment && payments[payment as Order["payment_status"]], channel && deliveries[channel as Order["channel"]], date,
+        payment && paymentFilters[payment as keyof typeof paymentFilters], channel && deliveries[channel as Order["channel"]], date,
         status === "cancelled" && statuses.cancelled, status === "active" && "Keep dan siap",
       ].filter(Boolean).join(" · ")}</p>}
     {status === "expiring" && <p className="mb-3 text-sm text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
@@ -179,7 +185,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
           {Object.entries(statuses).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
         <Field label="Pembayaran"><select className={fieldClass} value={payment} onChange={(e) => { const v = e.currentTarget.value; setPayment(v); updateHash({ payment: v }); }}>
-          <option value="">Semua</option>{Object.entries(payments).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+          <option value="">Semua</option>{Object.entries(paymentFilters).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
         <Field label="Penerimaan"><select className={fieldClass} value={channel} onChange={(e) => { const v = e.currentTarget.value; setChannel(v); updateHash({ channel: v }); }}>
           <option value="">Semua</option>{Object.entries(deliveries).map(([key, label]) => <option value={key} key={key}>{label}</option>)}

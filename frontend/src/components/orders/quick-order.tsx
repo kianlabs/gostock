@@ -74,7 +74,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = lines.reduce((sum, item) => sum + item.quantity * item.variant.price, 0);
   const order = existingOrder.data;
-  const active = order?.status === "keep" || order?.status === "prepared";
+  const active = !!order && (order.status === "keep" || order.status === "prepared") && order.quantity > 0;
   const fees = existing ? (order?.shipping_fee ?? 0) : (draft.channel !== "btc" ? (parseShippingFee(draft.fee) ?? 0) : 0);
   const total = subtotal + (order?.subtotal ?? 0) + fees;
   const totalOverflow = total > maxOrderTotal;
@@ -221,7 +221,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     {existing && existingOrder.isError && <CatalogState status={{
       kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void existingOrder.refetch(); },
     }} />}
-    {order && !active && <p role="alert" className="text-sm text-keep">Pesanan sudah selesai atau dibatalkan.</p>}
+    {order && !active && <p role="alert" className="text-sm text-keep">Pesanan sudah selesai, dibatalkan, atau hanya menunggu refund.</p>}
     {step === 1 && missingItems && !catalog.isError && <CatalogState status={{
       kind: "empty", message: "Sebagian barang sudah tidak ada di katalog.",
       action: { label: "Hapus yang hilang", onClick: () => setSelection(Object.fromEntries(items.map((item) => [item.variant_id, item.quantity]))) },

@@ -121,6 +121,11 @@ export const ordersKey = ["orders"] as const;
 export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
 export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
 export const payments = { unpaid: "Belum lunas", paid: "Lunas", refunded: "Dikembalikan" };
+export const paymentFilters = { ...payments, refund_due: "Perlu refund / pembatalan" };
+export function isRefundOnly(order: Pick<Order, "status" | "quantity">): boolean {
+  return (order.status === "keep" || order.status === "prepared") && order.quantity === 0;
+}
+
 export const paymentMethods: Record<Payment, string> = { cash: "Tunai", transfer: "Transfer", mixed: "Kombinasi" };
 export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;

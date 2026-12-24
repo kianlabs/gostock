@@ -245,6 +245,18 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			!(order.Status == "completed" && (action.Action == "pay" || action.Action == "refund")) {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
+		// Once all goods are cancelled, the active parent exists only to
+		// account for the remaining customer refund. Do not reopen it for
+		// another payment, reservation, edits or fulfillment.
+		if (order.Status == "keep" || order.Status == "prepared") && action.Action != "refund" && action.Action != "cancel" {
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tidak memiliki barang aktif. Selesaikan refund atau pembatalan.")
+			}
+		}
 		eventDetail := ""
 		var notification *notifications.Event
 		switch action.Action {

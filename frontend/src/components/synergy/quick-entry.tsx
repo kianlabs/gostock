@@ -126,6 +126,9 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
     : undefined;
   const paymentError = paid && !existingOrderId ? paymentDraftError(paymentRows, total) : undefined;
   const formError = (existingOrderId && !existing.data ? "Pesanan asal belum termuat." : undefined)
+    ?? (existingOrderId && existing.data && (existing.data.quantity === 0
+      || (existing.data.status !== "keep" && existing.data.status !== "prepared"))
+      ? "Pesanan asal tidak dapat ditambah karena selesai, dibatalkan, atau hanya menunggu refund." : undefined)
     ?? rowError
     ?? (!existingOrderId && !customer ? "Pilih pelanggan dulu." : undefined)
     ?? (!existingOrderId && channel !== "btc" && !address.trim() ? "Alamat penerimaan wajib diisi." : undefined)

@@ -57,7 +57,7 @@ func (h orderHTTP) list(c *gin.Context) {
 	}
 	if err != nil || utf8.RuneCountInString(f.Search) > 120 ||
 		!httpapi.OneOf(f.Status, "", "active", "keep", "prepared", "completed", "cancelled", "expiring", "overdue") ||
-		!httpapi.OneOf(f.Payment, "", "paid", "unpaid", "refunded") || !httpapi.OneOf(f.Channel, "", "btc", "courier", "direct") {
+		!httpapi.OneOf(f.Payment, "", "paid", "unpaid", "refunded", "refund_due") || !httpapi.OneOf(f.Channel, "", "btc", "courier", "direct") {
 		httpapi.WriteError(c, httpapi.InputError("Filter pesanan tidak valid."))
 		return
 	}

@@ -13,6 +13,17 @@ import (
 	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
+// RefundOnlySQL identifies an active order with no remaining goods. Its
+// net paid balance is a refund obligation, never a collectible receivable.
+// Queries using this predicate must alias orders as o.
+const RefundOnlySQL = `(o.status IN ('keep','prepared')
+    AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id)
+    AND NOT EXISTS (SELECT 1 FROM synergy_items s WHERE s.order_id=o.id
+        AND s.fulfillment_status NOT IN ('cancelled','returned')))`
+
+const NetPaidSQL = `(COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+    - COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0))`
+
 const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owner,o.channel,o.delivery_address,
 	o.shipping_fee,o.notes,o.status,o.payment_status,
 	CASE
@@ -31,20 +42,14 @@ const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owne
 			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) = 0
 			THEN 0
-		WHEN o.status IN ('keep','prepared')
-			AND (COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
-				COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id
-					AND s.fulfillment_status NOT IN ('cancelled','returned')),0)) = 0
+		WHEN ` + RefundOnlySQL + `
 			THEN 0
 		ELSE o.subtotal+o.shipping_fee
 			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 			+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
 	END,
 	CASE
-		WHEN o.status IN ('keep','prepared')
-			AND (COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
-				COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id
-					AND s.fulfillment_status NOT IN ('cancelled','returned')),0)) = 0
+		WHEN ` + RefundOnlySQL + `
 			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) > 0
 			THEN COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
@@ -241,12 +246,12 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	}
 	switch f.Status {
 	case "active":
-		add("o.status IN ('keep','prepared')")
+		add("o.status IN ('keep','prepared') AND NOT " + RefundOnlySQL)
 	case "expiring":
-		add("o.status IN ('keep','prepared') AND o.keep_until<=?", f.Now+2*3600)
+		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", f.Now+2*3600)
 	case "overdue":
 		// Filter khusus saja; urutan tetap pencatatan terbaru.
-		add("o.status IN ('keep','prepared') AND o.keep_until<=?", f.Now)
+		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", f.Now)
 	case "":
 		// Daftar pencatatan tidak menampilkan pesanan batal; riwayatnya lewat
 		// filter Dibatalkan atau pembayaran refunded yang eksplisit.
@@ -255,12 +260,20 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		}
 	default:
 		add("o.status=?", f.Status)
+		if f.Status == "keep" || f.Status == "prepared" {
+			add("NOT " + RefundOnlySQL)
+		}
 	}
-	if f.Payment != "" {
-		add("o.payment_status=?", f.Payment)
+	switch f.Payment {
+	case "refund_due":
+		add(RefundOnlySQL)
+	case "paid", "unpaid":
+		add("o.payment_status=? AND NOT "+RefundOnlySQL, f.Payment)
 		if f.Payment == "unpaid" {
 			add("o.status<>'cancelled'")
 		}
+	case "refunded":
+		add("o.payment_status=?", f.Payment)
 	}
 	if f.Channel != "" {
 		add("o.channel=?", f.Channel)
@@ -442,7 +455,7 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 		COALESCE(SUM(CASE WHEN o.status='prepared' THEN 1 ELSE 0 END),0),
 		COALESCE(SUM(COALESCE((SELECT SUM(i.prepared_quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status IN ('picked_up','delivered')),0)),0)
-		FROM orders o WHERE o.status IN ('keep','prepared') AND (?='' OR o.channel=?) AND (?=0 OR o.status='keep')
+		FROM orders o WHERE o.status IN ('keep','prepared') AND NOT `+RefundOnlySQL+` AND (?='' OR o.channel=?) AND (?=0 OR o.status='keep')
 		GROUP BY group_key ORDER BY group_key`, channel, channel, pendingFlag)
 	if err != nil {
 		return PreparationPage{}, err
@@ -472,7 +485,7 @@ func (r *Repository) preparation(ctx context.Context, channel string, pending bo
 	page.Groups = groups
 
 	effectiveNow := now
-	pageTests := []string{"o.status IN ('keep','prepared')", "(?='' OR o.channel=?)", "(?=0 OR o.status='keep')"}
+	pageTests := []string{"o.status IN ('keep','prepared')", "NOT " + RefundOnlySQL, "(?='' OR o.channel=?)", "(?=0 OR o.status='keep')"}
 	pageArgs := []any{channel, channel, pendingFlag}
 	var parsed orderPageCursor
 	if cursor != "" {
