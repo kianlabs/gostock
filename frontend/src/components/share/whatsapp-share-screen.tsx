@@ -22,7 +22,7 @@ export function WhatsAppShareScreen() {
   });
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [captionMode, setCaptionMode] = useState<"combined" | "per-photo">("combined");
+  const [captionMode, setCaptionMode] = useState<"combined" | "per-photo">("per-photo");
   const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
   const [perPhotoDrafts, setPerPhotoDrafts] = useState<{ key: string; texts: Record<number, string> }>();
   const [prepared, setPrepared] = useState<{ key: string; files: File[] }>();
@@ -203,50 +203,65 @@ export function WhatsAppShareScreen() {
 
         {selected.length > 0 && <section className="mt-5 grid gap-3" aria-label="Caption dan bagikan">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Mode caption">
-            <Button type="button" variant={captionMode === "combined" ? "default" : "secondary"}
-              className="h-11 rounded-full px-4 text-sm"
-              aria-pressed={captionMode === "combined"}
-              onClick={() => setCaptionMode("combined")}>
-              Caption gabungan
-            </Button>
             <Button type="button" variant={captionMode === "per-photo" ? "default" : "secondary"}
               className="h-11 rounded-full px-4 text-sm"
               aria-pressed={captionMode === "per-photo"}
               onClick={() => setCaptionMode("per-photo")}>
               Caption per foto
             </Button>
+            <Button type="button" variant={captionMode === "combined" ? "default" : "secondary"}
+              className="h-11 rounded-full px-4 text-sm"
+              aria-pressed={captionMode === "combined"}
+              onClick={() => setCaptionMode("combined")}>
+              Teks harga penutup
+            </Button>
           </div>
           {captionMode === "combined" ? (
             <label className="grid gap-1.5 text-sm text-muted-foreground">
-              Caption gabungan (bisa diubah)
-              <textarea value={caption} rows={Math.min(14, caption.split("\n").length + 1)}
+              Teks penutup terpisah (nama model &amp; harga)
+              <textarea value={caption} rows={Math.min(8, caption.split("\n").length + 1)}
                 onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
                 className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
             </label>
           ) : (
-            <ul className="grid gap-3" aria-label="Caption per foto">
-              {selected.map((item, index) => {
-                const text = photoCaptionFor(item);
-                return <li key={item.motifId} className="grid gap-2 rounded-motif bg-card p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">
-                      {index + 1}. {item.productName} — {item.motifName}
-                    </p>
-                    <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
-                      onClick={() => { void copyText(text, `Caption foto ${index + 1}`); }}>
-                      <Copy aria-hidden="true" className="size-4" /> Salin
-                    </Button>
-                  </div>
-                  <textarea value={text} rows={Math.min(8, text.split("\n").length + 1)}
-                    aria-label={`Caption foto ${index + 1} ${item.productName} ${item.motifName}`}
-                    onChange={(event) => setPerPhotoDrafts({
-                      key: selectionKey,
-                      texts: { ...(perPhotoOverrides ?? {}), [item.motifId]: event.currentTarget.value },
-                    })}
-                    className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
-                </li>;
-              })}
-            </ul>
+            <div className="grid gap-3">
+              <ul className="grid gap-3" aria-label="Caption per foto">
+                {selected.map((item, index) => {
+                  const text = photoCaptionFor(item);
+                  return <li key={item.motifId} className="grid gap-2 rounded-motif bg-card p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">
+                        {index + 1}. {item.productName} — {item.motifName}
+                      </p>
+                      <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
+                        onClick={() => { void copyText(text, `Caption foto ${index + 1}`); }}>
+                        <Copy aria-hidden="true" className="size-4" /> Salin
+                      </Button>
+                    </div>
+                    <input value={text}
+                      aria-label={`Caption foto ${index + 1} ${item.productName} ${item.motifName}`}
+                      onChange={(event) => setPerPhotoDrafts({
+                        key: selectionKey,
+                        texts: { ...(perPhotoOverrides ?? {}), [item.motifId]: event.currentTarget.value },
+                      })}
+                      className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+                  </li>;
+                })}
+              </ul>
+              <div className="grid gap-2 rounded-motif bg-card p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">Teks penutup (kirim terpisah di akhir)</p>
+                  <Button type="button" variant="secondary" className="h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm"
+                    onClick={() => { void copyText(caption, "Teks penutup"); }}>
+                    <Copy aria-hidden="true" className="size-4" /> Salin
+                  </Button>
+                </div>
+                <textarea value={caption} rows={Math.min(6, caption.split("\n").length + 1)}
+                  aria-label="Teks penutup model dan harga"
+                  onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
+                  className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+              </div>
+            </div>
           )}
           {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
             Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.

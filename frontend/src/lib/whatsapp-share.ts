@@ -47,34 +47,46 @@ export function shareCandidates(products: readonly Product[]): ShareCandidate[] 
   return result;
 }
 
-export function sharePhotoCaption(item: ShareCandidate): string {
-  const lines = [`${item.productName} — ${item.motifName}`];
-  const prices = [...new Set(item.sizes.map((size) => size.price))];
-  if (prices.length === 1) {
-    lines.push(`Harga ${formatRupiah(prices[0])}`);
-    lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} (${size.ready})`).join(", ")}`);
-  } else {
-    lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} ${formatRupiah(size.price)} (${size.ready})`).join(", ")}`);
-  }
-  lines.push("Silakan chat untuk keep ya kak. Stok bisa berubah.");
-  return lines.join("\n");
+function formatShortPrice(price: number): string {
+  if (price >= 1000 && price % 1000 === 0) return String(price / 1000);
+  return formatRupiah(price);
 }
 
+function formatSizeList(sizes: readonly string[]): string {
+  if (sizes.length === 0) return "";
+  if (sizes.length === 1) return sizes[0];
+  if (sizes.length === 2) return `${sizes[0]} dan ${sizes[1]}`;
+  return `${sizes.slice(0, -1).join(", ")}, dan ${sizes[sizes.length - 1]}`;
+}
+
+// Format caption per foto persis gaya promosi harian Mamah:
+// contoh "Ready size L dan XL", "Ready size XL", atau "Ready All Size".
+export function sharePhotoCaption(item: ShareCandidate): string {
+  const sizes = item.sizes.map((size) => size.size);
+  if (sizes.length === 1 && sizes[0].toLowerCase() === "all size") {
+    return "Ready All Size";
+  }
+  return `Ready size ${formatSizeList(sizes)}`;
+}
+
+// Teks penutup terpisah setelah semua foto motif terkirim:
+// contoh "Deva Set Palazo harga 85" (satu baris per model).
 export function shareCaption(selected: readonly ShareCandidate[]): string {
   if (selected.length === 0) return "";
-  const lines = ["Ready ya kak, silakan dilihat:", ""];
-  selected.forEach((item, index) => {
-    lines.push(`${index + 1}. ${item.productName} — ${item.motifName}`);
-    const prices = [...new Set(item.sizes.map((size) => size.price))];
-    if (prices.length === 1) {
-      lines.push(`Harga ${formatRupiah(prices[0])}`);
-      lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} (${size.ready})`).join(", ")}`);
-    } else {
-      lines.push(`Ukuran ready: ${item.sizes.map((size) => `${size.size} ${formatRupiah(size.price)} (${size.ready})`).join(", ")}`);
-    }
-    lines.push("");
-  });
-  lines.push("Silakan chat untuk keep ya kak. Stok bisa berubah.");
+  const byProduct = new Map<string, Set<number>>();
+  for (const item of selected) {
+    const prices = byProduct.get(item.productName) ?? new Set<number>();
+    for (const size of item.sizes) prices.add(size.price);
+    byProduct.set(item.productName, prices);
+  }
+  const lines: string[] = [];
+  for (const [productName, priceSet] of byProduct) {
+    const sorted = [...priceSet].sort((a, b) => a - b);
+    const priceText = sorted.length === 1
+      ? formatShortPrice(sorted[0])
+      : `${formatShortPrice(sorted[0])}–${formatShortPrice(sorted[sorted.length - 1])}`;
+    lines.push(`${productName} harga ${priceText}`);
+  }
   return lines.join("\n");
 }
 

@@ -33,23 +33,21 @@ test("hanya stok sendiri ready berfoto valid yang bisa dibagikan", () => {
   assert.deepEqual(candidates[0].sizes, [{ size: "M", ready: 3, price: 100000 }]);
 });
 
-test("caption memakai harga katalog dan ukuran ready saja", () => {
+test("caption penutup memakai nama model dan harga singkat ala Mamah", () => {
   const caption = shareCaption(shareCandidates(products));
-  assert.match(caption, /1\. Gamis A — Motif 001/);
-  assert.match(caption, /Harga Rp100\.000/);
-  assert.match(caption, /Ukuran ready: M \(3\)/);
+  assert.equal(caption, "Gamis A harga 100");
   assert.doesNotMatch(caption, /Motif 002|sinergi/i);
 });
 
-test("caption harga beda per ukuran ditulis per ukuran", () => {
+test("caption harga beda per ukuran menampilkan rentang harga singkat", () => {
   const caption = shareCaption([{
-    motifId: 1, productName: "Set B", motifName: "Motif 001", photoUrl: "/api/photos/x",
+    motifId: 1, productName: "Deva Set Palazo", motifName: "Motif 001", photoUrl: "/api/photos/x",
     ready: 5, sizes: [
-      { size: "M", ready: 3, price: 100000 },
-      { size: "XL", ready: 2, price: 120000 },
+      { size: "L", ready: 3, price: 85000 },
+      { size: "XL", ready: 2, price: 95000 },
     ],
   }]);
-  assert.match(caption, /M Rp100\.000 \(3\), XL Rp120\.000 \(2\)/);
+  assert.equal(caption, "Deva Set Palazo harga 85–95");
 });
 
 test("rencana bagikan mengikuti canShare, bukan tebakan", () => {
@@ -81,13 +79,18 @@ test("resize maks 1080px menjaga rasio dan nama file aman", () => {
   );
 });
 
-test("layar Bagikan WA mengirim foto saja tanpa menempelkan caption ke gambar", () => {
+test("layar Bagikan WA mengirim foto saja dan caption per foto ringkas gaya Mamah", () => {
   const screen = readFileSync(new URL("./src/components/share/whatsapp-share-screen.tsx", import.meta.url), "utf8");
   assert.ok(screen.includes("navigator.share({ files })"));
   assert.ok(!screen.includes("{ files, text:"));
   assert.ok(screen.includes("Caption per foto"));
-  const single = sharePhotoCaption(shareCandidates(products)[0]);
-  assert.match(single, /^Gamis A — Motif 001/);
-  assert.match(single, /Harga Rp100\.000/);
-  assert.match(single, /Ukuran ready: M \(3\)/);
+  assert.equal(sharePhotoCaption(shareCandidates(products)[0]), "Ready size M");
+  assert.equal(sharePhotoCaption({
+    motifId: 2, productName: "Deva Set Palazo", motifName: "Motif 1", photoUrl: "/api/photos/y",
+    ready: 4, sizes: [{ size: "L", ready: 2, price: 85000 }, { size: "XL", ready: 2, price: 85000 }],
+  }), "Ready size L dan XL");
+  assert.equal(sharePhotoCaption({
+    motifId: 3, productName: "Virra Maxy", motifName: "Motif 1", photoUrl: "/api/photos/z",
+    ready: 2, sizes: [{ size: "All Size", ready: 2, price: 70000 }],
+  }), "Ready All Size");
 });
