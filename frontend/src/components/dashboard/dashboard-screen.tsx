@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronRight, CircleAlert, ClipboardList, Clock, Handshake, PackagePlus, Search, ShoppingBag, SquarePlus, Truck, Wallet } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleAlert, ClipboardList, Clock, Handshake, MessageCircle, PackagePlus, Search, ShoppingBag, SquarePlus, Truck, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
@@ -67,6 +67,18 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
           </a></li>)}
         </ul>}
     </section>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <a className="app-control flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/sinergi?tab=entry">
+        <Handshake aria-hidden="true" className="size-5 text-info" />
+        <span className="font-semibold leading-5">Catat Sinergi<span className="block text-sm font-normal text-muted-foreground">Barang toko lain masuk pesanan</span></span>
+        <ArrowRight className="ml-auto size-5" aria-hidden="true" />
+      </a>
+      <a className="app-control flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/bagikan">
+        <MessageCircle aria-hidden="true" className="size-5 text-info" />
+        <span className="font-semibold leading-5">Bagikan ke WhatsApp<span className="block text-sm font-normal text-muted-foreground">Foto stok ready + caption, kirim manual</span></span>
+        <ArrowRight className="ml-auto size-5" aria-hidden="true" />
+      </a>
+    </div>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       <a className="app-control flex min-h-[60px] items-center gap-3 rounded-motif bg-card px-4" href="#/sinergi">
         <Handshake aria-hidden="true" className="size-5 text-info" />

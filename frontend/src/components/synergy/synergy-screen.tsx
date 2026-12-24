@@ -29,7 +29,7 @@ const tabs: { id: Tab; label: string }[] = [
 
 export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const existingOrderId = Number(params.get("pesanan")) || undefined;
-  const [tab, setTab] = useState<Tab>(existingOrderId ? "entry" : "active");
+  const [tab, setTab] = useState<Tab>(existingOrderId || params.get("tab") === "entry" ? "entry" : "active");
   const [storeFilter, setStoreFilter] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkValue, setBulkValue] = useState("10000");

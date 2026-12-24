@@ -1,5 +1,5 @@
 import { CheckCircle2 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
@@ -11,9 +11,12 @@ import { OrderDetailScreen } from "@/components/orders/order-detail";
 import { OrdersScreen } from "@/components/orders/orders-screen";
 import { PreparationScreen } from "@/components/orders/preparation-screen";
 import { QuickOrder } from "@/components/orders/quick-order";
-import { PaymentAccountsScreen } from "@/components/payments/payment-accounts-screen";
-import { SynergyScreen } from "@/components/synergy/synergy-screen";
-import { FinanceScreen } from "@/components/finance/finance-screen";
+// Layar sekunder dimuat terpisah agar bundle awal (Beranda/Stok/Pesanan
+// yang dipakai Mama tiap hari) tidak ikut membesar.
+const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-accounts-screen").then((m) => ({ default: m.PaymentAccountsScreen })));
+const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
+const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));
+const WhatsAppShareScreen = lazy(() => import("@/components/share/whatsapp-share-screen").then((m) => ({ default: m.WhatsAppShareScreen })));
 
 function watchHash(notify: () => void) {
   let hash = location.hash;
@@ -159,6 +162,7 @@ export default function WorkspaceApp() {
     case "rekening": screen = <PaymentAccountsScreen />; break;
     case "sinergi": screen = <SynergyScreen params={params} />; break;
     case "kas": screen = <FinanceScreen />; break;
+    case "bagikan": screen = <WhatsAppShareScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 
@@ -168,7 +172,9 @@ export default function WorkspaceApp() {
         onAnimationEnd={(event) => {
           if (entering && event.target === event.currentTarget && event.animationName === "app-login") setEntering(false);
         }}>
-        {screen}
+        <Suspense fallback={<p role="status" className="p-6 text-sm text-muted-foreground">Memuat halaman…</p>}>
+          {screen}
+        </Suspense>
       </div>
       <ToastHost />
     </>
