@@ -373,48 +373,65 @@ func listSettlements(ctx context.Context, db *sql.DB, storeID, cursor, limit int
 		page.Settlements = page.Settlements[:limit]
 		page.NextCursor = strconv.Itoa(page.Settlements[len(page.Settlements)-1].ID)
 	}
+	if len(page.Settlements) == 0 {
+		return page, nil
+	}
+	// Barang dan pembayaran satu halaman diambil dua query batch, bukan
+	// dua query per settlement. Urutan id dipertahankan dan settlement
+	// tanpa baris tetap mendapat slice kosong, bukan null.
+	byID := make(map[int]int, len(page.Settlements))
+	placeholders := make([]string, len(page.Settlements))
+	idArgs := make([]any, len(page.Settlements))
 	for i := range page.Settlements {
-		itemRows, err := conn.QueryContext(ctx, `SELECT id,synergy_item_id,item_name,quantity,share_price,
-			deduction_per_pcs,share_total,deduction_total,due_amount FROM settlement_items
-			WHERE settlement_id=? ORDER BY id`, page.Settlements[i].ID)
-		if err != nil {
-			return SettlementPage{}, err
-		}
 		page.Settlements[i].Items = []SettlementItem{}
-		for itemRows.Next() {
-			var item SettlementItem
-			if err := itemRows.Scan(&item.ID, &item.SynergyItemID, &item.ItemName, &item.Quantity,
-				&item.SharePrice, &item.DeductionPerPcs, &item.ShareTotal, &item.DeductionTotal, &item.DueAmount); err != nil {
-				itemRows.Close()
-				return SettlementPage{}, err
-			}
-			page.Settlements[i].Items = append(page.Settlements[i].Items, item)
-		}
-		if err := itemRows.Err(); err != nil {
+		page.Settlements[i].Payments = []SettlementPayment{}
+		byID[page.Settlements[i].ID] = i
+		placeholders[i] = "?"
+		idArgs[i] = page.Settlements[i].ID
+	}
+	inClause := "(" + strings.Join(placeholders, ",") + ")"
+	itemRows, err := conn.QueryContext(ctx, `SELECT settlement_id,id,synergy_item_id,item_name,quantity,share_price,
+		deduction_per_pcs,share_total,deduction_total,due_amount FROM settlement_items
+		WHERE settlement_id IN `+inClause+` ORDER BY id`, idArgs...)
+	if err != nil {
+		return SettlementPage{}, err
+	}
+	for itemRows.Next() {
+		var settlementID int
+		var item SettlementItem
+		if err := itemRows.Scan(&settlementID, &item.ID, &item.SynergyItemID, &item.ItemName, &item.Quantity,
+			&item.SharePrice, &item.DeductionPerPcs, &item.ShareTotal, &item.DeductionTotal, &item.DueAmount); err != nil {
 			itemRows.Close()
 			return SettlementPage{}, err
 		}
+		index := byID[settlementID]
+		page.Settlements[index].Items = append(page.Settlements[index].Items, item)
+	}
+	if err := itemRows.Err(); err != nil {
 		itemRows.Close()
-		paymentRows, err := conn.QueryContext(ctx, `SELECT id,account_id,account_label,method,amount,created_at
-			FROM settlement_payments WHERE settlement_id=? ORDER BY id`, page.Settlements[i].ID)
-		if err != nil {
-			return SettlementPage{}, err
-		}
-		page.Settlements[i].Payments = []SettlementPayment{}
-		for paymentRows.Next() {
-			var payment SettlementPayment
-			if err := paymentRows.Scan(&payment.ID, &payment.AccountID, &payment.AccountLabel,
-				&payment.Method, &payment.Amount, &payment.CreatedAt); err != nil {
-				paymentRows.Close()
-				return SettlementPage{}, err
-			}
-			page.Settlements[i].Payments = append(page.Settlements[i].Payments, payment)
-		}
-		if err := paymentRows.Err(); err != nil {
+		return SettlementPage{}, err
+	}
+	itemRows.Close()
+	paymentRows, err := conn.QueryContext(ctx, `SELECT settlement_id,id,account_id,account_label,method,amount,created_at
+		FROM settlement_payments WHERE settlement_id IN `+inClause+` ORDER BY id`, idArgs...)
+	if err != nil {
+		return SettlementPage{}, err
+	}
+	for paymentRows.Next() {
+		var settlementID int
+		var payment SettlementPayment
+		if err := paymentRows.Scan(&settlementID, &payment.ID, &payment.AccountID, &payment.AccountLabel,
+			&payment.Method, &payment.Amount, &payment.CreatedAt); err != nil {
 			paymentRows.Close()
 			return SettlementPage{}, err
 		}
-		paymentRows.Close()
+		index := byID[settlementID]
+		page.Settlements[index].Payments = append(page.Settlements[index].Payments, payment)
 	}
+	if err := paymentRows.Err(); err != nil {
+		paymentRows.Close()
+		return SettlementPage{}, err
+	}
+	paymentRows.Close()
 	return page, nil
 }

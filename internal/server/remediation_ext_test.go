@@ -267,8 +267,10 @@ func TestSynergyItemsPaginationBeyond500(t *testing.T) {
 }
 
 // EXT-010: finance dan settlement lewat cursor, unik, urut, total utuh.
+// Barang/pembayaran riwayat settlement diambil batch per halaman dan
+// wajib menempel ke settlement yang benar.
 func TestFinanceAndSettlementPagination(t *testing.T) {
-	f, _, _, _ := paymentFixture(t)
+	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Halaman")
 	tx, err := f.db.Begin()
 	if err != nil {
@@ -282,11 +284,53 @@ func TestFinanceAndSettlementPagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 105 {
-		if _, err := tx.Exec(`INSERT INTO settlements(store_id,store_name,gross_share,total_deduction,
-			total_due,credit_applied,cash_paid,created_at) VALUES(?,?,1000,0,1000,0,1000,1)`,
-			store.ID, store.Name); err != nil {
+	var firstSettlementID, lastSettlementID int64
+	for i := range 105 {
+		var settlementID int64
+		if err := tx.QueryRow(`INSERT INTO settlements(store_id,store_name,gross_share,total_deduction,
+			total_due,credit_applied,cash_paid,created_at) VALUES(?,?,1000,0,1000,0,1000,1)
+			RETURNING id`, store.ID, store.Name).Scan(&settlementID); err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			firstSettlementID = settlementID
+		}
+		lastSettlementID = settlementID
+	}
+	// Barang+pembayaran hanya di settlement pertama dan terakhir, yang
+	// berada di halaman berbeda, agar pengelompokan batch teruji.
+	for _, seed := range []struct {
+		settlementID int64
+		name         string
+		payments     []int64
+	}{
+		{firstSettlementID, "Barang Awal", []int64{1000}},
+		{lastSettlementID, "Barang Akhir", []int64{600, 400}},
+	} {
+		var orderID, itemID int64
+		if err := tx.QueryRow(`INSERT INTO orders(customer_id,customer_name,customer_phone,owner,channel,
+			status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,
+			fulfillment_at,updated_at) VALUES(?,'Uji','0812','Mama','btc','keep','unpaid','cash',0,1000,1000,1,0,1)
+			RETURNING id`, customerID).Scan(&orderID); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(`INSERT INTO synergy_items(order_id,store_id,store_name,item_name,quantity,
+			fulfillment_status,physical_status,settlement_status,created_at,updated_at)
+			VALUES(?,?,?, ?,1,'delivered','with_customer','settled',1,1) RETURNING id`,
+			orderID, store.ID, store.Name, seed.name).Scan(&itemID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO settlement_items(settlement_id,synergy_item_id,item_name,quantity,
+			share_price,deduction_per_pcs,share_total,deduction_total,due_amount)
+			VALUES(?,?,?,1,1000,0,1000,0,1000)`, seed.settlementID, itemID, seed.name); err != nil {
+			t.Fatal(err)
+		}
+		for _, amount := range seed.payments {
+			if _, err := tx.Exec(`INSERT INTO settlement_payments(settlement_id,account_id,account_label,
+				method,amount,created_at) VALUES(?,1,'Kas tunai','cash',?,1)`,
+				seed.settlementID, amount); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -350,6 +394,23 @@ func TestFinanceAndSettlementPagination(t *testing.T) {
 			}
 			seenSettlements[settlement.ID] = true
 			lastID = settlement.ID
+			switch int64(settlement.ID) {
+			case firstSettlementID:
+				if len(settlement.Items) != 1 || settlement.Items[0].ItemName != "Barang Awal" ||
+					len(settlement.Payments) != 1 || settlement.Payments[0].Amount != 1000 {
+					t.Fatalf("settlement awal salah kelompok %+v", settlement)
+				}
+			case lastSettlementID:
+				if len(settlement.Items) != 1 || settlement.Items[0].ItemName != "Barang Akhir" ||
+					len(settlement.Payments) != 2 || settlement.Payments[0].Amount != 600 ||
+					settlement.Payments[1].Amount != 400 {
+					t.Fatalf("settlement akhir salah kelompok %+v", settlement)
+				}
+			default:
+				if len(settlement.Items) != 0 || len(settlement.Payments) != 0 {
+					t.Fatalf("settlement %d ketempelan baris lain %+v", settlement.ID, settlement)
+				}
+			}
 		}
 		if result.NextCursor == "" {
 			break
