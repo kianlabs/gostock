@@ -208,7 +208,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
 
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
   const list = useMovingList();
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
@@ -247,12 +247,12 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
           : date === yesterday ? "Kemarin" : "";
         const badgeClass = item.key === "overdue" ? "text-destructive"
           : date === yesterday ? "text-muted-foreground" : "text-info";
-        const open = !closed[item.key];
+        const open = !!opened[item.key];
         const entries = byKey.get(item.key) ?? [];
         return <li key={item.key}>
           <button type="button" aria-expanded={open}
             className="app-control flex w-full items-center gap-2 rounded-search bg-card px-3 py-3 text-left"
-            onClick={() => setClosed((current) => ({ ...current, [item.key]: open }))}>
+            onClick={() => setOpened((current) => ({ ...current, [item.key]: !open }))}>
             <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-baseline gap-x-2 font-semibold">{label}

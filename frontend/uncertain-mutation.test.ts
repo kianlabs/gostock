@@ -308,6 +308,10 @@ test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
   const quick = read("./src/components/synergy/quick-entry.tsx");
   assert.ok(quick.includes("parseShippingFee(shippingFee)"));
   assert.ok(quick.includes("fulfillment_at: fulfillmentValue"));
+  // UAT-01: QuickEntry wajib membersihkan draft & dirty induk sebelum navigasi pasca-simpan
+  // agar useDraftGuard tidak memunculkan dialog "Buang perubahan?" sesudah simpan sukses.
+  assert.ok(quick.includes('onDirtyChange?.("quick-entry", false)'));
+  assert.ok(quick.includes("if (navigateTo && !dirty)"));
   // NEW12 & NEW17: reset pilihan bulk saat ganti filter toko + group by store_id.
   const synergyScreen = read("./src/components/synergy/synergy-screen.tsx");
   assert.ok(synergyScreen.includes("setStoreFilter(nextStore);"));

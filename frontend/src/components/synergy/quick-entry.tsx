@@ -70,9 +70,17 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
   const [newStore, setNewStore] = useState("");
   const [paymentRows, setPaymentRows] = useState<PaymentEntryDraft[]>([{ account_id: 1, amount: "", reference: "" }]);
   const [navigateTo, setNavigateTo] = useState<number>();
-  useEffect(() => {
-    if (navigateTo) window.location.hash = `/pesanan/${navigateTo}`;
-  }, [navigateTo]);
+  const resetForm = () => {
+    setCustomer(undefined);
+    setAddress("");
+    setShippingFee("0");
+    setFulfillmentDate("");
+    setNotes("");
+    setNewStore("");
+    setPaid(false);
+    setRows([emptyRow()]);
+    setPaymentRows([{ account_id: 1, amount: "", reference: "" }]);
+  };
 
   const addStore = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { name: string }; key: string }) => createPartnerStore(payload.name, key),
@@ -142,20 +150,23 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
       || row.share_price.trim() !== "");
   // Entry cepat memakai jalur tulis pesanan yang sama (snapshot+retry),
   // plus invalidasi Sinergi/Kas karena pembayaran ikut tercatat di sana.
+  // Bersihkan form dan status dirty induk sebelum navigasi agar useDraftGuard
+  // tidak memunculkan dialog "Buang perubahan?" setelah pesanan berhasil tersimpan.
   const submit = useOrderWrite((id) => {
+    resetForm();
+    onDirtyChange?.("quick-entry", false);
+    onLockedChange?.("quick-entry", false);
     emitToast({ title: existingOrderId ? "Barang Sinergi ditambahkan" : "Pesanan Sinergi dicatat", detail: `Pesanan #${id}` });
     setNavigateTo(id);
   }, dirty, [synergyKey, partnerStoresKey, financeKey], (orderId) => {
-    setCustomer(undefined);
-    setAddress("");
-    setShippingFee("0");
-    setFulfillmentDate("");
-    setNotes("");
-    setPaid(false);
-    setRows([emptyRow()]);
-    setPaymentRows([{ account_id: 1, amount: "", reference: "" }]);
+    resetForm();
+    onDirtyChange?.("quick-entry", false);
+    onLockedChange?.("quick-entry", false);
     if (orderId) setNavigateTo(orderId);
   });
+  useEffect(() => {
+    if (navigateTo && !dirty) window.location.hash = `/pesanan/${navigateTo}`;
+  }, [navigateTo, dirty]);
   const locked = submit.locked || addStore.locked;
   // Tab Sinergi dikunci induk selama kiriman/tambah toko belum pasti,
   // agar formulir ini tidak dilepas dan snapshot retry-nya hilang.
