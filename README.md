@@ -14,6 +14,8 @@ dari penjualan berlebih (oversell).
   pelanggan tidak bisa terjual dua kali
 - Dashboard ringkasan toko dan daftar pesanan yang perlu disiapkan
 - Pembayaran tunai/transfer/kombinasi per rekening penerima, sisa tagihan, dan refund append-only
+- Sinergi Toko: barang toko lain tanpa katalog/stok sendiri, checklist ambil per toko, pending, retur, dan settlement per toko dengan kredit retur
+- Buku Kas sederhana: uang masuk/keluar otomatis dari pembayaran, refund, settlement, dan pengembalian toko, plus pengeluaran manual dan koreksi auditable
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
@@ -125,6 +127,47 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 012 menambahkan Sinergi Toko dan Buku Kas. Master `partner_stores`
+hanya nama dengan identitas stabil; toko diarsipkan, tidak dihapus.
+`synergy_items` menyimpan snapshot toko, nama barang, ukuran/warna, pcs,
+harga share, dan potongan per pcs (bawaan entry Rp10.000, dapat diubah per
+barang atau massal). Harga dan potongan boleh dilengkapi belakangan: harga
+wajib sebelum totalan/pembayaran, potongan wajib sebelum settlement.
+Tagihan pelanggan memakai share, setoran toko `(share - potongan) x pcs`,
+ongkir terpisah. Barang Sinergi dapat bercampur barang sendiri dalam satu
+pesanan, satu tagihan, dan satu pembayaran; barang Sinergi tidak mengurangi
+stok/reservasi dan tidak membuat pergerakan stok atau katalog permanen.
+Status empat dimensi terpisah: pemenuhan, fisik, pembayaran (turunan ledger
+pesanan), dan setoran. Cutoff Keep 15.00 WIB dan Pending satu kali berlaku
+juga. Batal setelah toko menyisihkan tetap diambil lalu dikembalikan; retur
+terkonfirmasi mengeluarkan barang dari tagihan dan merefund kelebihan bayar
+pelanggan dalam transaksi yang sama.
+
+Settlement manual kapan saja tanpa cutoff: rekap per toko hanya barang
+lunas, sudah diserahkan, belum disetor, harga dan potongan lengkap, dan
+tidak batal/retur. Seluruh barang eligible saat konfirmasi dibayar penuh
+tanpa cicilan, sumber tunai/rekening boleh kombinasi, dan eligibility
+divalidasi ulang dalam transaksi yang sama agar tidak dobel. Snapshot
+`settlement_items` unik per barang. Retur setelah settlement memilih toko
+mengembalikan uang aktual (masuk Buku Kas) atau kredit settlement
+berikutnya (`store_credits` + `credit_allocations`); kredit bukan pemasukan
+kas dan tidak dapat dipakai dobel atau menjadi negatif.
+
+`finance_entries` adalah Buku Kas sederhana, bukan akuntansi: uang masuk
+otomatis dari pembayaran pelanggan dan pengembalian aktual toko, uang
+keluar otomatis dari refund dan settlement (hanya uang aktual, bagian
+kredit tidak masuk kas), serta pengeluaran manual berkategori ambil gaji,
+plastik OPP, lakban, perlengkapan packing, dan operasional lainnya dengan
+sumber dana, tanggal, dan catatan. Satu baris per sumber unik
+(`source_key`) mencegah pencatatan dobel; koreksi catatan manual membuat
+baris pembalik auditable, catatan otomatis dikoreksi lewat transaksi
+sumbernya. Ringkasan menampilkan total masuk, total keluar, dan selisih
+kas tercatat (bukan laba atau saldo), rincian tunai/transfer dan per
+rekening, riwayat, serta filter rekening, jenis, kategori, dan periode
+harian/mingguan (Senin-Minggu)/bulanan WIB. Migrasi mengisi Buku Kas dari
+ledger pembayaran lama apa adanya, termasuk rekening tidak diketahui;
+histori yang tidak diketahui tidak dikarang.
+
 Skema 011 menambahkan master penerima pembayaran `payment_accounts`
 (kas tunai; BRI, Mandiri, dan BCA atas nama Dendy Tri Hartanto; rekening
 tidak diketahui khusus histori; rekening Mamah ditambahkan manual tanpa
@@ -177,13 +220,15 @@ serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
 frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
 motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
 objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–011). Objek tambahan atau definisi SQL manual yang berbeda dapat
+(001–012). Objek tambahan atau definisi SQL manual yang berbeda dapat
 ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
 pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
 tertunda; pada skema 009, verifier juga memeriksa batas
 `prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
 batas Pending satu kali; pada skema 011, verifier memeriksa ledger
-pembayaran tidak melebihi total pesanan aktif/selesai.
+pembayaran tidak melebihi total pesanan aktif/selesai; pada skema 012,
+verifier memeriksa kredit tidak negatif, settlement seimbang, potongan
+tidak melebihi share, dan sumber Buku Kas tidak dobel.
 Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
 gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
 transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
