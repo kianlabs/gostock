@@ -41,7 +41,7 @@ test("caption penutup memakai nama model dan harga singkat ala Mamah", () => {
 
 test("caption harga beda per ukuran menampilkan rentang harga singkat", () => {
   const caption = shareCaption([{
-    motifId: 1, productName: "Deva Set Palazo", motifName: "Motif 001", photoUrl: "/api/photos/x",
+    productId: 1, motifId: 1, productName: "Deva Set Palazo", motifName: "Motif 001", photoUrl: "/api/photos/x",
     ready: 5, sizes: [
       { size: "L", ready: 3, price: 85000 },
       { size: "XL", ready: 2, price: 95000 },
@@ -74,7 +74,7 @@ test("resize maks 1080px menjaga rasio dan nama file aman", () => {
   assert.deepEqual(resizedDimensions(2160, 3240), { width: 720, height: 1080 });
   assert.deepEqual(resizedDimensions(800, 600), { width: 800, height: 600 });
   assert.equal(
-    shareFileName({ motifId: 9, productName: "Gamis A/B", motifName: "Motif 001!", photoUrl: "/api/photos/x", ready: 1, sizes: [] }),
+    shareFileName({ productId: 1, motifId: 9, productName: "Gamis A/B", motifName: "Motif 001!", photoUrl: "/api/photos/x", ready: 1, sizes: [] }),
     "gamis-a-b-motif-001.jpg",
   );
 });
@@ -86,11 +86,11 @@ test("layar Bagikan WA mengirim foto saja dan caption per foto ringkas gaya Mama
   assert.ok(screen.includes("Caption per foto"));
   assert.equal(sharePhotoCaption(shareCandidates(products)[0]), "Ready size M");
   assert.equal(sharePhotoCaption({
-    motifId: 2, productName: "Deva Set Palazo", motifName: "Motif 1", photoUrl: "/api/photos/y",
+    productId: 2, motifId: 2, productName: "Deva Set Palazo", motifName: "Motif 1", photoUrl: "/api/photos/y",
     ready: 4, sizes: [{ size: "L", ready: 2, price: 85000 }, { size: "XL", ready: 2, price: 85000 }],
   }), "Ready size L dan XL");
   assert.equal(sharePhotoCaption({
-    motifId: 3, productName: "Virra Maxy", motifName: "Motif 1", photoUrl: "/api/photos/z",
+    productId: 3, motifId: 3, productName: "Virra Maxy", motifName: "Motif 1", photoUrl: "/api/photos/z",
     ready: 2, sizes: [{ size: "All Size", ready: 2, price: 70000 }],
   }), "Ready All Size");
 });

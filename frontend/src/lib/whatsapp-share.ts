@@ -11,6 +11,7 @@ export const MAX_SHARE_TOTAL_BYTES = 20 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export interface ShareCandidate {
+  productId: number;
   motifId: number;
   productName: string;
   motifName: string;
@@ -34,6 +35,7 @@ export function shareCandidates(products: readonly Product[]): ShareCandidate[] 
       const ready = sizes.reduce((sum, item) => sum + item.ready, 0);
       if (ready <= 0) continue;
       result.push({
+        productId: product.id,
         motifId: motif.id,
         productName: product.name,
         motifName: motif.name,
