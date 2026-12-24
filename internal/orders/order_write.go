@@ -40,7 +40,7 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
 		}
-		amount, err := reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee))
+		amount, _, err := reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee), now)
 		if err != nil {
 			return err
 		}
@@ -86,8 +86,11 @@ func selectionDeltas(selections []OrderSelection) []notifications.ItemDelta {
 	return deltas
 }
 
-func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections []OrderSelection, total int64) (int64, error) {
+// reserveOrderItems mencatat barang baru sebagai belum disiapkan dan
+// mengembalikan rincian barang untuk histori pesanan.
+func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections []OrderSelection, total int64, now time.Time) (int64, string, error) {
 	subtotal := int64(0)
+	var details []string
 	for _, selection := range selections {
 		var model, motif, legacy string
 		var photo sql.NullString
@@ -98,37 +101,38 @@ func reserveOrderItems(ctx context.Context, tx *sql.Tx, orderID int, selections 
 			JOIN products p ON p.id=m.product_id WHERE v.id=? AND m.archived_at IS NULL AND p.archived_at IS NULL`, before.ID).
 			Scan(&model, &motif, &before.Size, &price, &before.Stock, &before.Reserved, &photo, &legacy)
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, orderConflict("Ukuran sudah tidak tersedia.")
+			return 0, "", orderConflict("Ukuran sudah tidak tersedia.")
 		}
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if selection.ExpectedSize != "" && selection.ExpectedSize != before.Size {
-			return 0, orderConflict("Ukuran berubah. Periksa kembali pilihan barang.")
+			return 0, "", orderConflict("Ukuran berubah. Periksa kembali pilihan barang.")
 		}
 		if price <= 0 {
-			return 0, httpapi.InputError("Harga jual barang harus lebih dari Rp0. Periksa harga di katalog.")
+			return 0, "", httpapi.InputError("Harga jual barang harus lebih dari Rp0. Periksa harga di katalog.")
 		}
 		if selection.ExpectedUnitPrice != nil && *selection.ExpectedUnitPrice != price {
-			return 0, orderConflict(fmt.Sprintf("Harga %s · %s · %s berubah. Periksa kembali harga pesanan.", model, motif, before.Size))
+			return 0, "", orderConflict(fmt.Sprintf("Harga %s · %s · %s berubah. Periksa kembali harga pesanan.", model, motif, before.Size))
 		}
 		if selection.Quantity > before.Stock-before.Reserved {
-			return 0, orderConflict(fmt.Sprintf("Stok Ready %s · %s · %s tinggal %d.", model, motif, before.Size, before.Stock-before.Reserved))
+			return 0, "", orderConflict(fmt.Sprintf("Stok Ready %s · %s · %s tinggal %d.", model, motif, before.Size, before.Stock-before.Reserved))
 		}
 		if price > (maxOrderTotal-total-subtotal)/int64(selection.Quantity) {
-			return 0, httpapi.InputError("Total harga melebihi batas.")
+			return 0, "", httpapi.InputError("Total harga melebihi batas.")
 		}
 		subtotal += price * int64(selection.Quantity)
-		_, err = tx.ExecContext(ctx, `INSERT INTO order_items(order_id,variant_id,model_name,motif_name,size,quantity,unit_price,photo_id,legacy_photo)
-			VALUES(?,?,?,?,?,?,?,?,?)`, orderID, before.ID, model, motif, before.Size, selection.Quantity, price, photo, legacy)
+		_, err = tx.ExecContext(ctx, `INSERT INTO order_items(order_id,variant_id,model_name,motif_name,size,quantity,prepared_quantity,created_at,unit_price,photo_id,legacy_photo)
+			VALUES(?,?,?,?,?,?,0,?,?,?,?)`, orderID, before.ID, model, motif, before.Size, selection.Quantity, now.Unix(), price, photo, legacy)
 		if err != nil {
-			return 0, fmt.Errorf("insert order item: %w", err)
+			return 0, "", fmt.Errorf("insert order item: %w", err)
 		}
 		if err := writeOrderStock(ctx, tx, orderID, before, before.Size, before.Stock, before.Reserved+selection.Quantity, "keep"); err != nil {
-			return 0, err
+			return 0, "", err
 		}
+		details = append(details, fmt.Sprintf("%s · %s (%s) +%d pcs", model, motif, before.Size, selection.Quantity))
 	}
-	return subtotal, nil
+	return subtotal, strings.Join(details, "; "), nil
 }
 
 func writeOrderStock(ctx context.Context, tx *sql.Tx, orderID int, before inventory.Variant, size string, physical, reserved int, reason string) error {
@@ -160,7 +164,9 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 // cancel: keep/prepared->cancelled (lunas wajib konfirmasi refund)
 // add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
 // reduce_item: hanya keep/prepared yang belum lunas.
-// add_items dan reduce_item mengembalikan prepared menjadi keep.
+// set_item_prepared: centang siap per barang, idempoten.
+// Status prepared hanya bila semua barang disiapkan penuh; barang lama
+// yang sudah siap tidak ikut ter-reset oleh tambah/kurangi/ganti penerimaan.
 // Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
 func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op database.Operation, now time.Time) (OrderReceipt, error) {
 	var receipt OrderReceipt
@@ -204,7 +210,19 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
 			}
+			if _, err := tx.ExecContext(ctx, "UPDATE order_items SET prepared_quantity=quantity WHERE order_id=?", id); err != nil {
+				return err
+			}
 			order.Status = "prepared"
+		case "set_item_prepared":
+			eventDetail, err = setItemPrepared(ctx, tx, id, action)
+			if err != nil {
+				return err
+			}
+			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 		case "complete":
 			if order.Status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
@@ -252,7 +270,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if lines+len(action.Items) > maxOrderItems {
 				return httpapi.InputError("Pesanan maksimal 200 baris ukuran.")
 			}
-			added, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee)
+			added, detail, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee, now)
 			if err != nil {
 				return err
 			}
@@ -260,7 +278,12 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, order.PaymentStatus == "paid"); err != nil {
 				return err
 			}
-			order.Status = "keep"
+			eventDetail = detail
+			// Barang tambahan belum disiapkan, barang lama tetap seperti semula.
+			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 			notification = &notifications.Event{
 				Type: notifications.OrderItemsAdded, Items: selectionDeltas(action.Items),
 			}
@@ -273,7 +296,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if err != nil {
 				return err
 			}
-			order.Status = "keep"
+			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 			notification = &notifications.Event{
 				Type: notifications.OrderItemsReduced, Items: []notifications.ItemDelta{reduced},
 			}
@@ -318,6 +344,50 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 	return receipt, err
 }
 
+// refreshPreparedStatus: pesanan siap hanya bila tidak ada barang yang
+// belum disiapkan penuh.
+func refreshPreparedStatus(ctx context.Context, tx *sql.Tx, id int) (string, error) {
+	var pending bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE order_id=? AND prepared_quantity<quantity)", id).Scan(&pending)
+	if err != nil {
+		return "", err
+	}
+	if pending {
+		return "keep", nil
+	}
+	return "prepared", nil
+}
+
+// setItemPrepared mencentang atau melepas centang satu barang. Mengulang
+// nilai yang sama tetap berhasil agar ketukan ganda tidak jadi error.
+func setItemPrepared(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (string, error) {
+	if action.ItemID <= 0 || action.Prepared == nil {
+		return "", httpapi.InputError("Pilih barang dan status siapnya.")
+	}
+	var modelName, motifName, itemSize string
+	err := tx.QueryRowContext(ctx, "SELECT model_name,motif_name,size FROM order_items WHERE id=? AND order_id=?", action.ItemID, id).
+		Scan(&modelName, &motifName, &itemSize)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", orderConflict("Barang pada pesanan tidak ditemukan.")
+	}
+	if err != nil {
+		return "", err
+	}
+	prepared := 0
+	if *action.Prepared {
+		prepared = 1
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE order_items SET prepared_quantity=CASE WHEN ?=1 THEN quantity ELSE 0 END WHERE id=? AND order_id=?",
+		prepared, action.ItemID, id); err != nil {
+		return "", err
+	}
+	state := "belum disiapkan"
+	if *action.Prepared {
+		state = "sudah disiapkan"
+	}
+	return fmt.Sprintf("%s · %s (%s) %s", modelName, motifName, itemSize, state), nil
+}
+
 func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction) (int64, string, notifications.ItemDelta, error) {
 	var subtotal int64
 	if action.ItemID <= 0 || action.RemoveQuantity <= 0 {
@@ -355,7 +425,9 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 			return 0, "", notifications.ItemDelta{}, err
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-? WHERE id=? AND order_id=?", action.RemoveQuantity, action.ItemID, id); err != nil {
+		// Kesiapan tidak boleh melebihi jumlah baru; satu UPDATE agar
+		// batas prepared_quantity <= quantity tidak dilanggar sesaat.
+		if _, err := tx.ExecContext(ctx, "UPDATE order_items SET quantity=quantity-?, prepared_quantity=MIN(prepared_quantity, quantity-?) WHERE id=? AND order_id=?", action.RemoveQuantity, action.RemoveQuantity, action.ItemID, id); err != nil {
 			return 0, "", notifications.ItemDelta{}, err
 		}
 	}

@@ -161,6 +161,12 @@ func Verify(ctx context.Context, path string) error {
 			return err
 		}
 	}
+	if version >= 9 {
+		var invalidPrepared bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE prepared_quantity<0 OR prepared_quantity>quantity)").Scan(&invalidPrepared); err != nil || invalidPrepared {
+			return errors.New("snapshot prepared quantity check failed")
+		}
+	}
 	if version >= 8 {
 		var pending bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE status='pending')").Scan(&pending); err != nil || pending {

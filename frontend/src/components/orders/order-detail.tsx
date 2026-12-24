@@ -15,7 +15,9 @@ import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import { fulfillmentLabel } from "./order-schedule";
 import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
+import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems, unpreparedPcs } from "./order-preparation";
 import { OrderThumbnail } from "./orders-screen";
+import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
 
@@ -23,6 +25,7 @@ const eventLabels: Record<string, string> = {
   created: "Pesanan dicatat", paid: "Lunas saat dicatat", pay: "Pembayaran dicatat", prepare: "Barang siap",
   complete: "Barang diserahkan", cancel: "Keep dibatalkan", refund: "Pengembalian dana dikonfirmasi",
   add_items: "Barang ditambahkan", reduce_item: "Barang dikurangi", edit_info: "Informasi pesanan diperbarui",
+  set_item_prepared: "Kesiapan barang diubah",
 };
 
 export function OrderDetailScreen({ id }: { id: number }) {
@@ -44,6 +47,39 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const [reducing, setReducing] = useState<OrderItem>();
   const active = order.status === "keep" || order.status === "prepared";
   const unpaid = order.payment_status !== "paid";
+  const itemMutation = useOrderWrite();
+  const { pending: pendingItems, done: doneItems } = splitPreparedItems(order.items);
+  const remainingPcs = unpreparedPcs(order.items);
+  const toggleItem = (item: OrderItem) => itemMutation.send(`/api/orders/${order.id}/actions`, {
+    action: "set_item_prepared", item_id: item.id,
+    prepared: !isItemPrepared(item), expected_revision: order.revision,
+  });
+  const renderItem = (item: OrderItem) => {
+    const done = isItemPrepared(item);
+    return <li className={`flex flex-wrap items-center gap-3 py-2 ${done ? "opacity-60" : ""}`} key={item.id}>
+      <ItemPreparedCheckbox checked={done}
+        disabled={!active || itemMutation.busy || itemMutation.retryOnly || itemMutation.conflict}
+        label={`${done ? "Batalkan siap" : "Tandai siap"} ${orderItemName(item)} ukuran ${item.size}`}
+        onToggle={() => toggleItem(item)} />
+      <OrderThumbnail url={item.photo_url} />
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-2 font-semibold wrap-anywhere">
+          {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
+        </p>
+        <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}{done ? " · Sudah disiapkan" : ""}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="text-sm tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
+        {active && (
+          <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
+            aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
+            onClick={() => setReducing(item)}>
+            Kurangi
+          </Button>
+        )}
+      </div>
+    </li>;
+  };
   const now = useOrderTime(order.server_now);
   const expired = active && order.keep_until <= now;
   return <div className="grid gap-4">
@@ -66,23 +102,26 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang ({order.quantity} pcs)</h2>
         {active && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
       </header>
-      <ul className="divide-y divide-border border-b px-3 pb-2">
-        {order.items.map((item) => <li className="flex flex-wrap items-center gap-3 py-2" key={item.id}>
-          <OrderThumbnail url={item.photo_url} />
-          <div className="min-w-0 flex-1"><p className="font-semibold wrap-anywhere">{orderItemName(item)}</p>
-            <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}</p></div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-sm tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
-            {active && (
-              <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
-                aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
-                onClick={() => setReducing(item)}>
-                Kurangi
-              </Button>
-            )}
-          </div>
-        </li>)}
-      </ul>
+      {active && (remainingPcs > 0
+        ? <p className="mb-2 px-3 text-sm font-semibold text-keep">Belum disiapkan {remainingPcs} pcs{preparedPcs(order.items) > 0 && <span className="text-ready"> · sudah disiapkan {preparedPcs(order.items)} pcs</span>}</p>
+        : <p className="mb-2 px-3 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>)}
+      <StockMutationError error={itemMutation.error} uncertain={itemMutation.retryOnly} />
+      {itemMutation.retryOnly && <Button className={actionClass} onClick={itemMutation.retry}>Coba lagi</Button>}
+      {itemMutation.conflict && <div role="alert" className="mb-2 grid gap-2 px-3 text-sm text-keep">
+        <p>Pesanan berubah di perangkat lain. Periksa kembali barangnya sebelum melanjutkan.</p>
+        <Button className={actionClass} onClick={itemMutation.reset}>Tinjau ulang</Button>
+      </div>}
+      <div className="border-b px-3 pb-2">
+        {pendingItems.length > 0 && <ul className="divide-y divide-border">{pendingItems.map(renderItem)}</ul>}
+        {doneItems.length > 0 && (pendingItems.length > 0 && active
+          ? <details>
+              <summary className="app-control flex min-h-11 cursor-pointer items-center rounded-search text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                Sudah disiapkan sebelumnya ({preparedPcs(doneItems)} pcs)
+              </summary>
+              <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>
+            </details>
+          : <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>)}
+      </div>
       {active && !unpaid && (
         <p className="mt-2 text-xs text-muted-foreground">
           Pesanan lunas tidak mendukung pengurangan item sebagian. Batalkan pesanan dengan konfirmasi refund bila perlu.
@@ -269,9 +308,7 @@ function ReduceItemSheet({ order: latest, retryLoad, item: original, onCancelOrd
               <p className="rounded-search bg-secondary p-3 text-sm text-muted-foreground tabular-nums">
                 {parsed} pcs kembali menjadi <strong className="text-ready">Ready</strong>.
                 {" "}Subtotal baru: <strong className="text-foreground">{formatRupiah(order.subtotal - parsed * item.unit_price)}</strong>.
-                {order.status === "prepared" && (
-                  <span className="mt-1 block text-keep">Status pesanan akan kembali ke Keep aktif untuk disiapkan ulang.</span>
-                )}
+                <span className="mt-1 block">Barang lain yang sudah disiapkan tetap tercatat siap.</span>
               </p>
             )}
           </>
@@ -372,11 +409,6 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
           <textarea rows={2} maxLength={500} className={fieldClass} value={notes} disabled={mutation.busy || mutation.retryOnly}
             onChange={(e) => setDraft({ ...draft, notes: e.currentTarget.value })} />
         </Field>
-        {order.status === "prepared" && channel !== order.channel && (
-          <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
-            Mengubah cara penerimaan akan mengembalikan status pesanan ke <strong>Keep aktif</strong> untuk disiapkan ulang.
-          </p>
-        )}
         {validationError && <p role="alert" className="text-sm text-destructive">{validationError}</p>}
         <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} pending={mutation.busy} pendingLabel="Menyimpan informasi pesanan…" />
         <div className="grid grid-cols-2 gap-2">

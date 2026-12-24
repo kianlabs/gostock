@@ -30,6 +30,9 @@ var motifSequenceSchema string
 //go:embed migrations/008_notifications.sql
 var notificationsSchema string
 
+//go:embed migrations/009_prepared_per_item.sql
+var preparedPerItemSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -39,6 +42,7 @@ var Migrations = [...]string{
 	orderRevisionSchema,
 	motifSequenceSchema,
 	notificationsSchema,
+	preparedPerItemSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

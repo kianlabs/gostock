@@ -305,8 +305,13 @@ func TestMVPOrderAddPaidItemsAndCompleteOnlyTheRecordedQuantity(t *testing.T) {
 	assertMVPStock(t, f, model, 4, 3)
 	saved := mvpOrderDetail(t, f, order.ID)
 	if saved.Status != "keep" || saved.Subtotal != 235000 || len(saved.Items) != 2 ||
-		saved.Items[0].UnitPrice != 71000 || saved.Items[1].UnitPrice != 82000 {
+		saved.Items[0].UnitPrice != 71000 || saved.Items[1].UnitPrice != 82000 ||
+		saved.Items[0].PreparedQuantity != 1 || saved.Items[1].PreparedQuantity != 0 ||
+		saved.PreparedQuantity != 1 || saved.Quantity != 3 {
 		t.Fatalf("appending updated old item instead of preserving historical line: %+v", saved)
+	}
+	if len(saved.Events) == 0 || saved.Events[0].Kind != "add_items" || saved.Events[0].Detail == "" {
+		t.Fatalf("add_items event detail kosong: %+v", saved.Events)
 	}
 	sendOrderAction(t, f, order.ID, "second-prepare", orders.OrderAction{ExpectedRevision: 3, Action: "prepare"}, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "settle-combined", orders.OrderAction{ExpectedRevision: 4, Action: "complete"}, http.StatusOK)
@@ -428,7 +433,8 @@ func TestOrderReduceItemAndPartialRemoval(t *testing.T) {
 	}, http.StatusOK)
 	assertMVPStock(t, f, left, 5, 2)
 	detail = mvpOrderDetail(t, f, order.ID)
-	if detail.Status != "keep" || detail.Quantity != 4 || detail.Subtotal != 4*71000 {
+	if detail.Status != "prepared" || detail.Quantity != 4 || detail.Subtotal != 4*71000 ||
+		detail.Items[0].Quantity != 2 || detail.Items[0].PreparedQuantity != 2 || detail.PreparedQuantity != 4 {
 		t.Fatalf("unexpected state after partial reduce: %+v", detail)
 	}
 
@@ -484,7 +490,8 @@ func TestOrderEditInfoAndConcurrency(t *testing.T) {
 	}, http.StatusOK)
 	assertMVPStock(t, f, model, 3, 1)
 	detail = mvpOrderDetail(t, f, order.ID)
-	if detail.Status != "keep" || detail.Channel != "courier" || detail.Address != addr || detail.ShippingFee != int64(fee) || detail.Notes != note {
+	if detail.Status != "prepared" || detail.Channel != "courier" || detail.Address != addr || detail.ShippingFee != int64(fee) || detail.Notes != note ||
+		len(detail.Items) != 1 || detail.Items[0].PreparedQuantity != 1 {
 		t.Fatalf("unexpected edited order: %+v", detail)
 	}
 
@@ -502,8 +509,7 @@ func TestOrderEditInfoAndConcurrency(t *testing.T) {
 		t.Fatalf("paid note edit failed: %+v", saved)
 	}
 
-	sendOrderAction(t, f, order.ID, "edit-reprep", orders.OrderAction{ExpectedRevision: 5, Action: "prepare"}, http.StatusOK)
-	sendOrderAction(t, f, order.ID, "edit-complete", orders.OrderAction{ExpectedRevision: 6, Action: "complete"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "edit-complete", orders.OrderAction{ExpectedRevision: 5, Action: "complete"}, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "edit-after-complete", orders.OrderAction{
 		Action: "edit_info", Notes: &note, ExpectedRevision: mvpOrderDetail(t, f, order.ID).Revision,
 	}, http.StatusConflict)

@@ -51,8 +51,11 @@ type OrderItem struct {
 	HideMotifName bool   `json:"hide_motif_name,omitempty"`
 	Size          string `json:"size"`
 	Quantity      int    `json:"quantity"`
-	UnitPrice     int64  `json:"unit_price"`
-	PhotoURL      string `json:"photo_url"`
+	// PreparedQuantity penuh berarti barang ini sudah disiapkan.
+	PreparedQuantity int    `json:"prepared_quantity"`
+	CreatedAt        int64  `json:"created_at"`
+	UnitPrice        int64  `json:"unit_price"`
+	PhotoURL         string `json:"photo_url"`
 }
 
 type Order struct {
@@ -71,11 +74,13 @@ type Order struct {
 	PaymentMethod string `json:"payment_method"`
 	Subtotal      int64  `json:"subtotal"`
 	Quantity      int64  `json:"quantity"`
-	PhotoURL      string `json:"photo_url"`
-	KeepUntil     int64  `json:"keep_until"`
-	FulfillmentAt int64  `json:"fulfillment_at"`
-	CreatedAt     int64  `json:"created_at"`
-	UpdatedAt     int64  `json:"updated_at"`
+	// PreparedQuantity total pcs yang sudah disiapkan dari semua barang.
+	PreparedQuantity int64  `json:"prepared_quantity"`
+	PhotoURL         string `json:"photo_url"`
+	KeepUntil        int64  `json:"keep_until"`
+	FulfillmentAt    int64  `json:"fulfillment_at"`
+	CreatedAt        int64  `json:"created_at"`
+	UpdatedAt        int64  `json:"updated_at"`
 }
 
 type OrderDetail struct {
@@ -92,22 +97,25 @@ type OrderEvent struct {
 }
 
 type OrderAction struct {
-	Reason           string           `json:"reason,omitempty"`
-	Action           string           `json:"action"`
-	RefundConfirmed  bool             `json:"refund_confirmed"`
-	PaymentMethod    string           `json:"payment_method"`
-	Items            []OrderSelection `json:"items"`
-	PaidConfirmed    bool             `json:"paid_confirmed"`
-	ItemID           int              `json:"item_id,omitempty"`
-	RemoveQuantity   int              `json:"remove_quantity,omitempty"`
-	Channel          string           `json:"channel,omitempty"`
-	Address          *string          `json:"delivery_address,omitempty"`
-	ShippingFee      *int             `json:"shipping_fee,omitempty"`
-	Notes            *string          `json:"notes,omitempty"`
-	FulfillmentAt    *int64           `json:"fulfillment_at,omitempty"`
-	ExpectedRevision int64            `json:"expected_revision,omitempty"`
-	ConfirmedTotal   *int64           `json:"confirmed_total,omitempty"`
-	SourceDeviceID   string           `json:"-"`
+	Reason          string           `json:"reason,omitempty"`
+	Action          string           `json:"action"`
+	RefundConfirmed bool             `json:"refund_confirmed"`
+	PaymentMethod   string           `json:"payment_method"`
+	Items           []OrderSelection `json:"items"`
+	PaidConfirmed   bool             `json:"paid_confirmed"`
+	ItemID          int              `json:"item_id,omitempty"`
+	RemoveQuantity  int              `json:"remove_quantity,omitempty"`
+	// Prepared wajib diisi pada set_item_prepared; pointer membedakan
+	// nilai false dari field yang tidak dikirim.
+	Prepared         *bool   `json:"prepared,omitempty"`
+	Channel          string  `json:"channel,omitempty"`
+	Address          *string `json:"delivery_address,omitempty"`
+	ShippingFee      *int    `json:"shipping_fee,omitempty"`
+	Notes            *string `json:"notes,omitempty"`
+	FulfillmentAt    *int64  `json:"fulfillment_at,omitempty"`
+	ExpectedRevision int64   `json:"expected_revision,omitempty"`
+	ConfirmedTotal   *int64  `json:"confirmed_total,omitempty"`
+	SourceDeviceID   string  `json:"-"`
 }
 
 type OrderReceipt struct {
@@ -270,9 +278,6 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 	var changes []string
 	if nextChannel != order.Channel {
 		changes = append(changes, "penerimaan")
-		if order.Status == "prepared" {
-			order.Status = "keep"
-		}
 	}
 	if nextAddr != order.Address {
 		changes = append(changes, "alamat")

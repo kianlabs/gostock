@@ -124,6 +124,20 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 009 menambahkan kesiapan per barang: `order_items.prepared_quantity`
+dan `order_items.created_at`. Saat migrasi, barang pada pesanan yang sudah
+siap atau selesai dianggap sudah disiapkan penuh, sedangkan barang pada
+pesanan keep dan batal mulai dari nol. Pesanan berstatus siap hanya bila
+semua barangnya disiapkan penuh. Menambah barang tidak mengembalikan
+kesiapan barang lama; barang tambahan ditandai Baru sampai dicentang siap
+di menu Siapkan barang atau detail pesanan. Mengurangi barang dan mengganti
+cara penerimaan juga tidak mengembalikan kesiapan barang lain. Sebelum
+upgrade dari 008, hentikan penulisan, buat dan verifikasi snapshot, serta
+simpan binary dan frontend versi lama bersama snapshot 008. Binary lama
+menolak database 009, jadi rollback memakai pasangan aplikasi lama dan
+snapshot 008 di lokasi bersih; rekonsiliasi transaksi setelah upgrade
+sebelum memulihkan data.
+
 Skema 008 menambahkan notifikasi Web Push: langganan per perangkat di
 `push_subscriptions`, peristiwa di `notification_outbox`, dan pengiriman
 per perangkat di `notification_deliveries`. Kunci VAPID persisten disimpan
@@ -140,9 +154,11 @@ serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
 frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
 motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
 objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–008). Objek tambahan atau definisi SQL manual yang berbeda dapat
+(001–009). Objek tambahan atau definisi SQL manual yang berbeda dapat
 ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
-pada skema 008, snapshot tidak boleh berisi pengiriman notifikasi tertunda.
+pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
+tertunda; pada skema 009, verifier juga memeriksa batas
+`prepared_quantity`.
 Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
 gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
 transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
@@ -154,7 +170,7 @@ menolak skema 6. Untuk rollback sebelum penulisan dibuka kembali, pulihkan
 snapshot pra-upgrade beserta versi aplikasi sebelumnya di direktori bersih.
 Jika sudah ada transaksi baru, rekonsiliasi dahulu agar transaksi tidak hilang.
 
-Setiap POST pesanan memerlukan `Idempotency-Key`. Ketujuh aksi pada pesanan
+Setiap POST pesanan memerlukan `Idempotency-Key`. Kedelapan aksi pada pesanan
 yang sudah ada memerlukan `expected_revision` dari tampilan yang dikonfirmasi.
 Kirim `confirmed_total` dalam Rupiah termasuk ongkir saat membuat pesanan
 lunas, mencatat pelunasan, menambah barang lunas (total akhir), atau
