@@ -40,7 +40,7 @@ export function WhatsAppShareScreen() {
   // ukuran, dan harga) agar refetch yang mengubah stok/harga langsung
   // membatalkan payload dan caption lama tanpa mengirim stale diam-diam (NEW13).
   const selectionKey = selected.map((item) =>
-    `${item.motifId}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
+    `${item.motifId}:${item.productName}:${item.motifName}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
   ).join("|");
   const captionOverride = captionDraft?.key === selectionKey ? captionDraft.text : undefined;
   const staleCaption = !!captionDraft && captionDraft.key !== selectionKey && selected.length > 0;

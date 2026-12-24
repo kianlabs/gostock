@@ -8,18 +8,17 @@ import { paymentAccountsKey } from "@/api/payments";
 import { productsQueryKey } from "@/api/products";
 import { partnerStoresKey, synergyKey } from "@/api/synergy";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/lib/confirm";
 import { emitToast } from "@/lib/toast";
 import {
-  fetchDbInstanceId, fetchOperationStatus, isPendingActive,
-  listPendingMutations, removePendingMutation, setCurrentDbInstanceId,
-  subscribePendingMutations, updatePendingMutation,
-  type PendingMutationRecord,
+  changePendingStorage, fetchDbInstanceId, isPendingActive, listPendingMutations, reconcileOperation,
+  removePendingMutation, setCurrentDbInstanceId, subscribePendingMutations,
+  updatePendingMutation, type PendingMutationRecord,
 } from "@/lib/uncertain-storage";
 
-// Banner pemulihan global berbasis rekonsiliasi status server terautentikasi
-// (EXT006 / EXT006-PRIV / EXT006-UX). Tidak pernah menyimpan payload pribadi
-// di localStorage dan tidak menyediakan tombol dismiss manual sebelum server
-// mengonfirmasi status operasi.
+// Banner pemulihan global dengan keputusan terminal atomik dari server
+// (POST /api/operations/reconcile — EXT006-A/B/C/PRIV/UX).
+// Tidak pernah membuka kunci berdasarkan timeout atau raw not_found.
 export function PendingRecoveryBanner() {
   const queryClient = useQueryClient();
   const [records, setRecords] = useState<PendingMutationRecord[]>(() =>
@@ -38,9 +37,7 @@ export function PendingRecoveryBanner() {
       .then((res) => {
         if (res.db_instance_id) setCurrentDbInstanceId(res.db_instance_id);
       })
-      .catch(() => {
-        // Akan terisi ulang saat periksa status server atau muat ulang.
-      });
+      .catch(() => {});
     return () => {
       controller.abort();
       unsubscribe();
@@ -64,10 +61,10 @@ export function PendingRecoveryBanner() {
       return next;
     });
     try {
-      const result = await fetchOperationStatus(record.scope, record.opId);
+      const result = await reconcileOperation(record.scope, record.opId, record.dbInstanceId || undefined);
       setCurrentDbInstanceId(result.db_instance_id);
-      if (record.dbInstanceId && record.dbInstanceId !== result.db_instance_id) {
-        updatePendingMutation(record.opId, { dbMismatch: true, uncertain: true, verifiedNotFound: false });
+      if (result.status === "db_mismatch") {
+        await changePendingStorage(() => updatePendingMutation(record.opId, { dbMismatch: true, uncertain: true }));
         setErrors((current) => ({
           ...current,
           [record.opId]: "Database server berbeda atau di-reset sejak transaksi tertunda. Periksa riwayat sebelum menghapus pengingat ini.",
@@ -75,7 +72,8 @@ export function PendingRecoveryBanner() {
         return;
       }
       if (result.status === "committed") {
-        removePendingMutation(record.scope, record.opId);
+        const removed = await changePendingStorage(() => removePendingMutation(record.scope, record.opId, "committed", undefined, result.order_id));
+        if (!removed.ok) throw new Error(removed.error);
         await refreshAll();
         emitToast({
           title: "Transaksi sebelumnya terkonfirmasi",
@@ -83,7 +81,15 @@ export function PendingRecoveryBanner() {
         });
         return;
       }
-      updatePendingMutation(record.opId, { verifiedNotFound: true, uncertain: false });
+      // status === "aborted": server telah memasang cancellation fence atomik;
+      // request lama yang terlambat tiba dijamin ditolak 409 tanpa efek ganda.
+      const removed = await changePendingStorage(() => removePendingMutation(record.scope, record.opId, "aborted"));
+      if (!removed.ok) throw new Error(removed.error);
+      await refreshAll();
+      emitToast({
+        title: "Transaksi sebelumnya dibatalkan",
+        detail: `${record.kindLabel} belum tercatat dan telah diblokir agar tidak duplikat. Silakan periksa isian lalu kirim ulang bila diperlukan.`,
+      });
     } catch (error) {
       setErrors((current) => ({
         ...current,
@@ -94,9 +100,23 @@ export function PendingRecoveryBanner() {
     }
   }
 
-  function clearVerified(record: PendingMutationRecord) {
-    if (!record.verifiedNotFound && !record.dbMismatch) return;
-    removePendingMutation(record.scope, record.opId);
+  async function clearManualReview(record: PendingMutationRecord) {
+    if (!record.dbMismatch && !record.legacyUnmapped) return;
+    const approved = await confirmAction(
+      `Pastikan "${record.kindLabel}" sudah diperiksa manual di riwayat pesanan, Sinergi, atau Buku Kas sebelum menghapus pengingat ini.`,
+      {
+        title: "Hapus pengingat transaksi?",
+        confirmLabel: "Sudah dicek, hapus",
+        cancelLabel: "Kembali",
+      },
+    );
+    if (!approved) return;
+    try {
+      const removed = await changePendingStorage(() => removePendingMutation(record.scope, record.opId, "aborted"));
+      if (!removed.ok) throw new Error(removed.error);
+    } catch (error) {
+      setErrors((current) => ({ ...current, [record.opId]: error instanceof Error ? error.message : "Pengingat belum dapat dihapus." }));
+    }
   }
 
   return (
@@ -106,30 +126,30 @@ export function PendingRecoveryBanner() {
           <p className="font-semibold text-keep">
             {record.dbMismatch
               ? "Database server berubah"
-              : record.verifiedNotFound
-                ? "Transaksi sebelumnya belum tercatat"
+              : record.legacyUnmapped
+                ? "Perlu tinjauan manual (format lama)"
                 : "Transaksi belum terkonfirmasi"}
           </p>
           <p className="text-muted-foreground">
             {record.kindLabel} ({new Date(record.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB).{" "}
             {record.dbMismatch
               ? "Database server berbeda sejak permintaan dikirim. Periksa riwayat transaksi terlebih dulu sebelum membuka kunci."
-              : record.verifiedNotFound
-                ? "Server mengonfirmasi permintaan ini belum tersimpan. Anda aman untuk membuka kunci dan mencatat ulang."
-                : "Pencatatan baru dikunci sementara agar tidak terjadi duplikasi. Tekan Periksa status server untuk memverifikasi apakah transaksi sudah tersimpan."}
+              : record.legacyUnmapped
+                ? "Penanda transaksi lama ini tidak dapat dipetakan otomatis ke server. Periksa riwayat transaksi secara manual terlebih dulu."
+                : "Pencatatan baru dikunci sementara agar tidak terjadi duplikasi. Tekan Periksa status server untuk mengonfirmasi atau membatalkan operasi tertunda secara atomik."}
           </p>
           {errors[record.opId] && <p className="text-destructive">{errors[record.opId]}</p>}
           <div className="flex flex-wrap gap-2">
-            {!record.verifiedNotFound && !record.dbMismatch && (
+            {!record.dbMismatch && !record.legacyUnmapped && (
               <Button type="button" className="h-11 rounded-full px-4" disabled={busyKey === record.opId}
                 onClick={() => { void reconcile(record); }}>
                 {busyKey === record.opId ? "Memeriksa…" : "Periksa status server"}
               </Button>
             )}
-            {(record.verifiedNotFound || record.dbMismatch) && (
+            {(record.dbMismatch || record.legacyUnmapped) && (
               <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
-                onClick={() => clearVerified(record)}>
-                {record.dbMismatch ? "Hapus pengingat" : "Buka kunci & catat ulang"}
+                onClick={() => { void clearManualReview(record); }}>
+                Hapus pengingat
               </Button>
             )}
           </div>

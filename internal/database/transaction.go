@@ -39,6 +39,14 @@ func (op Operation) Replay(ctx context.Context, tx *sql.Tx, result any) (bool, e
 		WHERE scope = ? AND key = ?`, op.Scope, op.Key).Scan(&fingerprint, &response)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		var aborted bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM aborted_operations
+			WHERE scope = ? AND key = ?)`, op.Scope, op.Key).Scan(&aborted); err != nil {
+			return false, fmt.Errorf("lookup aborted operation: %w", err)
+		}
+		if aborted {
+			return false, ErrOperationAborted
+		}
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("lookup inventory request: %w", err)
@@ -68,3 +76,4 @@ func (op Operation) Save(ctx context.Context, tx *sql.Tx, result any) error {
 }
 
 var ErrConflict = errors.New("stok atau katalog telah berubah")
+var ErrOperationAborted = fmt.Errorf("%w: permintaan lama telah dibatalkan saat rekonsiliasi", ErrConflict)

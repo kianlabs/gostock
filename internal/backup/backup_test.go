@@ -108,9 +108,9 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 	}
 }
 
-func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
+func TestBackupLogicalReconciliationAndV9ToV14Restore(t *testing.T) {
 	ctx := t.Context()
-	// Upgrade schema 009 -> 013 pada salinan terisolasi, buat backup, verifikasi,
+	// Upgrade schema 009 -> 014 pada salinan terisolasi, buat backup, verifikasi,
 	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak (NEW11).
 	live := filepath.Join(t.TempDir(), "gostock.db")
 	db, err := database.Open(live)
@@ -134,7 +134,7 @@ func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := database.Migrate(db); err != nil {
-		t.Fatalf("upgrade 009->013: %v", err)
+		t.Fatalf("upgrade 009->014: %v", err)
 	}
 	// Seed settlement + credit valid untuk menguji rekonsiliasi penuh.
 	if _, err := db.ExecContext(ctx, `
@@ -158,7 +158,7 @@ func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
 		t.Fatalf("create valid backup: %v", err)
 	}
 	if err := Verify(ctx, snap); err != nil {
-		t.Fatalf("verify valid 013 backup: %v", err)
+		t.Fatalf("verify valid 014 backup: %v", err)
 	}
 
 	// Restore terisolasi lalu cek counts & user_version.
@@ -197,6 +197,12 @@ func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
 		{"order_payment wrong account_label", "UPDATE finance_entries SET account_label='Label Palsu' WHERE source_kind='order_payment'"},
 		{"orphan store_refund cashbook", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,created_at) VALUES ('in','store_refund',5000,1,'Kas tunai','cash',1,'store_refund',999,'store_refund:999:1',1)"},
 		{"store_refund noncanonical key", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,created_at) VALUES ('in','store_refund',5000,1,'Kas tunai','cash',1,'store_refund',1,'store_refund:bad',1)"},
+		{"order_payment estimated masquerading as actual", "UPDATE finance_entries SET is_historical=0 WHERE source_kind='order_payment'"},
+		{"order_payment changed occurred_at", "UPDATE finance_entries SET occurred_at=occurred_at+86400 WHERE source_kind='order_payment'"},
+		{"settlement_payment changed occurred_at", "UPDATE finance_entries SET occurred_at=occurred_at+86400 WHERE source_kind='settlement_payment'"},
+		{"settlement_payment marked historical", "UPDATE finance_entries SET is_historical=1 WHERE source_kind='settlement_payment'"},
+		{"missing stable database metadata", "DELETE FROM db_metadata"},
+		{"committed and aborted same operation", "INSERT INTO inventory_requests(scope,key,fingerprint,response) VALUES ('finance:manual','duplicate-finality','fingerprint','{}'); INSERT INTO aborted_operations(scope,key,aborted_at) VALUES ('finance:manual','duplicate-finality',1)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			corrupt := filepath.Join(t.TempDir(), "corrupt.db")

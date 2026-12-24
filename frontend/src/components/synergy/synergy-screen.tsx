@@ -63,6 +63,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       setSelected(new Set());
       emitToast({ title: "Potongan massal diterapkan" });
     },
+    onRecoveredCommit: () => {
+      setSelected(new Set());
+    },
   });
   useDraftGuard(bulk.locked, UNCERTAIN_MESSAGE);
   const toggleStore = useUncertainMutation({
@@ -90,6 +93,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     setChildDirty((current) => updateUncertainLocks(current, source, dirty));
   }, []);
   const hasOrdinaryDraft = childDirty.size > 0;
+  useDraftGuard(hasOrdinaryDraft && !navigationLocked);
 
   async function confirmInternalSwitch(action: () => void) {
     if (navigationLocked) return;

@@ -144,6 +144,16 @@ func Verify(ctx context.Context, path string) error {
 	if err := verifySchema(ctx, db, version); err != nil {
 		return err
 	}
+	if version >= 14 {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM db_metadata WHERE singleton=1 AND length(instance_id)=32
+				AND created_at>0)<>1 OR
+			EXISTS(SELECT 1 FROM aborted_operations a JOIN inventory_requests i
+				ON i.scope=a.scope AND i.key=a.key)`).Scan(&invalid); err != nil || invalid {
+			return errors.New("snapshot operation finality check failed")
+		}
+	}
 	if version >= 5 {
 		var sessions bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_sessions)").Scan(&sessions); err != nil || sessions {
@@ -245,6 +255,7 @@ func Verify(ctx context.Context, path string) error {
 						  AND f.source_key='order_payment:' || p.id
 						  AND f.amount=p.amount AND f.account_id=p.account_id
 						  AND f.account_label=p.account_label AND f.method=p.method
+						  AND f.occurred_at=p.created_at AND f.is_historical=p.is_historical
 						  AND f.direction = CASE WHEN p.kind='payment' THEN 'in' ELSE 'out' END
 						  AND f.category = CASE WHEN p.kind='payment' THEN 'customer_payment' ELSE 'customer_refund' END
 					)
@@ -269,6 +280,7 @@ func Verify(ctx context.Context, path string) error {
 						  AND f.source_key='settlement_payment:' || sp.id
 						  AND f.amount=sp.amount AND f.account_id=sp.account_id
 						  AND f.account_label=sp.account_label AND f.method=sp.method
+						  AND f.occurred_at=sp.created_at AND f.is_historical=0
 						  AND f.direction='out' AND f.category='settlement'
 					)
 				) OR EXISTS(

@@ -45,6 +45,9 @@ var synergyFinanceSchema string
 //go:embed migrations/013_remediation_d03_d04.sql
 var remediationD03D04Schema string
 
+//go:embed migrations/014_operation_finality.sql
+var operationFinalitySchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -59,6 +62,7 @@ var Migrations = [...]string{
 	paymentFoundationSchema,
 	synergyFinanceSchema,
 	remediationD03D04Schema,
+	operationFinalitySchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

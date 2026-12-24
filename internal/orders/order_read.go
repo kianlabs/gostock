@@ -25,14 +25,31 @@ const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owne
 	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0),
 	COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0),
 	CASE
-		WHEN o.status IN ('cancelled','completed')
+		WHEN o.status = 'cancelled' THEN 0
+		WHEN o.status = 'completed'
 			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) > 0
 			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) = 0
 			THEN 0
+		WHEN o.status IN ('keep','prepared')
+			AND (COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
+				COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id
+					AND s.fulfillment_status NOT IN ('cancelled','returned')),0)) = 0
+			THEN 0
 		ELSE o.subtotal+o.shipping_fee
 			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 			+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+	END,
+	CASE
+		WHEN o.status IN ('keep','prepared')
+			AND (COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
+				COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id
+					AND s.fulfillment_status NOT IN ('cancelled','returned')),0)) = 0
+			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0) > 0
+			THEN COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+		ELSE 0
 	END,
 	o.keep_until,o.keep_initial_until,COALESCE(o.keep_extended_at,0),o.keep_extension_count,o.fulfillment_at,
 	o.created_at,o.updated_at,o.revision,
@@ -54,7 +71,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
-		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.TotalAmount, &order.AmountPaid, &order.AmountRefunded, &order.OutstandingAmount, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
+		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.TotalAmount, &order.AmountPaid, &order.AmountRefunded, &order.OutstandingAmount, &order.RefundDue, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
 		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.SynergyQuantity, &order.HasUnknownPrice, &order.PreparedQuantity, &order.PhotoURL)
 	return order, err
 }

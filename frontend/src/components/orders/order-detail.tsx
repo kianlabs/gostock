@@ -49,6 +49,8 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
   const active = order.status === "keep" || order.status === "prepared";
+  const emptyActive = active && order.quantity === 0;
+  const refundDue = order.refund_due ?? (emptyActive ? Math.max(0, order.amount_paid - order.amount_refunded) : 0);
   const unpaid = order.payment_status !== "paid";
   const itemMutation = useOrderWrite();
   const { pending: pendingItems, done: doneItems } = splitPreparedItems(order.items);
@@ -95,8 +97,11 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       <div className="flex justify-between gap-2"><span>{order.has_unknown_price ? "Total sementara (harga Sinergi belum lengkap)" : "Total tagihan"}</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
       <div className="flex justify-between gap-2"><span>Sudah dibayar</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
       {order.amount_refunded > 0 && <div className="flex justify-between gap-2"><span>Total refund</span><span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span></div>}
-      {order.outstanding_amount > 0 && order.status !== "cancelled" && (
+      {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && (
         <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa tagihan</span><span className="tabular-nums">{formatRupiah(order.outstanding_amount)}</span></div>
+      )}
+      {emptyActive && refundDue > 0 && (
+        <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa kewajiban refund</span><span className="tabular-nums">{formatRupiah(refundDue)}</span></div>
       )}
       {active && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
       {active && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
@@ -178,17 +183,18 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       <Pair label="Subtotal" value={formatRupiah(order.subtotal)} />
       <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
       <div className="border-t pt-2 text-lg font-semibold"><Pair label="Total" value={formatRupiah(order.total_amount)} /></div>
-      {order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
+      {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
+      {emptyActive && refundDue > 0 && <Pair label="Sisa kewajiban refund" value={formatRupiah(refundDue)} />}
     </dl>
     <div className="grid gap-2">
-      {order.status !== "cancelled" && order.outstanding_amount > 0 && !order.has_unknown_price &&
+      {!emptyActive && order.status !== "cancelled" && order.outstanding_amount > 0 && !order.has_unknown_price &&
         <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>
           Catat pembayaran {formatRupiah(order.outstanding_amount)}
         </Button>}
       {order.status !== "cancelled" && order.amount_paid - order.amount_refunded > 0 &&
         <Button variant="secondary" className={actionClass} onClick={() => choose("refund")}>Refund sebagian / penuh</Button>}
-      {order.status === "keep" && <Button variant="secondary" className="h-12 rounded-full" onClick={() => choose("prepare")}>Tandai siap</Button>}
-      {order.status === "prepared" && (
+      {!emptyActive && order.status === "keep" && <Button variant="secondary" className="h-12 rounded-full" onClick={() => choose("prepare")}>Tandai siap</Button>}
+      {!emptyActive && order.status === "prepared" && (
         unpaid ? (
           <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
             Pesanan wajib lunas sebelum serah terima. Catat pembayaran terlebih dahulu.
@@ -252,7 +258,7 @@ function Pair({ label, value }: { label: string; value: string }) {
 
 function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], onSaved: () => void, isDirty: (order: OrderDetail) => boolean) {
   const [order, setOrder] = useState(latest);
-  const mutation = useOrderWrite(onSaved, isDirty(order));
+  const mutation = useOrderWrite(onSaved, isDirty(order), [], onSaved);
   const stale = !mutation.busy && !mutation.retryOnly && (mutation.conflict || !!retryLoad || order.revision !== latest.revision);
   function review() {
     setOrder(latest);

@@ -85,6 +85,9 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
       setRows((current) => current.map((row, index) => index === 0 && !row.store_id ? { ...row, store_id: store.id } : row));
       emitToast({ title: "Toko ditambahkan", detail: store.name });
     },
+    onRecoveredCommit: () => {
+      setNewStore("");
+    },
   });
 
   const synergyItems: SynergyInput[] = rows.map((row) => ({
@@ -140,7 +143,17 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
   const submit = useOrderWrite((id) => {
     emitToast({ title: existingOrderId ? "Barang Sinergi ditambahkan" : "Pesanan Sinergi dicatat", detail: `Pesanan #${id}` });
     setNavigateTo(id);
-  }, dirty, [synergyKey, partnerStoresKey, financeKey]);
+  }, dirty, [synergyKey, partnerStoresKey, financeKey], (orderId) => {
+    setCustomer(undefined);
+    setAddress("");
+    setShippingFee("0");
+    setFulfillmentDate("");
+    setNotes("");
+    setPaid(false);
+    setRows([emptyRow()]);
+    setPaymentRows([{ account_id: 1, amount: "", reference: "" }]);
+    if (orderId) setNavigateTo(orderId);
+  });
   const locked = submit.locked || addStore.locked;
   // Tab Sinergi dikunci induk selama kiriman/tambah toko belum pasti,
   // agar formulir ini tidak dilepas dan snapshot retry-nya hilang.

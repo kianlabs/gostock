@@ -63,6 +63,10 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
         detail: `${settlement.store_name} · bayar aktual ${formatRupiah(settlement.cash_paid)}`,
       });
     },
+    onRecoveredCommit: () => {
+      setRows([{ account_id: 1, amount: "", reference: "" }]);
+      setNote("");
+    },
   });
   const settleConflict = isInventoryConflict(settle.error);
   const hasDraft = note.trim() !== "" || rows.some((row) => row.amount.trim() !== "");
@@ -184,7 +188,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       )}
     </div>
     {data.items.map((item) => <SynergyItemCard key={item.id} item={item}
-      disabled={navigationLocked} onLockedChange={onLockedChange} />)}
+      disabled={navigationLocked} onLockedChange={onLockedChange} onDirtyChange={onDirtyChange} />)}
     {retryBlock}
     {data.items.length > 0 && <>
       {cashDue > 0

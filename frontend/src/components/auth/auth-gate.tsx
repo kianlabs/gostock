@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { AdminContext } from "./auth-context";
 import { LoginScreen, PINChange } from "./pin-flow";
 import { PINDots, PinFrame, PINResult } from "./pin-screen";
+import { sanitizePendingStorage } from "@/lib/uncertain-storage";
 
 type EndReason = "locked" | "logout" | "expired" | "changed";
 type GatePage = "app" | "unlocking" | "change" | "changed";
@@ -24,6 +25,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const clearPrivate = useCallback((reason: EndReason, broadcast = true) => {
     window.clearTimeout(unlockTimer.current);
     previousAuthenticated.current = false;
+    sanitizePendingStorage();
     void query.cancelQueries();
     query.removeQueries({ predicate: (entry) => entry.queryKey[0] !== authKey[0] });
     query.getMutationCache().clear();

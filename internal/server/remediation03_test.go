@@ -44,12 +44,12 @@ func TestOperationsStatusAndAuthGate(t *testing.T) {
 	requireInventoryStatus(t, f.json(http.MethodGet, "/api/operations/status?scope=bad!scope&key=k1", "", ""), http.StatusBadRequest)
 	requireInventoryStatus(t, f.json(http.MethodGet, "/api/operations/status?scope=finance:manual&key=", "", ""), http.StatusBadRequest)
 
-	// Belum ada -> not_found.
+	// Belum ada -> unresolved (bukan not_found terminal — EXT006-A).
 	before := decodeInventoryResponse[struct {
 		Status       string `json:"status"`
 		DBInstanceID string `json:"db_instance_id"`
 	}](t, f.json(http.MethodGet, "/api/operations/status?scope=finance:manual&key=op-rem03-1", "", ""))
-	if before.Status != "not_found" || len(before.DBInstanceID) != 32 {
+	if before.Status != "unresolved" || len(before.DBInstanceID) != 32 {
 		t.Fatalf("before status = %+v", before)
 	}
 
@@ -64,15 +64,15 @@ func TestOperationsStatusAndAuthGate(t *testing.T) {
 		t.Fatalf("after status = %+v, want committed with instance %s", after, before.DBInstanceID)
 	}
 
-	// Reset PIN mengubah revision/hash sehingga db_instance_id ikut berubah.
+	// Reset PIN pada database YANG SAMA tidak boleh mengubah db_instance_id (EXT006-C).
 	if err := auth.ConfigurePIN(t.Context(), f.db, dir, strings.NewReader("719352\n719352\n"), true); err != nil {
 		t.Fatal(err)
 	}
 	resetInst := decodeInventoryResponse[struct {
 		DBInstanceID string `json:"db_instance_id"`
 	}](t, f.json(http.MethodGet, "/api/operations/instance", "", ""))
-	if resetInst.DBInstanceID == before.DBInstanceID {
-		t.Fatalf("db_instance_id did not change after PIN reset: %s", resetInst.DBInstanceID)
+	if resetInst.DBInstanceID != before.DBInstanceID {
+		t.Fatalf("EXT006-C: db_instance_id changed after same-DB PIN reset: %s -> %s", before.DBInstanceID, resetInst.DBInstanceID)
 	}
 }
 

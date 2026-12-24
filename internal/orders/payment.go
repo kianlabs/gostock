@@ -38,7 +38,7 @@ func (o Order) isFullyRefundedClosed() bool {
 	return (o.Status == "cancelled" || o.Status == "completed") && o.AmountRefunded > 0 && o.netPaid() == 0
 }
 func (o Order) outstanding() int64 {
-	if o.isFullyRefundedClosed() {
+	if o.Status == "cancelled" || o.isFullyRefundedClosed() {
 		return 0
 	}
 	return o.totalAmount() - o.netPaid()

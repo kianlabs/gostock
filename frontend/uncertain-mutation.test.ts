@@ -13,8 +13,8 @@ import {
 } from "./src/lib/use-uncertain-mutation.ts";
 import {
   PENDING_MUTATIONS_KEY, hasBlockingPendingMutation, isPendingActive, listPendingMutations,
-  markPendingActive, markPendingUncertain, removePendingMutation, savePendingMutation,
-  updatePendingMutation, type StorageLike,
+  markPendingActive, markPendingUncertain, removePendingMutation, sanitizePendingStorage,
+  savePendingMutation, type StorageLike,
 } from "./src/lib/uncertain-storage.ts";
 
 function memoryStorage(): StorageLike & { data: Map<string, string> } {
@@ -192,28 +192,38 @@ test("penyimpanan transaksi belum pasti opaq, fail-safe, dan memblokir duplikasi
   markPendingUncertain("idem-settle-1", storage);
   assert.equal(listPendingMutations(storage)[0].uncertain, true);
 
-  // Format lama yang membawa payload pribadi harus disanitasi saat dibaca (EXT006-PRIV).
+  // Format lama yang membawa payload pribadi harus disanitasi langsung di
+  // byte localStorage (bukan hanya di objek memori — EXT006-PRIV).
   storage.setItem(PENDING_MUTATIONS_KEY, JSON.stringify([{
-    scope: "finance:manual",
+    scope: "order:create",
     label: "Pengeluaran rahasia Rp5000",
     key: "legacy-1",
     body: { note: "CATATAN-RAHASIA" },
     createdAt: 2000,
+  }, {
+    scope: "unknown:legacy:scope",
+    label: "Rahasia lain",
+    key: "legacy-unmapped",
+    body: { note: "RAHASIA-LAIN" },
+    createdAt: 2001,
   }]));
-  const sanitized = listPendingMutations(storage);
-  assert.equal(sanitized.length, 1);
+  const sanitized = sanitizePendingStorage(storage);
+  assert.equal(sanitized.length, 2);
   assert.equal(sanitized[0].opId, "legacy-1");
-  assert.equal(JSON.stringify(sanitized[0]).includes("CATATAN-RAHASIA"), false);
-  assert.equal(JSON.stringify(sanitized[0]).includes("Pengeluaran rahasia"), false);
-
-  // Setelah server mengonfirmasi not_found, kunci dapat dibuka.
-  updatePendingMutation("legacy-1", { verifiedNotFound: true, uncertain: false }, storage);
-  assert.equal(hasBlockingPendingMutation(storage), false);
+  assert.equal(sanitized[0].scope, "orders:create");
+  assert.equal(sanitized[0].legacyUnmapped, undefined);
+  assert.equal(sanitized[1].legacyUnmapped, true);
+  const persistedBytes = storage.getItem(PENDING_MUTATIONS_KEY) ?? "";
+  assert.equal(persistedBytes.includes("CATATAN-RAHASIA"), false);
+  assert.equal(persistedBytes.includes("RAHASIA-LAIN"), false);
+  assert.equal(persistedBytes.includes("Pengeluaran rahasia"), false);
+  assert.equal(persistedBytes.includes("body"), false);
 
   // Hapus dengan kunci lama yang tidak cocok tidak menghapus rekaman baru.
-  removePendingMutation("finance:manual", "kunci-lain", storage);
-  assert.equal(listPendingMutations(storage).length, 1);
-  removePendingMutation("finance:manual", "legacy-1", storage);
+  removePendingMutation("orders:create", "kunci-lain", undefined, storage);
+  assert.equal(listPendingMutations(storage).length, 2);
+  removePendingMutation("orders:create", "legacy-1", "committed", storage);
+  removePendingMutation("unknown:legacy:scope", "legacy-unmapped", "aborted", storage);
   assert.equal(listPendingMutations(storage).length, 0);
   assert.equal(storage.data.has(PENDING_MUTATIONS_KEY), false);
 
@@ -250,8 +260,13 @@ test("regresi Remediation 03: scope backend, banner tanpa dismiss manual, NEW09/
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const banner = read("./src/components/layout/pending-recovery-banner.tsx");
   assert.ok(banner.includes("Periksa status server"));
-  assert.ok(!banner.includes("Sudah dicek"));
-  assert.ok(banner.includes("fetchOperationStatus"));
+  assert.ok(banner.includes("reconcileOperation"));
+  assert.ok(!banner.includes("verifiedNotFound"));
+  assert.ok(read("./src/components/orders/order-detail.tsx").includes("Sisa kewajiban refund"));
+  assert.ok(read("./src/components/synergy/settlement-panel.tsx").includes("onDirtyChange={onDirtyChange}"));
+  assert.ok(read("./src/components/share/whatsapp-share-screen.tsx").includes("item.productName"));
+  assert.ok(read("./src/components/share/whatsapp-share-screen.tsx").includes("item.motifName"));
+  assert.ok(read("./src/components/auth/auth-gate.tsx").includes("sanitizePendingStorage()"));
 
   // Semua scope frontend cocok dengan inventory_requests backend.
   assert.ok(read("./src/components/orders/use-order-write.ts").includes('"orders:create"'));
@@ -280,7 +295,7 @@ test("AppLayout memasang banner pemulihan dan semua jalur idempoten dipersistens
     "./src/components/orders/use-order-write.ts",
   ]) {
     const source = read(path);
-    assert.ok(source.includes("persist:") || source.includes("savePendingMutation("), path);
+    assert.ok(source.includes("persist:") || source.includes("reservePendingMutation("), path);
   }
 });
 

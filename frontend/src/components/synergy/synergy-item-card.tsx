@@ -55,6 +55,9 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
       setPanel(undefined);
       emitToast({ title: "Barang Sinergi diperbarui", detail: `${item.store_name} · ${item.item_name}` });
     },
+    onRecoveredCommit: () => {
+      setPanel(undefined);
+    },
   });
   useDraftGuard(mutation.locked, UNCERTAIN_MESSAGE);
   // Laporkan kunci kartu ini saja; prop disabled adalah kunci gabungan

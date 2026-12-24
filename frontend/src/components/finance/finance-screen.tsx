@@ -78,6 +78,10 @@ export function FinanceScreen() {
       setManualNote("");
       emitToast({ title: "Pengeluaran manual tercatat" });
     },
+    onRecoveredCommit: () => {
+      setManualAmount("");
+      setManualNote("");
+    },
   });
 
   const [correcting, setCorrecting] = useState<FinanceEntry>();
@@ -94,6 +98,10 @@ export function FinanceScreen() {
       setCorrecting(undefined);
       setCorrectionReason("");
       emitToast({ title: "Koreksi tercatat", detail: "Catatan lama tetap tersimpan sebagai histori." });
+    },
+    onRecoveredCommit: () => {
+      setCorrecting(undefined);
+      setCorrectionReason("");
     },
   });
   const locked = addManual.locked || correct.locked;

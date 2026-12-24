@@ -56,7 +56,16 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       href: `#/pesanan/${id}`,
     });
     window.location.hash = `/pesanan/${id}`;
-  }, hasDraft);
+  }, hasDraft, [], (orderId) => {
+    // Receipt confirmed by the server; discard the original draft and return
+    // to the current order or list, rather than creating the same order again.
+    setSelection({});
+    setReview(undefined);
+    setDraft(initialOrderForm);
+    setSubmitError(undefined);
+    const target = orderId ?? existing;
+    window.location.hash = target ? `/pesanan/${target}` : "/pesanan";
+  });
   const products = catalog.data ?? [];
   const lines = selectedLines(products, selection);
   const items = lines.map(({ variant, quantity }) => ({
@@ -80,7 +89,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const { day, now } = useWibClock();
   const formError = existing ? undefined : orderFormError(draft, now);
   const input = buildOrderInput(draft, items, now);
-  const locked = mutation.busy || mutation.retryOnly;
+  const locked = mutation.locked;
   const canSave = existing ? true : !!input;
   const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
   const reviewRequired = stale && !locked;

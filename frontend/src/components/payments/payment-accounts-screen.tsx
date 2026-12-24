@@ -108,6 +108,9 @@ function AccountSheet({ account, onClose, onSaved }: {
       emitToast({ title: account ? "Penerima diperbarui" : "Penerima ditambahkan", detail: saved.label });
       await onSaved();
     },
+    onRecoveredCommit: async () => {
+      await onSaved();
+    },
   });
   useDraftGuard(save.locked, UNCERTAIN_MESSAGE);
   const invalid = !label.trim() || label.trim().length > 80;

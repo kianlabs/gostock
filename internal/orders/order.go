@@ -79,8 +79,10 @@ type Order struct {
 	AmountPaid        int64  `json:"amount_paid"`
 	AmountRefunded    int64  `json:"amount_refunded"`
 	OutstandingAmount int64  `json:"outstanding_amount"`
-	Quantity          int64  `json:"quantity"`
-	SynergyQuantity   int64  `json:"synergy_quantity"`
+	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang (NEW03-FIN01).
+	RefundDue       int64 `json:"refund_due,omitempty"`
+	Quantity        int64 `json:"quantity"`
+	SynergyQuantity int64 `json:"synergy_quantity"`
 	// Harga share belum lengkap: total yang tampil belum final.
 	HasUnknownPrice bool `json:"has_unknown_price"`
 	// PreparedQuantity total pcs yang sudah disiapkan dari semua barang.

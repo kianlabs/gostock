@@ -56,6 +56,7 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "s
   amount_paid: number;
   amount_refunded: number;
   outstanding_amount: number;
+  refund_due?: number;
   quantity: number;
   synergy_quantity: number;
   has_unknown_price: boolean;

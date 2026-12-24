@@ -249,6 +249,13 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		var notification *notifications.Event
 		switch action.Action {
 		case "pay":
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tanpa barang aktif tidak dapat menerima pembayaran baru.")
+			}
 			if err := requireKnownSynergyPrice(ctx, tx, id); err != nil {
 				return err
 			}
@@ -311,6 +318,17 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			}
 			order.AmountRefunded += sum
 			eventDetail = fmt.Sprintf("%s · %s", detail, strings.TrimSpace(action.RefundReason))
+			if order.Status == "keep" || order.Status == "prepared" {
+				activeItems, err := countActiveOrderItems(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				if activeItems == 0 && order.netPaid() == 0 {
+					// NEW03-FIN01: seluruh barang batal & seluruh dana kembali ->
+					// parent otomatis ditutup sebagai cancelled tanpa aksi manual.
+					order.Status = "cancelled"
+				}
+			}
 		case "prepare":
 			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
@@ -344,6 +362,13 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		case "complete":
 			if order.Status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
+			}
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tanpa barang aktif tidak dapat diserahkan.")
 			}
 			if order.outstanding() > 0 {
 				return orderConflict(fmt.Sprintf("Sisa tagihan Rp%d. Catat pembayaran hingga lunas sebelum serah terima.", order.outstanding()))
@@ -563,9 +588,21 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				order.AmountRefunded += refundSum
 				eventDetail += " · Refund " + detail
 			}
-			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
 			if err != nil {
 				return err
+			}
+			if activeItems == 0 {
+				if order.netPaid() == 0 {
+					order.Status = "cancelled"
+				} else {
+					order.Status = "keep"
+				}
+			} else {
+				order.Status, err = refreshPreparedStatus(ctx, tx, id)
+				if err != nil {
+					return err
+				}
 			}
 			notification = &notifications.Event{
 				Type: notifications.OrderItemsReduced, Items: []notifications.ItemDelta{reduced},
