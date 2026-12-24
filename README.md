@@ -184,7 +184,8 @@ ledger pembayaran lama apa adanya, termasuk rekening tidak diketahui;
 histori yang tidak diketahui tidak dikarang.
 
 Skema 011 menambahkan master penerima pembayaran `payment_accounts`
-(kas tunai; BRI, Mandiri, dan BCA atas nama Dendy Tri Hartanto; rekening
+(kas tunai; slot rekening bank BRI, Mandiri, dan BCA tanpa identitas pemilik
+hardcoded — nama pemilik diisi manual oleh admin bila diperlukan; rekening
 tidak diketahui khusus histori; rekening Mamah ditambahkan manual tanpa
 menebak bank/detail) dan ledger append-only `order_payments`. Tidak ada
 nomor rekening, saldo, atau API bank. Pembayaran lama tunai dicatat ke kas,
@@ -230,23 +231,20 @@ Skema 007 menyimpan urutan nomor motif per model di
 `product_motif_sequences`. Kolom `motifs.motif_number` boleh kosong untuk
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
-Sebelum upgrade dari 007, hentikan penulisan, buat dan verifikasi snapshot,
-serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
-frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
-motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
-objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–013). Objek tambahan atau definisi SQL manual yang berbeda dapat
-ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
-pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
-tertunda; pada skema 009, verifier juga memeriksa batas
-`prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
-batas Pending satu kali; pada skema 011, verifier memeriksa ledger
-pembayaran tidak melebihi total pesanan aktif/selesai; pada skema 012,
-verifier memeriksa kredit tidak negatif, settlement seimbang, potongan
-tidak melebihi share, dan sumber Buku Kas tidak dobel.
-Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
-gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
-transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
+Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
+migrasi resmi sesuai versi snapshot (001–013). Objek tambahan atau definisi SQL
+manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
+memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
+berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
+batas `prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
+batas Pending satu kali; pada skema 011, verifier memeriksa ledger pembayaran
+tidak melebihi total pesanan aktif/selesai; pada skema 012 ke atas, verifier
+memeriksa kredit tidak negatif, settlement seimbang, potongan tidak melebihi
+share, dan rekonsiliasi satu-ke-satu Buku Kas dengan ledger sumber. Prosedur
+upgrade dan rollback resmi dari production skema **009** ke **013** ada di
+bagian **Runbook upgrade dan rollback (009 ke 013)** di bawah (binary lama
+menolak database berskema lebih baru, jadi rollback wajib memakai pasangan
+binary + frontend + snapshot yang cocok).
 
 Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
 Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.

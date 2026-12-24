@@ -32,9 +32,13 @@ func TestPaymentAccountsSeedAddMamahAndDeactivate(t *testing.T) {
 	for _, account := range list.Accounts {
 		labels[account.Label] = account
 	}
-	for _, want := range []string{"Kas tunai", "BRI · Dendy Tri Hartanto", "Mandiri · Dendy Tri Hartanto", "BCA · Dendy Tri Hartanto", "Rekening tidak diketahui"} {
-		if _, ok := labels[want]; !ok {
+	for _, want := range []string{"Kas tunai", "BRI", "Mandiri", "BCA", "Rekening tidak diketahui"} {
+		account, ok := labels[want]
+		if !ok {
 			t.Fatalf("seed %q missing: %+v", want, list.Accounts)
+		}
+		if account.HolderName != "" {
+			t.Fatalf("seed %q must not hardcode holder_name: %+v", want, account)
 		}
 	}
 	if labels["Rekening tidak diketahui"].Active {

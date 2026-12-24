@@ -15,9 +15,9 @@ CREATE UNIQUE INDEX idx_payment_accounts_label ON payment_accounts(lower(label))
 
 INSERT INTO payment_accounts(id,label,bank_name,holder_name,kind,active,is_system) VALUES
     (1,'Kas tunai','','','cash',1,1),
-    (2,'BRI · Dendy Tri Hartanto','BRI','Dendy Tri Hartanto','bank',1,0),
-    (3,'Mandiri · Dendy Tri Hartanto','Mandiri','Dendy Tri Hartanto','bank',1,0),
-    (4,'BCA · Dendy Tri Hartanto','BCA','Dendy Tri Hartanto','bank',1,0),
+    (2,'BRI','BRI','','bank',1,0),
+    (3,'Mandiri','Mandiri','','bank',1,0),
+    (4,'BCA','BCA','','bank',1,0),
     (5,'Rekening tidak diketahui','','','unknown',0,1);
 
 -- Ledger append-only: koreksi selalu baris baru, baris lama tidak diubah.
