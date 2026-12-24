@@ -153,7 +153,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
     <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
     <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
-      {[["", "Tanpa batal"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"]].map(([value, label]) =>
+      {[["", "Tanpa batal"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"], ["cancelled", "Batal"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
           className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
       <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>

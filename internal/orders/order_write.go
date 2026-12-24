@@ -399,8 +399,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET
-				physical_status=CASE WHEN physical_status IN ('set_aside','picked_up')
-					THEN 'awaiting_return_pickup' ELSE physical_status END,
+				physical_status=CASE
+					WHEN physical_status='set_aside' THEN 'awaiting_return_pickup'
+					WHEN physical_status='picked_up' THEN 'picked_up_for_return'
+					ELSE physical_status END,
 				fulfillment_status='cancelled',cancelled_at=?,updated_at=?
 				WHERE order_id=? AND fulfillment_status IN ('keep','reserved','picked_up')`,
 				now.Unix(), now.Unix(), id); err != nil {

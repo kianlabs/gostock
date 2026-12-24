@@ -64,7 +64,8 @@ const eligibleWhere = `s.store_id=? AND s.fulfillment_status='delivered'
 func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store, error) {
 	query := `SELECT st.id,st.name,st.archived_at IS NOT NULL,st.created_at,st.updated_at,
 		(SELECT COUNT(*) FROM synergy_items s WHERE s.store_id=st.id
-			AND s.fulfillment_status IN ('keep','reserved','picked_up','return_pending')),
+			AND (s.fulfillment_status IN ('keep','reserved','picked_up','return_pending')
+				OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return'))),
 		(SELECT COUNT(*) FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE ` +
 		strings.Replace(eligibleWhere, "s.store_id=?", "s.store_id=st.id", 1) + `),
 		COALESCE((SELECT SUM((s.share_price-s.deduction_per_pcs)*s.quantity)
@@ -206,7 +207,8 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, cursor
 	var args []any
 	switch view {
 	case "active":
-		tests = append(tests, "s.fulfillment_status IN ('keep','reserved','picked_up','return_pending')")
+		// Kewajiban ambil/retur fisik dari barang batal tetap terlihat sampai kembali ke toko.
+		tests = append(tests, "(s.fulfillment_status IN ('keep','reserved','picked_up','return_pending') OR s.physical_status IN ('awaiting_return_pickup','picked_up_for_return'))")
 	case "pickup":
 		// Checklist ambil: disisihkan toko, plus batal yang tetap harus diambil.
 		tests = append(tests, "(s.fulfillment_status='reserved' OR s.physical_status='awaiting_return_pickup')")
@@ -363,7 +365,7 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 	}
 	paymentStatus := "unpaid"
 	switch {
-	case status == "cancelled" && refunded > 0 && paid-refunded == 0:
+	case (status == "cancelled" || status == "completed") && refunded > 0 && paid-refunded == 0:
 		paymentStatus = "refunded"
 	case subtotal+shippingFee > 0 && paid-refunded >= subtotal+shippingFee:
 		paymentStatus = "paid"
@@ -523,9 +525,12 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 				return conflict("Tidak ada kelebihan bayar untuk direfund.")
 			}
 			physical := state.PhysicalStatus
-			if physical == "set_aside" || physical == "picked_up" {
-				// Batal setelah disisihkan tetap diambil lalu dikembalikan.
+			if physical == "set_aside" {
+				// Batal setelah disisihkan di toko tetap diambil lalu dikembalikan.
 				physical = "awaiting_return_pickup"
+			} else if physical == "picked_up" {
+				// Barang sudah diambil dari toko: langsung masuk antrean pengembalian.
+				physical = "picked_up_for_return"
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET fulfillment_status='cancelled',
 				physical_status=?,cancelled_at=?,updated_at=? WHERE id=?`, physical, now.Unix(), now.Unix(), id); err != nil {

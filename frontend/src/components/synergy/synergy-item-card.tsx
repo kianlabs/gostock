@@ -41,6 +41,13 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const mutation = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: SynergyItemAction; key: string }) =>
       synergyItemAction(item.id, payload, key),
+    persist: ({ payload }) => ({
+      scope: `synergy:item:${item.id}:${payload.action}`,
+      label: `Aksi barang Sinergi ${item.item_name} (${payload.action})`,
+      path: `/api/synergy/items/${item.id}/actions`,
+      method: "POST",
+      body: payload,
+    }),
     invalidate: [synergyKey, ordersKey, ["partner-stores"], ["finance"]],
     onSuccess: () => {
       setPanel(undefined);
@@ -163,8 +170,11 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
         <input className={fieldClass} disabled={busy} maxLength={300} value={reason}
           onChange={(event) => setReason(event.currentTarget.value)} />
       </Field>
-      {(item.physical_status === "set_aside" || item.physical_status === "picked_up") && (
+      {item.physical_status === "set_aside" && (
         <p className="text-sm text-keep">Barang sudah disisihkan: tetap diambil lalu dikembalikan ke toko asal.</p>
+      )}
+      {item.physical_status === "picked_up" && (
+        <p className="text-sm text-keep">Barang sudah diambil: kembalikan ke toko asal.</p>
       )}
       {item.payment_status === "paid" && refundTarget > 0 && <>
         <p className="text-sm">Kelebihan bayar pelanggan direfund pada transaksi yang sama.
