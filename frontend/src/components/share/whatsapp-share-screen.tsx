@@ -39,7 +39,7 @@ export function WhatsAppShareScreen() {
     ? candidates.filter((item) => `${item.productName} ${item.motifName}`.toLowerCase().includes(query))
     : candidates;
   const modelGroups = useMemo(() => {
-    const map = new Map<number, { productId: number; productName: string; cover?: string; ready: number; items: ShareCandidate[] }>();
+    const map = new Map<number, { productId: number; productName: string; cover: string; ready: number; items: ShareCandidate[] }>();
     for (const item of visible) {
       const existing = map.get(item.productId);
       if (existing) {
