@@ -1,4 +1,4 @@
-import { apiRequest } from "./inventory.ts";
+import { apiRequest, generateRequestKey } from "./inventory.ts";
 
 export interface PaymentAccount {
   id: number;
@@ -38,10 +38,10 @@ export function fetchPaymentAccounts(activeOnly = false, signal?: AbortSignal) {
     `/api/payment-accounts${activeOnly ? "?active=1" : ""}`, { signal }, 15_000);
 }
 
-export function createPaymentAccount(input: { label: string; bank_name: string; holder_name: string; kind: "bank" | "cash" }) {
+export function createPaymentAccount(input: { label: string; bank_name: string; holder_name: string; kind: "bank" | "cash" }, key = generateRequestKey()) {
   return apiRequest<PaymentAccount>("/api/payment-accounts", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(input),
   });
 }

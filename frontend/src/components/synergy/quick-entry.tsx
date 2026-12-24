@@ -1,20 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Customer } from "@/api/customers";
-import { generateRequestKey } from "@/api/inventory";
-import { fetchOrder, orderWrite, ordersKey, type Delivery, type OrderInput } from "@/api/orders";
+import { fetchOrder, ordersKey, type Delivery, type OrderInput } from "@/api/orders";
+import { financeKey } from "@/api/finance";
 import {
   createPartnerStore, fetchPartnerStores, partnerStoresKey, synergyKey, synergyTotals, type SynergyInput,
 } from "@/api/synergy";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CustomerPicker } from "@/components/customers/customer-picker";
-import { Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
+import { Field, fieldClass } from "@/components/layout/mvp-ui";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { parseRupiahAmount, paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
-import { useDraftGuard } from "@/lib/use-draft-guard";
+import { useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
+import { useOrderWrite } from "@/components/orders/use-order-write";
 
 interface Row {
   store_id: number;
@@ -37,7 +39,6 @@ function rowAmount(raw: string): number | undefined {
 }
 
 export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
-  const queryClient = useQueryClient();
   const stores = useQuery({
     queryKey: [...partnerStoresKey, "active"],
     queryFn: ({ signal }) => fetchPartnerStores(false, signal),
@@ -57,17 +58,16 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
   const [newStore, setNewStore] = useState("");
   const [paymentRows, setPaymentRows] = useState<PaymentEntryDraft[]>([{ account_id: 1, amount: "", reference: "" }]);
-  const [key, setKey] = useState(generateRequestKey);
   const [navigateTo, setNavigateTo] = useState<number>();
   useEffect(() => {
     if (navigateTo) window.location.hash = `/pesanan/${navigateTo}`;
   }, [navigateTo]);
 
-  const addStore = useMutation({
-    mutationFn: () => createPartnerStore(newStore.trim()),
-    onSuccess: async (store) => {
+  const addStore = useUncertainMutation({
+    mutationFn: ({ payload, key }: { payload: { name: string }; key: string }) => createPartnerStore(payload.name, key),
+    invalidate: [partnerStoresKey],
+    onSuccess: (store) => {
       setNewStore("");
-      await queryClient.invalidateQueries({ queryKey: partnerStoresKey });
       setRows((current) => current.map((row, index) => index === 0 && !row.store_id ? { ...row, store_id: store.id } : row));
       emitToast({ title: "Toko ditambahkan", detail: store.name });
     },
@@ -93,7 +93,8 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
     ? "Periksa toko asal, nama barang, pcs, harga share, dan potongan tiap baris."
     : undefined;
   const paymentError = paid && !existingOrderId ? paymentDraftError(paymentRows, total) : undefined;
-  const formError = rowError
+  const formError = (existingOrderId && !existing.data ? "Pesanan asal belum termuat." : undefined)
+    ?? rowError
     ?? (!existingOrderId && !customer ? "Pilih pelanggan dulu." : undefined)
     ?? (!existingOrderId && channel !== "btc" && !address.trim() ? "Alamat penerimaan wajib diisi." : undefined)
     ?? (paid && unknownPrice ? "Harga share wajib dilengkapi sebelum pembayaran." : undefined)
@@ -102,46 +103,42 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
   const dirty = !!customer || address.trim() !== "" || notes.trim() !== "" || newStore.trim() !== ""
     || rows.some((row) => row.store_id !== 0 || row.item_name.trim() !== "" || row.variant_label.trim() !== ""
       || row.share_price.trim() !== "");
-  const releaseDraft = useDraftGuard(dirty);
-  const submit = useMutation({
-    mutationFn: async () => {
-      if (existingOrderId) {
-        const order = existing.data ?? await fetchOrder(existingOrderId);
-        return orderWrite(`/api/orders/${existingOrderId}/actions`, {
-          action: "add_items", items: [], synergy_items: synergyItems,
-          expected_revision: order.revision,
-          confirmed_total: unknownPrice ? undefined : order.total_amount + subtotal,
-        }, key);
-      }
-      const input: OrderInput = {
-        customer_id: customer!.id, owner, channel,
-        delivery_address: channel === "btc" ? "" : address.trim(),
-        shipping_fee: fee, notes: notes.trim(),
-        payment_status: paid ? "paid" : "unpaid",
-        payment_method: "transfer",
-        payments: paid ? toPaymentEntries(paymentRows) : undefined,
-        confirmed_total: paid ? total : undefined,
-        items: [], synergy_items: synergyItems,
-      };
-      return orderWrite("/api/orders", input, key);
-    },
-    onSuccess: async (receipt) => {
-      releaseDraft();
-      setKey(generateRequestKey());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: synergyKey }),
-        queryClient.invalidateQueries({ queryKey: ordersKey }),
-        queryClient.invalidateQueries({ queryKey: partnerStoresKey }),
-      ]);
-      emitToast({ title: existingOrderId ? "Barang Sinergi ditambahkan" : "Pesanan Sinergi dicatat", detail: `Pesanan #${receipt.id}` });
-      setNavigateTo(receipt.id);
-    },
-  });
+  // Entry cepat memakai jalur tulis pesanan yang sama (snapshot+retry),
+  // plus invalidasi Sinergi/Kas karena pembayaran ikut tercatat di sana.
+  const submit = useOrderWrite((id) => {
+    emitToast({ title: existingOrderId ? "Barang Sinergi ditambahkan" : "Pesanan Sinergi dicatat", detail: `Pesanan #${id}` });
+    setNavigateTo(id);
+  }, dirty, [synergyKey, partnerStoresKey, financeKey]);
+  const locked = submit.locked || addStore.locked;
+
+  function sendOrder() {
+    if (existingOrderId) {
+      if (!existing.data) return;
+      submit.send(`/api/orders/${existingOrderId}/actions`, {
+        action: "add_items", items: [], synergy_items: synergyItems,
+        expected_revision: existing.data.revision,
+        confirmed_total: unknownPrice ? undefined : existing.data.total_amount + subtotal,
+      });
+      return;
+    }
+    const input: OrderInput = {
+      customer_id: customer!.id, owner, channel,
+      delivery_address: channel === "btc" ? "" : address.trim(),
+      shipping_fee: fee, notes: notes.trim(),
+      payment_status: paid ? "paid" : "unpaid",
+      payment_method: "transfer",
+      payments: paid ? toPaymentEntries(paymentRows) : undefined,
+      confirmed_total: paid ? total : undefined,
+      items: [], synergy_items: synergyItems,
+    };
+    submit.send("/api/orders", input);
+  }
 
   const updateRow = (index: number, patch: Partial<Row>) =>
     setRows((current) => current.map((row, i) => i === index ? { ...row, ...patch } : row));
 
   return <div className="grid gap-4">
+    <fieldset disabled={locked} className="contents">
     <p className="text-sm text-muted-foreground">
       Catat barang toko lain tanpa katalog permanen dan tanpa mengurangi stok sendiri.
       Foto tidak wajib. Harga dan potongan boleh dilengkapi belakangan.
@@ -187,10 +184,9 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
           onChange={(event) => setNewStore(event.currentTarget.value)} />
       </Field>
       <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
-        disabled={!newStore.trim() || addStore.isPending} onClick={() => addStore.mutate()}>
+        disabled={!newStore.trim() || locked} onClick={() => addStore.send({ name: newStore.trim() })}>
         Tambah toko
       </Button>
-      <Feedback error={addStore.error} pending={addStore.isPending} />
     </div>
 
     {rows.map((row, index) => <fieldset key={index} className="grid gap-2 rounded-motif bg-card p-3">
@@ -263,9 +259,13 @@ export function QuickEntry({ existingOrderId }: { existingOrderId?: number }) {
       <p className="text-xs text-muted-foreground">Batas Keep otomatis pukul 15.00 WIB, Pending satu kali bila perlu.</p>
     </div>
     {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
-    <Feedback error={submit.error} pending={submit.isPending} />
+    </fieldset>
+    <UncertainFeedback error={addStore.error} busy={addStore.busy}
+      retryOnly={addStore.retryOnly} onRetry={addStore.retry} />
+    <UncertainFeedback error={submit.error} busy={submit.busy}
+      retryOnly={submit.retryOnly} onRetry={submit.retry} />
     <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
-      disabled={!!formError || submit.isPending} onClick={() => submit.mutate()}>
+      disabled={!!formError || locked} onClick={sendOrder}>
       {existingOrderId ? "Tambahkan ke pesanan" : "Catat pesanan Sinergi"}
     </Button>
   </div>;

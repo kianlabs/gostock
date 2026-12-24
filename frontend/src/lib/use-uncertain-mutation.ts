@@ -1,0 +1,90 @@
+import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useRef } from "react";
+import { generateRequestKey, isUncertainMutationError } from "../api/inventory.ts";
+
+export const UNCERTAIN_MESSAGE =
+  "Hasil belum terkonfirmasi. Jangan ubah isian atau mencatat ulang; tekan Coba lagi agar permintaan yang sama dikirim ulang.";
+
+export interface UncertainRequest<TPayload> {
+  payload: TPayload;
+  key: string;
+}
+
+// Mesin keadaan murni agar aturan retry bisa diuji tanpa layar:
+// pending/retryOnly mengunci kiriman baru, error tegas membuang snapshot
+// (kiriman berikut berkunci baru), sukses membuang snapshot.
+export type UncertainPhase = "idle" | "pending" | "retryOnly" | "failed";
+export interface UncertainState<TPayload> {
+  phase: UncertainPhase;
+  request?: UncertainRequest<TPayload>;
+}
+
+export function uncertainSend<TPayload>(
+  state: UncertainState<TPayload>, payload: TPayload, key: string,
+): UncertainState<TPayload> {
+  if (state.phase === "pending" || state.phase === "retryOnly") return state;
+  return { phase: "pending", request: { payload, key } };
+}
+
+export function uncertainRetry<TPayload>(state: UncertainState<TPayload>): UncertainState<TPayload> {
+  if (state.phase !== "retryOnly" || !state.request) return state;
+  return { phase: "pending", request: state.request };
+}
+
+export function uncertainSettle<TPayload>(
+  state: UncertainState<TPayload>, error?: unknown,
+): UncertainState<TPayload> {
+  if (!error) return { phase: "idle" };
+  if (isUncertainMutationError(error)) return { phase: "retryOnly", request: state.request };
+  return { phase: "failed" };
+}
+
+// Mutasi berkunci idempotensi dengan snapshot payload+kunci asli.
+// Timeout/putus bukan bukti gagal: hanya retry payload yang sama yang aman.
+export function useUncertainMutation<TPayload, TResult>(options: {
+  mutationFn: (request: UncertainRequest<TPayload>) => Promise<TResult>;
+  onSuccess?: (result: TResult, payload: TPayload) => void | Promise<void>;
+  invalidate?: QueryKey[];
+}) {
+  const sending = useRef(false);
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: options.mutationFn,
+    retry: false,
+    networkMode: "always",
+    onSuccess: async (result, request) => {
+      if (options.invalidate?.length) {
+        await Promise.all(options.invalidate.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey })));
+      }
+      await options.onSuccess?.(result, request.payload);
+    },
+    onSettled: () => { sending.current = false; },
+  });
+  const retryOnly = isUncertainMutationError(mutation.error);
+  const busy = mutation.isPending;
+  function submit(request: UncertainRequest<TPayload>) {
+    if (sending.current) return;
+    sending.current = true;
+    mutation.mutate(request);
+  }
+  return {
+    send(payload: TPayload) {
+      if (retryOnly) return;
+      submit({ payload, key: generateRequestKey() });
+    },
+    retry() {
+      if (retryOnly && mutation.variables) submit(mutation.variables);
+    },
+    busy,
+    retryOnly,
+    // Input dan aksi lain dikunci selama hasil belum pasti.
+    locked: busy || retryOnly,
+    error: mutation.error,
+    reset() {
+      if (!retryOnly) mutation.reset();
+    },
+  };
+}
+
+export type UncertainMutation<TPayload, TResult> = ReturnType<typeof useUncertainMutation<TPayload, TResult>>;

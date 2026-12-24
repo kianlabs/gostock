@@ -9,12 +9,14 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 
 type Request = { path: string; body: OrderInput | OrderAction; key: string };
 
-export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) {
+export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
+  extraInvalidate: readonly (readonly unknown[])[] = []) {
   const sending = useRef(false);
   const query = useQueryClient();
   function refresh() {
-    return Promise.all([ordersKey, productsQueryKey, dashboardKey, ["stock-history"], [...customerKey, "list"]]
-      .map((queryKey) => query.invalidateQueries({ queryKey })));
+    return Promise.all([ordersKey, productsQueryKey, dashboardKey, ["stock-history"], [...customerKey, "list"],
+      ...extraInvalidate]
+      .map((queryKey) => query.invalidateQueries({ queryKey: queryKey as never })));
   }
 
   const mutation = useMutation({
@@ -52,5 +54,5 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false) 
     // Request sebelumnya mungkin sudah berhasil. Gunakan payload retry asli.
     if (retryOnly && variables) submit(variables);
   }
-  return { send, retry, busy: mutation.isPending, error, retryOnly, conflict: isInventoryConflict(error), reset: () => { if (!retryOnly) mutation.reset(); }, confirmDiscard: releaseDraft.confirmDiscard };
+  return { send, retry, busy: mutation.isPending, locked: uncertain, error, retryOnly, conflict: isInventoryConflict(error), reset: () => { if (!retryOnly) mutation.reset(); }, confirmDiscard: releaseDraft.confirmDiscard };
 }

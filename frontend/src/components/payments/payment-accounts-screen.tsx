@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import {
@@ -11,6 +11,9 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 
 export function PaymentAccountsScreen() {
   const queryClient = useQueryClient();
@@ -21,13 +24,15 @@ export function PaymentAccountsScreen() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<PaymentAccount>();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: paymentAccountsKey });
-  const toggle = useMutation({
-    mutationFn: (account: PaymentAccount) => updatePaymentAccount(account.id, { active: !account.active }),
-    onSuccess: async (account) => {
-      await invalidate();
+  const toggle = useUncertainMutation({
+    mutationFn: ({ payload }: { payload: { id: number; active: boolean }; key: string }) =>
+      updatePaymentAccount(payload.id, { active: payload.active }),
+    invalidate: [paymentAccountsKey],
+    onSuccess: (account) => {
       emitToast({ title: account.active ? "Penerima diaktifkan" : "Penerima dinonaktifkan", detail: account.label });
     },
   });
+  useDraftGuard(toggle.locked, UNCERTAIN_MESSAGE);
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title="Rekening pembayaran" back="#/pesanan"
       subtitle="Kas dan rekening penerima, tanpa nomor rekening"
@@ -55,10 +60,10 @@ export function PaymentAccountsScreen() {
               </div>
               {account.kind !== "unknown" && (
                 <div className="flex gap-1">
-                  <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs" onClick={() => setEditing(account)}>Edit</Button>
+                  <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs" disabled={toggle.locked} onClick={() => setEditing(account)}>Edit</Button>
                   {!account.is_system && (
                     <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
-                      disabled={toggle.isPending} onClick={() => toggle.mutate(account)}>
+                      disabled={toggle.locked} onClick={() => toggle.send({ id: account.id, active: !account.active })}>
                       {account.active ? "Nonaktifkan" : "Aktifkan"}
                     </Button>
                   )}
@@ -68,7 +73,10 @@ export function PaymentAccountsScreen() {
           </li>
         ))}
       </ul>}
-    {toggle.isError && <p role="alert" className="mt-3 text-sm text-destructive">{toggle.error.message}</p>}
+    <div className="mt-3">
+      <UncertainFeedback error={toggle.error} busy={toggle.busy}
+        retryOnly={toggle.retryOnly} onRetry={toggle.retry} />
+    </div>
     {(adding || editing) && (
       <AccountSheet account={editing} onClose={() => { setAdding(false); setEditing(undefined); }}
         onSaved={async () => { await invalidate(); setAdding(false); setEditing(undefined); }} />
@@ -85,42 +93,48 @@ function AccountSheet({ account, onClose, onSaved }: {
   const [bank, setBank] = useState(account?.bank_name ?? "");
   const [holder, setHolder] = useState(account?.holder_name ?? "");
   const [kind, setKind] = useState<"bank" | "cash">(account?.kind === "cash" ? "cash" : "bank");
-  const save = useMutation({
-    mutationFn: () => account
-      ? updatePaymentAccount(account.id, { label, bank_name: bank, holder_name: holder, kind })
-      : createPaymentAccount({ label, bank_name: bank, holder_name: holder, kind }),
+  const save = useUncertainMutation({
+    mutationFn: ({ payload, key }: {
+      payload: { label: string; bank_name: string; holder_name: string; kind: "bank" | "cash" };
+      key: string;
+    }) => account
+      ? updatePaymentAccount(account.id, payload)
+      : createPaymentAccount(payload, key),
     onSuccess: async (saved) => {
       emitToast({ title: account ? "Penerima diperbarui" : "Penerima ditambahkan", detail: saved.label });
       await onSaved();
     },
   });
+  useDraftGuard(save.locked, UNCERTAIN_MESSAGE);
   const invalid = !label.trim() || label.trim().length > 80;
-  return <InventorySheet title={account ? "Edit penerima" : "Tambah penerima"} onClose={onClose}>
+  return <InventorySheet title={account ? "Edit penerima" : "Tambah penerima"} onClose={onClose} dismissible={!save.locked}>
     <div className="mt-3 grid gap-3">
       <Field label="Nama penerima">
-        <input className={fieldClass} maxLength={80} value={label} placeholder="Contoh: Rekening Mamah"
+        <input className={fieldClass} disabled={save.locked} maxLength={80} value={label} placeholder="Contoh: Rekening Mamah"
           onChange={(e) => setLabel(e.currentTarget.value)} />
       </Field>
       <Field label="Jenis">
-        <select className={fieldClass} value={kind} disabled={!!account} onChange={(e) => setKind(e.currentTarget.value as "bank" | "cash")}>
+        <select className={fieldClass} value={kind} disabled={!!account || save.locked} onChange={(e) => setKind(e.currentTarget.value as "bank" | "cash")}>
           <option value="bank">Rekening bank</option>
           <option value="cash">Kas tunai</option>
         </select>
       </Field>
       {kind === "bank" && <>
         <Field label="Bank (boleh kosong bila belum tahu)">
-          <input className={fieldClass} maxLength={80} value={bank} onChange={(e) => setBank(e.currentTarget.value)} />
+          <input className={fieldClass} disabled={save.locked} maxLength={80} value={bank} onChange={(e) => setBank(e.currentTarget.value)} />
         </Field>
         <Field label="Nama pemilik (boleh kosong)">
-          <input className={fieldClass} maxLength={80} value={holder} onChange={(e) => setHolder(e.currentTarget.value)} />
+          <input className={fieldClass} disabled={save.locked} maxLength={80} value={holder} onChange={(e) => setHolder(e.currentTarget.value)} />
         </Field>
       </>}
       <p className="text-xs text-muted-foreground">Nomor rekening tidak dicatat.</p>
-      {save.isError && <p role="alert" className="text-sm text-destructive">{save.error.message}</p>}
+      <UncertainFeedback error={save.error} busy={save.busy}
+        retryOnly={save.retryOnly} onRetry={save.retry} />
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" className={actionClass} onClick={onClose} disabled={save.isPending}>Batal</Button>
-        <Button className={actionClass} disabled={invalid || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? "Menyimpan…" : "Simpan"}
+        <Button variant="secondary" className={actionClass} onClick={onClose} disabled={save.locked}>Batal</Button>
+        <Button className={actionClass} disabled={invalid || save.locked}
+          onClick={() => save.send({ label, bank_name: bank, holder_name: holder, kind })}>
+          {save.busy ? "Menyimpan…" : "Simpan"}
         </Button>
       </div>
     </div>

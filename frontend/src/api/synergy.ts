@@ -109,10 +109,10 @@ export function fetchPartnerStores(includeArchived = false, signal?: AbortSignal
     `/api/synergy/stores${includeArchived ? "?archived=1" : ""}`, { signal }, 15_000);
 }
 
-export function createPartnerStore(name: string) {
+export function createPartnerStore(name: string, key = generateRequestKey()) {
   return apiRequest<PartnerStore>("/api/synergy/stores", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({ name }),
   });
 }
@@ -125,10 +125,17 @@ export function updatePartnerStore(id: number, input: { name?: string; archived?
   });
 }
 
-export function fetchSynergyItems(view: SynergyView, storeId = 0, signal?: AbortSignal) {
-  const params = new URLSearchParams({ view });
+export interface SynergyItemPage {
+  items: SynergyItem[];
+  next_cursor?: string;
+  total: number;
+}
+
+export function fetchSynergyItems(view: SynergyView, storeId = 0, signal?: AbortSignal, cursor = "") {
+  const params = new URLSearchParams({ view, limit: "100" });
   if (storeId) params.set("store_id", String(storeId));
-  return apiRequest<{ items: SynergyItem[] }>(`/api/synergy/items?${params}`, { signal }, 15_000);
+  if (cursor) params.set("cursor", cursor);
+  return apiRequest<SynergyItemPage>(`/api/synergy/items?${params}`, { signal }, 15_000);
 }
 
 export interface SynergyItemAction {
@@ -164,8 +171,16 @@ export function fetchSettlementPreview(storeId: number, signal?: AbortSignal) {
   return apiRequest<SettlementPreview>(`/api/synergy/stores/${storeId}/settlement-preview`, { signal }, 15_000);
 }
 
-export function fetchSettlements(storeId: number, signal?: AbortSignal) {
-  return apiRequest<{ settlements: Settlement[] }>(`/api/synergy/stores/${storeId}/settlements`, { signal }, 15_000);
+export interface SettlementPage {
+  settlements: Settlement[];
+  next_cursor?: string;
+  total: number;
+}
+
+export function fetchSettlements(storeId: number, signal?: AbortSignal, cursor = "") {
+  const params = new URLSearchParams({ limit: "50" });
+  if (cursor) params.set("cursor", cursor);
+  return apiRequest<SettlementPage>(`/api/synergy/stores/${storeId}/settlements?${params}`, { signal }, 15_000);
 }
 
 export function createSettlement(storeId: number, payments: PaymentEntryInput[], note = "", key = generateRequestKey()) {

@@ -40,6 +40,8 @@ export interface FinanceSummary {
   by_method: Record<string, { in: number; out: number }>;
   by_account: { account_id: number; account_label: string; method: string; in: number; out: number }[];
   entries: FinanceEntry[];
+  next_cursor?: string;
+  total_entries: number;
   period: string;
   from?: number;
   to?: number;

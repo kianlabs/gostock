@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import {
   bulkDeduction, fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey,
@@ -7,10 +7,13 @@ import {
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { Feedback, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
+import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { QuickEntry } from "./quick-entry";
 import { SettlementPanel } from "./settlement-panel";
 import { SynergyItemCard } from "./synergy-item-card";
@@ -33,40 +36,46 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const [storeFilter, setStoreFilter] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkValue, setBulkValue] = useState("10000");
-  const queryClient = useQueryClient();
 
   const stores = useQuery({
     queryKey: [...partnerStoresKey, "all"],
     queryFn: ({ signal }) => fetchPartnerStores(true, signal),
   });
   const view = tab !== "entry" && tab !== "rekap" ? tab : undefined;
-  const items = useQuery({
+  const items = useInfiniteQuery({
     queryKey: [...synergyKey, "items", view, storeFilter],
-    queryFn: ({ signal }) => fetchSynergyItems(view!, storeFilter, signal),
+    queryFn: ({ signal, pageParam }) => fetchSynergyItems(view!, storeFilter, signal, pageParam),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor || undefined,
     enabled: !!view,
   });
+  const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
+  const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
   const grouped = useMemo(() => {
     const groups = new Map<string, SynergyItem[]>();
-    for (const item of items.data?.items ?? []) {
+    for (const item of allItems) {
       const group = groups.get(item.store_name) ?? [];
       group.push(item);
       groups.set(item.store_name, group);
     }
     return [...groups.entries()];
-  }, [items.data]);
+  }, [allItems]);
 
-  const bulk = useMutation({
-    mutationFn: () => bulkDeduction([...selected], bulkValue.trim() === "0" ? 0 : parseRupiahAmount(bulkValue)!),
-    onSuccess: async () => {
+  const bulk = useUncertainMutation({
+    mutationFn: ({ payload, key }: { payload: { itemIds: number[]; deduction: number }; key: string }) =>
+      bulkDeduction(payload.itemIds, payload.deduction, key),
+    invalidate: [synergyKey, partnerStoresKey],
+    onSuccess: () => {
       setSelected(new Set());
-      await queryClient.invalidateQueries({ queryKey: synergyKey });
       emitToast({ title: "Potongan massal diterapkan" });
     },
   });
-  const toggleStore = useMutation({
-    mutationFn: (input: { id: number; archived: boolean }) => updatePartnerStore(input.id, { archived: input.archived }),
-    onSuccess: async (store) => {
-      await queryClient.invalidateQueries({ queryKey: partnerStoresKey });
+  useDraftGuard(bulk.locked, UNCERTAIN_MESSAGE);
+  const toggleStore = useUncertainMutation({
+    mutationFn: ({ payload }: { payload: { id: number; archived: boolean }; key: string }) =>
+      updatePartnerStore(payload.id, { archived: payload.archived }),
+    invalidate: [partnerStoresKey],
+    onSuccess: (store) => {
       emitToast({ title: store.archived ? "Toko diarsipkan" : "Toko diaktifkan kembali", detail: store.name });
     },
   });
@@ -82,6 +91,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
         <Button key={id} type="button" role="tab" aria-selected={tab === id}
           variant={tab === id ? "default" : "secondary"}
           className="h-11 shrink-0 rounded-full px-4"
+          disabled={bulk.locked || toggleStore.locked}
           onClick={() => { setTab(id); setSelected(new Set()); }}>
           {label}
         </Button>
@@ -92,7 +102,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
 
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">
-        <select className={fieldClass} value={storeFilter}
+        <select className={fieldClass} value={storeFilter} disabled={bulk.locked}
           onChange={(event) => setStoreFilter(Number(event.currentTarget.value))}>
           <option value={0}>Semua toko</option>
           {(stores.data?.stores ?? []).map((store) => (
@@ -107,8 +117,8 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
         Barang pada pesanan yang memakai Pending satu kali atau sudah lewat batas Keep 15.00 WIB.
       </p>}
       {items.isPending ? <CatalogState status={{ kind: "loading" }} />
-        : items.isError ? <CatalogState status={{ kind: "error", message: "Barang Sinergi gagal dimuat.", onRetry: () => { void items.refetch(); } }} />
-        : items.data.items.length === 0
+        : items.isError && allItems.length === 0 ? <CatalogState status={{ kind: "error", message: "Barang Sinergi gagal dimuat.", onRetry: () => { void items.refetch(); } }} />
+        : allItems.length === 0
           ? <p className="rounded-motif bg-card p-4 text-sm text-muted-foreground">Tidak ada barang pada tampilan ini.</p>
           : <>
             {view === "active" && <div className="grid gap-2 rounded-motif bg-card p-3">
@@ -117,22 +127,30 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-40 flex-1">
                   <Field label="Potongan / pcs (Rp)">
-                    <input className={fieldClass} inputMode="numeric" value={bulkValue}
+                    <input className={fieldClass} inputMode="numeric" value={bulkValue} disabled={bulk.locked}
                       onChange={(event) => setBulkValue(event.currentTarget.value)} />
                   </Field>
                 </div>
                 <Button type="button" className="h-11 rounded-full px-4"
-                  disabled={selected.size === 0 || bulk.isPending
+                  disabled={selected.size === 0 || bulk.locked
                     || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
-                  onClick={() => bulk.mutate()}>
+                  onClick={() => bulk.send({
+                    itemIds: [...selected],
+                    deduction: bulkValue.trim() === "0" ? 0 : parseRupiahAmount(bulkValue)!,
+                  })}>
                   Terapkan ke {selected.size} barang
                 </Button>
               </div>
-              <Feedback error={bulk.error} pending={bulk.isPending} />
+              <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
             </div>}
+            <p className="text-xs text-muted-foreground tabular-nums">
+              Menampilkan {allItems.length} dari {itemsTotal} barang
+              {allItems.length < itemsTotal && ` · sisa ${itemsTotal - allItems.length}`}
+            </p>
             {grouped.map(([storeName, group]) => <section key={storeName} className="grid gap-2">
               <h2 className="font-semibold">{storeName} <span className="text-sm font-normal text-muted-foreground">· {group.length} baris</span></h2>
               {group.map((item) => <SynergyItemCard key={item.id} item={item}
+                disabled={bulk.locked}
                 selectable={view === "active"}
                 selected={selected.has(item.id)}
                 onSelect={(checked) => setSelected((current) => {
@@ -141,6 +159,16 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   return next;
                 })} />)}
             </section>)}
+            {items.hasNextPage && (
+              <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
+                disabled={items.isFetchingNextPage || bulk.locked}
+                onClick={() => { void items.fetchNextPage(); }}>
+                {items.isFetchingNextPage ? "Memuat…" : `Muat lagi (sisa ${itemsTotal - allItems.length})`}
+              </Button>
+            )}
+            {items.isFetchNextPageError && (
+              <p role="alert" className="text-sm text-destructive">Halaman berikut gagal dimuat. Tekan Muat lagi untuk mencoba lagi.</p>
+            )}
           </>}
     </div>}
 
@@ -160,8 +188,8 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                     <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs"
                       onClick={() => setRekapStoreId(store.id)}>Lihat rekap</Button>
                     <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs"
-                      disabled={toggleStore.isPending}
-                      onClick={() => toggleStore.mutate({ id: store.id, archived: !store.archived })}>
+                      disabled={toggleStore.locked}
+                      onClick={() => toggleStore.send({ id: store.id, archived: !store.archived })}>
                       {store.archived ? "Aktifkan" : "Arsipkan"}
                     </Button>
                   </div>
@@ -172,7 +200,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                 </p>
               </li>)}
             </ul>
-            <Feedback error={toggleStore.error} pending={toggleStore.isPending} />
+            <UncertainFeedback error={toggleStore.error} busy={toggleStore.busy} retryOnly={toggleStore.retryOnly} onRetry={toggleStore.retry} />
             {rekapStore && <SettlementPanel key={rekapStore.id} store={rekapStore} />}
           </>}
     </div>}

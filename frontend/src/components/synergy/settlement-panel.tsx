@@ -1,60 +1,121 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { generateRequestKey } from "@/api/inventory";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import {
   createSettlement, fetchSettlementPreview, fetchSettlements, partnerStoresKey, synergyKey,
   type PartnerStore,
 } from "@/api/synergy";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
-import { Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
+import { Field, fieldClass } from "@/components/layout/mvp-ui";
+import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { orderDate } from "@/api/orders";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
 import { useDraftGuard } from "@/lib/use-draft-guard";
+import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
 import { SynergyItemCard } from "./synergy-item-card";
 
 export function SettlementPanel({ store }: { store: PartnerStore }) {
-  const queryClient = useQueryClient();
   const preview = useQuery({
     queryKey: [...synergyKey, "settlement-preview", store.id],
     queryFn: ({ signal }) => fetchSettlementPreview(store.id, signal),
   });
-  const history = useQuery({
+  const history = useInfiniteQuery({
     queryKey: [...synergyKey, "settlements", store.id],
-    queryFn: ({ signal }) => fetchSettlements(store.id, signal),
+    queryFn: ({ signal, pageParam }) => fetchSettlements(store.id, signal, pageParam),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor || undefined,
   });
   const [rows, setRows] = useState<PaymentEntryDraft[]>([{ account_id: 1, amount: "", reference: "" }]);
   const [note, setNote] = useState("");
-  const [key, setKey] = useState(generateRequestKey);
   const cashDue = preview.data?.cash_due ?? 0;
   const paymentError = cashDue > 0 ? paymentDraftError(rows, cashDue) : undefined;
 
-  const releaseDraft = useDraftGuard(note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""));
-  const settle = useMutation({
-    mutationFn: () => createSettlement(store.id, cashDue > 0 ? toPaymentEntries(rows) : [], note.trim(), key),
-    onSuccess: async (settlement) => {
-      releaseDraft();
-      setKey(generateRequestKey());
+  const settle = useUncertainMutation({
+    mutationFn: ({ payload, key }: {
+      payload: { payments: ReturnType<typeof toPaymentEntries>; note: string }; key: string;
+    }) => createSettlement(store.id, payload.payments, payload.note, key),
+    invalidate: [synergyKey, partnerStoresKey, ["finance"]],
+    onSuccess: (settlement) => {
       setRows([{ account_id: 1, amount: "", reference: "" }]);
       setNote("");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: synergyKey }),
-        queryClient.invalidateQueries({ queryKey: partnerStoresKey }),
-        queryClient.invalidateQueries({ queryKey: ["finance"] }),
-      ]);
       emitToast({
         title: "Settlement tercatat",
         detail: `${settlement.store_name} · bayar aktual ${formatRupiah(settlement.cash_paid)}`,
       });
     },
   });
+  useDraftGuard(
+    settle.locked || note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""),
+    settle.locked ? UNCERTAIN_MESSAGE : undefined);
 
-  if (preview.isPending) return <CatalogState status={{ kind: "loading" }} />;
-  if (preview.isError) return <CatalogState status={{ kind: "error", message: "Rekap toko gagal dimuat.", onRetry: () => { void preview.refetch(); } }} />;
+  const settlements = useMemo(() => history.data?.pages.flatMap((page) => page.settlements) ?? [], [history.data]);
+  const historyTotal = history.data?.pages[0]?.total ?? settlements.length;
+  const historySection = <section className="grid gap-2">
+    <h3 className="font-semibold">Riwayat settlement</h3>
+    {history.isPending ? <p role="status" className="text-sm text-muted-foreground">Memuat riwayat…</p>
+      : history.isError && settlements.length === 0
+        ? <CatalogState status={{ kind: "error", message: "Riwayat settlement gagal dimuat.", onRetry: () => { void history.refetch(); } }} />
+        : settlements.length === 0
+          ? <p className="rounded-motif bg-card p-3 text-sm text-muted-foreground">Belum ada settlement untuk toko ini.</p>
+          : <>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              Menampilkan {settlements.length} dari {historyTotal} settlement
+              {settlements.length < historyTotal && ` · sisa ${historyTotal - settlements.length}`}
+            </p>
+            <ul className="divide-y divide-border rounded-motif bg-card px-3">
+              {settlements.map((settlement) => <li key={settlement.id} className="grid gap-1 py-3 text-sm">
+                <p className="flex flex-wrap justify-between gap-2">
+                  <span className="font-semibold">{orderDate.format(settlement.created_at * 1000)} WIB</span>
+                  <span className="tabular-nums">Bayar {formatRupiah(settlement.cash_paid)}</span>
+                </p>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  Share {formatRupiah(settlement.gross_share)} · Potongan {formatRupiah(settlement.total_deduction)}
+                  {" · "}Setoran {formatRupiah(settlement.total_due)}
+                  {settlement.credit_applied > 0 && <> · Kredit {formatRupiah(settlement.credit_applied)}</>}
+                </p>
+                {(settlement.items ?? []).map((item) => (
+                  <p key={item.id} className="text-xs text-muted-foreground">
+                    {item.item_name} · {item.quantity} pcs · setoran {formatRupiah(item.due_amount)}
+                  </p>
+                ))}
+                {(settlement.payments ?? []).map((payment) => (
+                  <p key={payment.id} className="text-xs text-muted-foreground">
+                    {payment.account_label} · {formatRupiah(payment.amount)}
+                  </p>
+                ))}
+                {settlement.note && <p className="text-xs text-muted-foreground">{settlement.note}</p>}
+              </li>)}
+            </ul>
+            {history.hasNextPage && (
+              <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
+                disabled={history.isFetchingNextPage}
+                onClick={() => { void history.fetchNextPage(); }}>
+                {history.isFetchingNextPage ? "Memuat…" : `Muat lagi (sisa ${historyTotal - settlements.length})`}
+              </Button>
+            )}
+          </>}
+  </section>;
+
+  // Retry settlement asli tetap tersedia walau preview gagal dimuat ulang
+  // atau eligible sudah kosong karena kiriman pertama sebenarnya berhasil.
+  const retryBlock = <UncertainFeedback error={settle.error} busy={settle.busy}
+    retryOnly={settle.retryOnly} onRetry={settle.retry} />;
+
+  if (preview.isPending && !settle.locked) return <CatalogState status={{ kind: "loading" }} />;
+  if (preview.isError && !preview.data) {
+    return <div className="grid gap-3">
+      {retryBlock}
+      <CatalogState status={{ kind: "error", message: "Rekap toko gagal dimuat.", onRetry: () => { void preview.refetch(); } }} />
+      {historySection}
+    </div>;
+  }
   const data = preview.data;
+  if (!data) {
+    return <div className="grid gap-3">{retryBlock}{historySection}</div>;
+  }
 
   return <div className="grid gap-3">
     <div className="grid gap-1 rounded-motif bg-card p-3 text-sm tabular-nums">
@@ -74,52 +135,26 @@ export function SettlementPanel({ store }: { store: PartnerStore }) {
         <p className="text-xs text-muted-foreground">Sisa kredit setelah settlement: {formatRupiah(data.credit_balance - data.credit_applied)}</p>
       )}
     </div>
-    {data.items.map((item) => <SynergyItemCard key={item.id} item={item} />)}
+    {data.items.map((item) => <SynergyItemCard key={item.id} item={item} disabled={settle.locked} />)}
+    {retryBlock}
     {data.items.length > 0 && <>
       {cashDue > 0
-        ? <PaymentEntries label="Sumber uang setoran (tunai/rekening, boleh kombinasi)" target={cashDue} rows={rows} onChange={setRows} />
+        ? <PaymentEntries label="Sumber uang setoran (tunai/rekening, boleh kombinasi)" target={cashDue}
+            rows={rows} onChange={setRows} disabled={settle.locked} />
         : <p className="rounded-search bg-secondary p-3 text-sm">Settlement tertutup kredit toko; tidak ada uang aktual yang dibayar.</p>}
       <Field label="Catatan settlement (opsional)">
-        <input className={fieldClass} maxLength={300} value={note}
+        <input className={fieldClass} maxLength={300} value={note} disabled={settle.locked}
           onChange={(event) => setNote(event.currentTarget.value)} />
       </Field>
       {paymentError && <p role="alert" className="text-sm text-destructive">{paymentError}</p>}
-      <Feedback error={settle.error} pending={settle.isPending} />
       <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
-        disabled={!!paymentError || settle.isPending} onClick={() => settle.mutate()}>
+        disabled={!!paymentError || settle.locked}
+        onClick={() => settle.send({
+          payments: cashDue > 0 ? toPaymentEntries(rows) : [], note: note.trim(),
+        })}>
         Konfirmasi settlement {formatRupiah(data.cash_due)}
       </Button>
     </>}
-    <section className="grid gap-2">
-      <h3 className="font-semibold">Riwayat settlement</h3>
-      {history.isPending ? <p role="status" className="text-sm text-muted-foreground">Memuat riwayat…</p>
-        : history.isError ? <Feedback error={history.error} />
-        : history.data.settlements.length === 0
-          ? <p className="rounded-motif bg-card p-3 text-sm text-muted-foreground">Belum ada settlement untuk toko ini.</p>
-          : <ul className="divide-y divide-border rounded-motif bg-card px-3">
-            {history.data.settlements.map((settlement) => <li key={settlement.id} className="grid gap-1 py-3 text-sm">
-              <p className="flex flex-wrap justify-between gap-2">
-                <span className="font-semibold">{orderDate.format(settlement.created_at * 1000)} WIB</span>
-                <span className="tabular-nums">Bayar {formatRupiah(settlement.cash_paid)}</span>
-              </p>
-              <p className="text-xs text-muted-foreground tabular-nums">
-                Share {formatRupiah(settlement.gross_share)} · Potongan {formatRupiah(settlement.total_deduction)}
-                {" · "}Setoran {formatRupiah(settlement.total_due)}
-                {settlement.credit_applied > 0 && <> · Kredit {formatRupiah(settlement.credit_applied)}</>}
-              </p>
-              {(settlement.items ?? []).map((item) => (
-                <p key={item.id} className="text-xs text-muted-foreground">
-                  {item.item_name} · {item.quantity} pcs · setoran {formatRupiah(item.due_amount)}
-                </p>
-              ))}
-              {(settlement.payments ?? []).map((payment) => (
-                <p key={payment.id} className="text-xs text-muted-foreground">
-                  {payment.account_label} · {formatRupiah(payment.amount)}
-                </p>
-              ))}
-              {settlement.note && <p className="text-xs text-muted-foreground">{settlement.note}</p>}
-            </li>)}
-          </ul>}
-    </section>
+    {historySection}
   </div>;
 }
