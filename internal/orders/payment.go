@@ -165,6 +165,21 @@ func ledgerTotals(ctx context.Context, tx *sql.Tx, orderID int) (paid, refunded 
 	return paid, refunded, err
 }
 
+// Shorthand refund tunai hanya boleh dipakai bila seluruh pembayaran aktual
+// di ledger terbukti all-cash, bukan berdasarkan kolom legacy payment_method (NEW15).
+func ledgerIsAllCash(ctx context.Context, tx *sql.Tx, orderID int) (bool, error) {
+	var totalCount, nonCashCount int
+	err := tx.QueryRowContext(ctx, `SELECT
+		COUNT(*),
+		COALESCE(COUNT(*) FILTER (WHERE method <> 'cash'), 0)
+		FROM order_payments WHERE order_id=? AND kind='payment'`, orderID).
+		Scan(&totalCount, &nonCashCount)
+	if err != nil {
+		return false, err
+	}
+	return totalCount > 0 && nonCashCount == 0, nil
+}
+
 func readPayments(ctx context.Context, tx *sql.Tx, orderID int) ([]PaymentRecord, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,kind,amount,account_id,account_label,method,reason,reference,is_historical,created_at
 		FROM order_payments WHERE order_id=? ORDER BY id DESC`, orderID)

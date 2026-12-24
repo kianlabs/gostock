@@ -381,16 +381,28 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			}
 			var refundEntries []PaymentEntryInput
 			if order.netPaid() > 0 {
-				method := action.PaymentMethod
-				if method == "" && action.RefundConfirmed {
-					method = order.PaymentMethod
-				}
-				entries, err := entriesOrCashShorthand(action.Payments, method, order.netPaid())
-				if err != nil {
-					return err
+				var entries []PaymentEntryInput
+				if len(action.Payments) > 0 {
+					entries = action.Payments
+				} else {
+					allCash, err := ledgerIsAllCash(ctx, tx, id)
+					if err != nil {
+						return err
+					}
+					if !allCash {
+						return httpapi.InputError("Pilih rekening sumber refund aktual untuk pembayaran transfer, campuran, atau historis tidak diketahui.")
+					}
+					method := action.PaymentMethod
+					if method == "" && action.RefundConfirmed {
+						method = "cash"
+					}
+					entries, err = entriesOrCashShorthand(nil, method, order.netPaid())
+					if err != nil {
+						return err
+					}
 				}
 				// Rincian eksplisit wajib referensi; jalan pintas tunai lama
-				// dilindungi kunci idempotensi permintaan yang sama.
+				// hanya berlaku untuk ledger all-cash dan dilindungi kunci idempotensi.
 				sum, err := validatePaymentEntries(entries, len(action.Payments) > 0)
 				if err != nil {
 					return err

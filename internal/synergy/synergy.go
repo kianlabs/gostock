@@ -429,6 +429,13 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 	if err != nil {
 		return err
 	}
+	var shippingFee, paid, refunded int64
+	if err := tx.QueryRowContext(ctx, `SELECT shipping_fee,
+		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='payment'),0),
+		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0)
+		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded); err != nil {
+		return err
+	}
 	if status == "keep" || status == "prepared" {
 		var activeItems int
 		if err := tx.QueryRowContext(ctx, `SELECT
@@ -438,21 +445,21 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 			return err
 		}
 		if activeItems == 0 {
-			// Jangan ciptakan pesanan aktif kosong atau siap tanpa barang.
-			status = "cancelled"
+			// Jangan tutup pesanan menjadi cancelled secara ireversibel bila masih
+			// ada dana bersih (mis. ongkir pesanan belum dikirim) yang belum
+			// diselesaikan; pertahankan status keep agar refund/batal lanjutan
+			// tetap dapat dicatat (NEW05A).
+			if paid-refunded == 0 {
+				status = "cancelled"
+			} else {
+				status = "keep"
+			}
 		} else {
 			status, err = orders.RefreshPreparedStatus(ctx, tx, orderID)
 			if err != nil {
 				return err
 			}
 		}
-	}
-	var shippingFee, paid, refunded int64
-	if err := tx.QueryRowContext(ctx, `SELECT shipping_fee,
-		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='payment'),0),
-		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0)
-		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded); err != nil {
-		return err
 	}
 	paymentStatus := "unpaid"
 	switch {

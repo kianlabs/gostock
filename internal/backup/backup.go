@@ -232,14 +232,21 @@ func Verify(ctx context.Context, path string) error {
 				`SELECT EXISTS(SELECT 1 FROM finance_entries GROUP BY source_key HAVING COUNT(*)>1)`,
 			},
 			{
-				"order_payments tidak sinkron dengan buku kas",
+				"order_payments tidak sinkron satu-ke-satu dengan buku kas",
 				`SELECT EXISTS(
 					SELECT 1 FROM order_payments p
-					WHERE NOT EXISTS (
+					WHERE (
+						SELECT COUNT(*) FROM finance_entries f
+						WHERE f.source_kind='order_payment' AND f.source_id=p.id
+					) <> 1
+					OR NOT EXISTS (
 						SELECT 1 FROM finance_entries f
 						WHERE f.source_kind='order_payment' AND f.source_id=p.id
+						  AND f.source_key='order_payment:' || p.id
 						  AND f.amount=p.amount AND f.account_id=p.account_id
+						  AND f.account_label=p.account_label AND f.method=p.method
 						  AND f.direction = CASE WHEN p.kind='payment' THEN 'in' ELSE 'out' END
+						  AND f.category = CASE WHEN p.kind='payment' THEN 'customer_payment' ELSE 'customer_refund' END
 					)
 				) OR EXISTS(
 					SELECT 1 FROM finance_entries f
@@ -249,13 +256,19 @@ func Verify(ctx context.Context, path string) error {
 				)`,
 			},
 			{
-				"settlement_payments tidak sinkron dengan buku kas",
+				"settlement_payments tidak sinkron satu-ke-satu dengan buku kas",
 				`SELECT EXISTS(
 					SELECT 1 FROM settlement_payments sp
-					WHERE NOT EXISTS (
+					WHERE (
+						SELECT COUNT(*) FROM finance_entries f
+						WHERE f.source_kind='settlement_payment' AND f.source_id=sp.id
+					) <> 1
+					OR NOT EXISTS (
 						SELECT 1 FROM finance_entries f
 						WHERE f.source_kind='settlement_payment' AND f.source_id=sp.id
+						  AND f.source_key='settlement_payment:' || sp.id
 						  AND f.amount=sp.amount AND f.account_id=sp.account_id
+						  AND f.account_label=sp.account_label AND f.method=sp.method
 						  AND f.direction='out' AND f.category='settlement'
 					)
 				) OR EXISTS(
@@ -273,8 +286,23 @@ func Verify(ctx context.Context, path string) error {
 					WHERE s.settlement_status='cash_refunded'
 					  AND si.due_amount <> COALESCE((
 						SELECT SUM(f.amount) FROM finance_entries f
-						WHERE f.source_kind='store_refund' AND f.source_id=s.id AND f.direction='in' AND f.category='store_refund'
+						WHERE f.source_kind='store_refund' AND f.source_id=s.id
+						  AND f.direction='in' AND f.category='store_refund'
 					  ),0)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='store_refund' AND (
+						f.direction<>'in' OR f.category<>'store_refund'
+						OR f.source_key<>'store_refund:' || f.source_id || ':' || f.account_id
+						OR NOT EXISTS (
+							SELECT 1 FROM synergy_items s WHERE s.id=f.source_id AND s.settlement_status='cash_refunded'
+						)
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries
+					WHERE source_kind='store_refund'
+					GROUP BY source_kind, source_id, account_id
+					HAVING COUNT(*) > 1
 				)`,
 			},
 			{
@@ -284,8 +312,9 @@ func Verify(ctx context.Context, path string) error {
 					WHERE c.category='correction' AND NOT EXISTS (
 						SELECT 1 FROM finance_entries orig
 						WHERE orig.id=c.correction_of AND orig.source_kind='manual'
+						  AND orig.category<>'correction'
 						  AND orig.amount=c.amount AND orig.account_id=c.account_id
-						  AND orig.direction<>c.direction
+						  AND orig.method=c.method AND orig.direction<>c.direction
 					)
 				)`,
 			},

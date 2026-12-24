@@ -169,11 +169,10 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	if from > 0 {
 		tests = append(tests, "f.occurred_at>=? AND f.occurred_at<?")
 		args = append(args, from, to)
-		if filter.Period == "day" {
-			// Waktu pembayaran historis berasal dari updated_at, bukan event aktual:
-			// jangan dimasukkan ke filter harian seolah tanggal pasti (NEW09).
-			tests = append(tests, "f.is_historical=0")
-		}
+		// Waktu pembayaran historis berasal dari updated_at, bukan event aktual:
+		// jangan dimasukkan ke total periode harian/mingguan/bulanan seolah
+		// tanggalnya pasti (NEW09). Periode "all" tetap memuat seluruh ledger.
+		tests = append(tests, "f.is_historical=0")
 	}
 	if filter.AccountID > 0 {
 		tests = append(tests, "f.account_id=?")

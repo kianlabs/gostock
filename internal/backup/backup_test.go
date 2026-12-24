@@ -190,6 +190,13 @@ func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
 		{"settlement payment mismatch", "UPDATE settlement_payments SET amount=80000 WHERE id=1"},
 		{"missing settlement cashbook", "DELETE FROM finance_entries WHERE source_kind='settlement_payment'"},
 		{"bad correction relation", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,correction_of,created_at) VALUES ('in','correction',5000,1,'Kas tunai','cash',1,'correction',1,'correction:bad',1,1)"},
+		{"duplicate order_payment under noncanonical key", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,is_historical,created_at) SELECT direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,'dup:' || source_id,is_historical,created_at FROM finance_entries WHERE source_kind='order_payment'"},
+		{"duplicate settlement_payment under noncanonical key", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,is_historical,created_at) SELECT direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,'dup-settle:' || source_id,is_historical,created_at FROM finance_entries WHERE source_kind='settlement_payment'"},
+		{"order_payment wrong category", "UPDATE finance_entries SET category='other_operational' WHERE source_kind='order_payment'"},
+		{"order_payment wrong method", "UPDATE finance_entries SET method='transfer' WHERE source_kind='order_payment'"},
+		{"order_payment wrong account_label", "UPDATE finance_entries SET account_label='Label Palsu' WHERE source_kind='order_payment'"},
+		{"orphan store_refund cashbook", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,created_at) VALUES ('in','store_refund',5000,1,'Kas tunai','cash',1,'store_refund',999,'store_refund:999:1',1)"},
+		{"store_refund noncanonical key", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,created_at) VALUES ('in','store_refund',5000,1,'Kas tunai','cash',1,'store_refund',1,'store_refund:bad',1)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			corrupt := filepath.Join(t.TempDir(), "corrupt.db")
