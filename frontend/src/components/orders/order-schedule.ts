@@ -58,15 +58,24 @@ export function orderGroupKey(order: Pick<Order, "status" | "fulfillment_at">, n
   return `date:${wibDateValue(order.fulfillment_at)}`;
 }
 
-// Kelompokkan pesanan di dalam tiap hari berdasarkan nama toko (Stok sendiri,
-// nama toko Sinergi tunggal, atau Campuran) tanpa menduplikasi pesanan.
-export function orderStoreGroup(order: Pick<Order, "quantity" | "synergy_quantity" | "store_names">): { key: string; label: string; rank: number } {
+// Kelompokkan pesanan di dalam tiap hari ke setiap nama toko terkait
+// (Stok sendiri dan/atau tiap toko Sinergi). Pesanan campuran muncul pada
+// masing-masing tokonya sementara total pesanan tetap utuh di kartu & detail.
+export function orderStoreGroups(order: Pick<Order, "quantity" | "synergy_quantity" | "store_names">): { key: string; label: string; rank: number }[] {
   const own = Math.max(0, order.quantity - order.synergy_quantity);
   const stores = order.store_names ?? [];
-  if (stores.length === 0) return { key: "own", label: "Stok sendiri", rank: 0 };
-  if (own === 0 && stores.length === 1) return { key: `store:${stores[0].toLowerCase()}`, label: stores[0], rank: 1 };
-  const parts = own > 0 ? ["Stok sendiri", ...stores] : stores;
-  return { key: `mixed:${parts.map((part) => part.toLowerCase()).join("+")}`, label: `Campuran · ${parts.join(" + ")}`, rank: 2 };
+  const groups: { key: string; label: string; rank: number }[] = [];
+  if (own > 0 || stores.length === 0) {
+    groups.push({ key: "own", label: "Stok sendiri", rank: 0 });
+  }
+  const seen = new Set<string>();
+  for (const name of stores) {
+    const key = `store:${name.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    groups.push({ key, label: name, rank: 1 });
+  }
+  return groups;
 }
 
 export function preparationGroupKey(order: Pick<Order, "fulfillment_at">): string {

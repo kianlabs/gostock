@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
 import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { deliveries, fetchOrders, orderDate, orderNumber, ordersKey, payments, paymentFilters, isRefundOnly, statuses, type Order } from "@/api/orders";
-import { addWibDays, orderGroupKey, orderStoreGroup, scheduleDateLabel, wibDateValue } from "./order-schedule";
+import { addWibDays, orderGroupKey, orderStoreGroups, scheduleDateLabel, wibDateValue } from "./order-schedule";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
@@ -32,6 +32,7 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
     : statuses[order.status];
   const statusClass = refundOnly || overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
     : order.status === "prepared" ? "text-info" : order.status === "completed" ? "text-ready" : "text-muted-foreground";
+  const storeGroups = orderStoreGroups(order);
   return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
@@ -45,6 +46,11 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
           ? `Total ${catalogNumber.format(order.quantity)} pcs (Sendiri ${catalogNumber.format(order.quantity - order.synergy_quantity)} · Sinergi ${catalogNumber.format(order.synergy_quantity)})`
           : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
       </p>
+      {storeGroups.length > 1 && (
+        <p className="mt-0.5 text-xs text-info wrap-anywhere">
+          Gabungan: {storeGroups.map((group) => group.label).join(" + ")}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
         <span className={`font-medium ${statusClass}`}>{statusLabel}</span>
         {!refundOnly && isActive && (
@@ -267,11 +273,12 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
               {entries.length ? (() => {
                 const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number }>();
                 for (const order of entries) {
-                  const store = orderStoreGroup(order);
-                  const bucket = storeBuckets.get(store.key) ?? { ...store, orders: [], quantity: 0 };
-                  bucket.orders.push(order);
-                  bucket.quantity += order.quantity;
-                  storeBuckets.set(store.key, bucket);
+                  for (const store of orderStoreGroups(order)) {
+                    const bucket = storeBuckets.get(store.key) ?? { ...store, orders: [], quantity: 0 };
+                    bucket.orders.push(order);
+                    bucket.quantity += order.quantity;
+                    storeBuckets.set(store.key, bucket);
+                  }
                 }
                 const sortedStores = [...storeBuckets.values()].sort((a, b) =>
                   a.rank - b.rank || a.label.localeCompare(b.label, "id-ID"));
