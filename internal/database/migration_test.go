@@ -288,3 +288,49 @@ func TestMigrationPaymentFoundationBackfillsHistoricalUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationSynergyFinanceBackfillsLedger(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 11; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 11"); err != nil {
+		t.Fatal(err)
+	}
+	// Histori transfer lama tetap tidak diketahui penerimanya di buku kas.
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at)
+		VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','paid','transfer',100000,2000,2000,1000,2000,1500);
+		INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,is_historical,created_at)
+		VALUES (1,'payment',100000,5,'Rekening tidak diketahui','unknown','Histori','historis',1,1500)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var direction, category, method, sourceKey string
+	var amount int64
+	var historical int
+	if err := db.QueryRow(`SELECT direction,category,amount,method,source_key,is_historical
+		FROM finance_entries`).Scan(&direction, &category, &amount, &method, &sourceKey, &historical); err != nil {
+		t.Fatal(err)
+	}
+	if direction != "in" || category != "customer_payment" || amount != 100000 ||
+		method != "unknown" || sourceKey != "order_payment:1" || historical != 1 {
+		t.Fatalf("finance backfill = %s %s %d %s %s %d", direction, category, amount, method, sourceKey, historical)
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+		t.Fatalf("versi skema = %d, %v", version, err)
+	}
+}

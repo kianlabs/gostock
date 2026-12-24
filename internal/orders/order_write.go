@@ -44,9 +44,25 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
 		}
-		amount, _, err := reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee), now)
-		if err != nil {
-			return err
+		var amount int64
+		if len(input.Items) > 0 {
+			amount, _, err = reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee), now)
+			if err != nil {
+				return err
+			}
+		}
+		if len(input.SynergyItems) > 0 {
+			if _, err := insertSynergyItems(ctx, tx, receipt.ID, input.SynergyItems, now); err != nil {
+				return err
+			}
+			known, _, err := synergyKnownTotal(input.SynergyItems)
+			if err != nil {
+				return err
+			}
+			if known > maxOrderTotal-amount-int64(input.ShippingFee) {
+				return httpapi.InputError("Total harga melebihi batas.")
+			}
+			amount += known
 		}
 		if err := checkOrderTotal(input.ConfirmedTotal, amount+int64(input.ShippingFee), input.PaymentStatus == "paid"); err != nil {
 			return err
@@ -233,6 +249,9 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		var notification *notifications.Event
 		switch action.Action {
 		case "pay":
+			if err := requireKnownSynergyPrice(ctx, tx, id); err != nil {
+				return err
+			}
 			if order.outstanding() <= 0 {
 				return orderConflict("Pembayaran sudah lunas.")
 			}
@@ -288,7 +307,13 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if _, err := tx.ExecContext(ctx, "UPDATE order_items SET prepared_quantity=quantity WHERE order_id=?", id); err != nil {
 				return err
 			}
-			order.Status = "prepared"
+			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if order.Status != "prepared" {
+				eventDetail = "Barang sendiri siap; barang Sinergi belum diambil dari toko asal"
+			}
 		case "set_item_prepared":
 			eventDetail, err = setItemPrepared(ctx, tx, id, action)
 			if err != nil {
@@ -305,7 +330,26 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if order.outstanding() > 0 {
 				return orderConflict(fmt.Sprintf("Sisa tagihan Rp%d. Catat pembayaran hingga lunas sebelum serah terima.", order.outstanding()))
 			}
+			if err := requireKnownSynergyPrice(ctx, tx, id); err != nil {
+				return err
+			}
+			if blocked, err := synergyBlocksPrepared(ctx, tx, id); err != nil {
+				return err
+			} else if blocked {
+				return orderConflict("Barang Sinergi belum diambil dari toko asal.")
+			}
 			if err := settleOrderStock(ctx, tx, id, true); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET fulfillment_status='delivered',
+				physical_status='with_customer',delivered_at=?,updated_at=?
+				WHERE order_id=? AND fulfillment_status='picked_up'`, now.Unix(), now.Unix(), id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO synergy_events(synergy_item_id,kind,detail,created_at)
+				SELECT id,'delivered','Diserahkan ke pelanggan',? FROM synergy_items
+				WHERE order_id=? AND fulfillment_status='delivered' AND delivered_at=?`,
+				now.Unix(), id, now.Unix()); err != nil {
 				return err
 			}
 			order.Status = "completed"
@@ -343,6 +387,20 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if err := settleOrderStock(ctx, tx, id, false); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET
+				physical_status=CASE WHEN physical_status IN ('set_aside','picked_up')
+					THEN 'awaiting_return_pickup' ELSE physical_status END,
+				fulfillment_status='cancelled',cancelled_at=?,updated_at=?
+				WHERE order_id=? AND fulfillment_status IN ('keep','reserved','picked_up')`,
+				now.Unix(), now.Unix(), id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO synergy_events(synergy_item_id,kind,detail,created_at)
+				SELECT id,'cancelled','Pesanan dibatalkan',? FROM synergy_items
+				WHERE order_id=? AND fulfillment_status='cancelled' AND cancelled_at=?`,
+				now.Unix(), id, now.Unix()); err != nil {
+				return err
+			}
 			if len(refundEntries) > 0 {
 				reason := strings.TrimSpace(action.RefundReason)
 				if reason == "" {
@@ -368,23 +426,63 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			order.Status = "cancelled"
 			notification = &notifications.Event{Type: notifications.OrderCancelled}
 		case "add_items":
-			if err := validateOrderItems(action.Items); err != nil {
+			if len(action.Items)+len(action.SynergyItems) == 0 {
+				return httpapi.InputError("Pilih barang tambahan.")
+			}
+			if len(action.Items) > 0 {
+				if err := validateOrderItems(action.Items); err != nil {
+					return err
+				}
+			}
+			if err := validateSynergyInputs(action.SynergyItems); err != nil {
 				return err
 			}
 			var lines int
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM order_items WHERE order_id=?", id).Scan(&lines); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT
+				(SELECT COUNT(*) FROM order_items WHERE order_id=?) +
+				(SELECT COUNT(*) FROM synergy_items WHERE order_id=?
+					AND fulfillment_status NOT IN ('cancelled','returned'))`, id, id).Scan(&lines); err != nil {
 				return err
 			}
-			if lines+len(action.Items) > maxOrderItems {
-				return httpapi.InputError("Pesanan maksimal 200 baris ukuran.")
+			if lines+len(action.Items)+len(action.SynergyItems) > maxOrderItems {
+				return httpapi.InputError("Pesanan maksimal 200 baris barang.")
 			}
-			added, detail, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee, now)
-			if err != nil {
-				return err
+			var added int64
+			var detail string
+			if len(action.Items) > 0 {
+				added, detail, err = reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee, now)
+				if err != nil {
+					return err
+				}
+			}
+			if len(action.SynergyItems) > 0 {
+				synergyDetail, err := insertSynergyItems(ctx, tx, id, action.SynergyItems, now)
+				if err != nil {
+					return err
+				}
+				known, unknown, err := synergyKnownTotal(action.SynergyItems)
+				if err != nil {
+					return err
+				}
+				if unknown && order.netPaid() > 0 {
+					return orderConflict("Harga share barang Sinergi tambahan wajib dilengkapi karena pesanan sudah ada pembayaran.")
+				}
+				if known > maxOrderTotal-order.Subtotal-added-order.ShippingFee {
+					return httpapi.InputError("Total harga melebihi batas.")
+				}
+				added += known
+				if detail != "" {
+					detail += "; "
+				}
+				detail += synergyDetail
 			}
 			order.Subtotal += added
-			if err := checkOrderTotal(action.ConfirmedTotal, order.totalAmount(), order.netPaid() > 0); err != nil {
+			if _, unknown, err := orderSubtotalTx(ctx, tx, id); err != nil {
 				return err
+			} else if !unknown {
+				if err := checkOrderTotal(action.ConfirmedTotal, order.totalAmount(), order.netPaid() > 0); err != nil {
+					return err
+				}
 			}
 			eventDetail = detail
 			// Tambahan setelah lunas menjadi sisa tagihan, bukan lunas diam-diam.
@@ -518,6 +616,13 @@ func refreshPreparedStatus(ctx context.Context, tx *sql.Tx, id int) (string, err
 	if pending {
 		return "keep", nil
 	}
+	blocked, err := synergyBlocksPrepared(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if blocked {
+		return "keep", nil
+	}
 	return "prepared", nil
 }
 
@@ -594,7 +699,8 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 			return 0, "", notifications.ItemDelta{}, err
 		}
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
+	subtotal, _, err = orderSubtotalTx(ctx, tx, id)
+	if err != nil {
 		return 0, "", notifications.ItemDelta{}, err
 	}
 	if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
@@ -630,7 +736,15 @@ func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) er
 		return err
 	}
 	if len(entries) == 0 {
-		return orderConflict("Tidak ada barang untuk diproses.")
+		// Pesanan Sinergi saja memang tanpa pergerakan stok sendiri.
+		var synergy int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM synergy_items WHERE order_id=?", id).Scan(&synergy); err != nil {
+			return err
+		}
+		if synergy == 0 {
+			return orderConflict("Tidak ada barang untuk diproses.")
+		}
+		return nil
 	}
 	for _, entry := range entries {
 		before := entry.before

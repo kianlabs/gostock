@@ -177,6 +177,20 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot payment ledger check failed")
 		}
 	}
+	if version >= 12 {
+		// Kredit tidak negatif, settlement seimbang, dan buku kas tidak
+		// mencatat sumber yang sama dua kali.
+		var invalidSynergy bool
+		if err := db.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM store_credits WHERE remaining<0 OR remaining>amount)
+			OR EXISTS(SELECT 1 FROM settlements WHERE gross_share-total_deduction<>total_due
+				OR credit_applied+cash_paid<>total_due)
+			OR EXISTS(SELECT 1 FROM synergy_items WHERE share_price IS NOT NULL
+				AND deduction_per_pcs IS NOT NULL AND deduction_per_pcs>share_price)
+			OR EXISTS(SELECT 1 FROM finance_entries GROUP BY source_key HAVING COUNT(*)>1)`).Scan(&invalidSynergy); err != nil || invalidSynergy {
+			return errors.New("snapshot synergy finance check failed")
+		}
+	}
 	if version >= 10 {
 		var invalidKeep bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE keep_initial_until<=0 OR keep_extension_count NOT BETWEEN 0 AND 1 OR (keep_extension_count=1 AND keep_extended_at IS NULL))").Scan(&invalidKeep); err != nil || invalidKeep {

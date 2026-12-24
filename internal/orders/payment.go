@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kianlabs/gostock/internal/finance"
 	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
@@ -119,8 +120,22 @@ func recordPaymentEntries(ctx context.Context, tx *sql.Tx, orderID int, kind str
 				return "", "", orderConflict("Referensi ini sudah tercatat untuk pesanan ini. Periksa histori pembayaran.")
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,created_at)
-			VALUES(?,?,?,?,?,?,?,?,?)`, orderID, kind, entry.Amount, entry.AccountID, label, method, reason, entry.Reference, now.Unix()); err != nil {
+		var paymentID int
+		if err := tx.QueryRowContext(ctx, `INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,created_at)
+			VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, orderID, kind, entry.Amount, entry.AccountID, label, method, reason, entry.Reference, now.Unix()).Scan(&paymentID); err != nil {
+			return "", "", err
+		}
+		// Buku kas mengikuti ledger pembayaran dalam transaksi yang sama.
+		direction, category := "in", "customer_payment"
+		if kind == "refund" {
+			direction, category = "out", "customer_refund"
+		}
+		if err := finance.RecordTx(ctx, tx, finance.Entry{
+			Direction: direction, Category: category, Amount: entry.Amount,
+			AccountID: entry.AccountID, AccountLabel: label, Method: method,
+			OccurredAt: now.Unix(), Note: reason, SourceKind: "order_payment",
+			SourceID: paymentID, CreatedAt: now.Unix(),
+		}); err != nil {
 			return "", "", err
 		}
 		details = append(details, fmt.Sprintf("%s Rp%d", label, entry.Amount))

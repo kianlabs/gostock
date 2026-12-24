@@ -39,6 +39,7 @@ type OrderInput struct {
 	KeepUntil      int64               `json:"keep_until"`
 	FulfillmentAt  int64               `json:"fulfillment_at"`
 	Items          []OrderSelection    `json:"items"`
+	SynergyItems   []SynergyInput      `json:"synergy_items,omitempty"`
 	// SourceDeviceID berasal dari header X-Device-ID, bukan body, dan tidak
 	// ikut sidik jari idempoten.
 	SourceDeviceID string `json:"-"`
@@ -79,6 +80,9 @@ type Order struct {
 	AmountRefunded    int64  `json:"amount_refunded"`
 	OutstandingAmount int64  `json:"outstanding_amount"`
 	Quantity          int64  `json:"quantity"`
+	SynergyQuantity   int64  `json:"synergy_quantity"`
+	// Harga share belum lengkap: total yang tampil belum final.
+	HasUnknownPrice bool `json:"has_unknown_price"`
 	// PreparedQuantity total pcs yang sudah disiapkan dari semua barang.
 	PreparedQuantity int64  `json:"prepared_quantity"`
 	PhotoURL         string `json:"photo_url"`
@@ -94,10 +98,11 @@ type Order struct {
 
 type OrderDetail struct {
 	Order
-	Items     []OrderItem     `json:"items"`
-	Events    []OrderEvent    `json:"events"`
-	Payments  []PaymentRecord `json:"payments"`
-	ServerNow int64           `json:"server_now"`
+	Items        []OrderItem     `json:"items"`
+	SynergyItems []SynergyItem   `json:"synergy_items"`
+	Events       []OrderEvent    `json:"events"`
+	Payments     []PaymentRecord `json:"payments"`
+	ServerNow    int64           `json:"server_now"`
 }
 
 type OrderEvent struct {
@@ -112,6 +117,7 @@ type OrderAction struct {
 	RefundConfirmed bool                `json:"refund_confirmed"`
 	PaymentMethod   string              `json:"payment_method"`
 	Items           []OrderSelection    `json:"items"`
+	SynergyItems    []SynergyInput      `json:"synergy_items,omitempty"`
 	PaidConfirmed   bool                `json:"paid_confirmed,omitempty"`
 	Payments        []PaymentEntryInput `json:"payments,omitempty"`
 	RefundReason    string              `json:"refund_reason,omitempty"`
@@ -202,7 +208,26 @@ func validateOrder(input *OrderInput) error {
 	if input.PaymentStatus == "unpaid" && len(input.Payments) > 0 {
 		return httpapi.InputError("Pesanan belum lunas tidak dapat mencatat pembayaran sebagian.")
 	}
-	return validateOrderItems(input.Items)
+	if len(input.Items)+len(input.SynergyItems) == 0 ||
+		len(input.Items)+len(input.SynergyItems) > maxOrderItems {
+		return httpapi.InputError("Pilih antara 1 dan 200 baris barang pesanan.")
+	}
+	if len(input.Items) > 0 {
+		if err := validateOrderItems(input.Items); err != nil {
+			return err
+		}
+	}
+	if err := validateSynergyInputs(input.SynergyItems); err != nil {
+		return err
+	}
+	_, unknown, err := synergyKnownTotal(input.SynergyItems)
+	if err != nil {
+		return err
+	}
+	if unknown && input.PaymentStatus == "paid" {
+		return httpapi.InputError("Harga share barang Sinergi wajib dilengkapi sebelum pembayaran.")
+	}
+	return nil
 }
 
 // Cutoff Keep harian pukul 15.00 WIB: dicatat sebelum 15.00 jatuh tempo
