@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { generateRequestKey, isInventoryConflict, isUncertainMutationError } from "../api/inventory.ts";
-import { getDeviceId } from "./device-id.ts";
 import {
-  markPendingActive, markPendingUncertain, removePendingMutation, savePendingMutation,
+  hasBlockingPendingMutation, markPendingActive, markPendingUncertain,
+  PENDING_BLOCKED_MESSAGE, removePendingMutation, savePendingMutation,
+  subscribePendingMutations, subscribePendingResolved,
 } from "./uncertain-storage.ts";
 
 export const UNCERTAIN_MESSAGE =
@@ -43,16 +44,14 @@ export function uncertainSettle<TPayload>(
   return { phase: "failed" };
 }
 
+// Hanya metadata opaq tanpa payload pribadi (EXT006-PRIV).
 export interface PersistDescriptor {
   scope: string;
-  label: string;
-  path: string;
-  method: "POST";
-  body: unknown;
+  kindLabel: string;
 }
 
-// Mutasi berkunci idempotensi dengan snapshot payload+kunci asli.
-// Timeout/putus bukan bukti gagal: hanya retry payload yang sama yang aman.
+// Mutasi berkunci idempotensi dengan snapshot payload+kunci asli di memori
+// dan metadata opaq di localStorage (EXT006/PRIV/STORAGE/UX).
 export function useUncertainMutation<TPayload, TResult>(options: {
   mutationFn: (request: UncertainRequest<TPayload>) => Promise<TResult>;
   onSuccess?: (result: TResult, payload: TPayload) => void | Promise<void>;
@@ -60,7 +59,13 @@ export function useUncertainMutation<TPayload, TResult>(options: {
   persist?: (request: UncertainRequest<TPayload>) => PersistDescriptor | undefined;
 }) {
   const sending = useRef(false);
+  const [preSendError, setPreSendError] = useState<Error>();
   const queryClient = useQueryClient();
+  const hasDurablePending = useSyncExternalStore(
+    subscribePendingMutations,
+    () => hasBlockingPendingMutation(),
+    () => false,
+  );
   const mutation = useMutation({
     mutationFn: options.mutationFn,
     retry: false,
@@ -85,48 +90,76 @@ export function useUncertainMutation<TPayload, TResult>(options: {
       markPendingActive(request.key, false);
     },
   });
+
+  // EXT006-UX: jika banner global sudah merekonsiliasi operasi ini, reset
+  // hook yang masih terpasang agar layar tidak terkunci selamanya.
+  const activeOpKey = mutation.variables?.key;
+  useEffect(() => {
+    if (!activeOpKey) return;
+    return subscribePendingResolved((resolvedKey) => {
+      if (resolvedKey === activeOpKey) {
+        sending.current = false;
+        setPreSendError(undefined);
+        mutation.reset();
+      }
+    });
+  }, [activeOpKey, mutation]);
+
   const retryOnly = isUncertainMutationError(mutation.error);
   const busy = mutation.isPending;
-  function submit(request: UncertainRequest<TPayload>) {
+  const blockedByPending = !busy && !retryOnly && hasDurablePending;
+
+  function submit(request: UncertainRequest<TPayload>, isRetry: boolean) {
     if (sending.current) return;
-    sending.current = true;
-    const descriptor = options.persist?.(request);
-    if (descriptor) {
-      savePendingMutation({
-        ...descriptor,
-        key: request.key,
-        deviceId: getDeviceId(),
-        createdAt: Date.now(),
-      });
+    if (!isRetry && options.persist?.(request) && hasBlockingPendingMutation()) {
+      setPreSendError(new Error(PENDING_BLOCKED_MESSAGE));
+      return;
     }
+    const descriptor = options.persist?.(request);
+    if (descriptor && !isRetry) {
+      const saved = savePendingMutation({
+        opId: request.key,
+        scope: descriptor.scope,
+        kindLabel: descriptor.kindLabel,
+      });
+      if (!saved.ok) {
+        // EXT006-STORAGE: fail-safe — jangan kirim mutasi finansial bila
+        // penanda pemulihan tidak dapat disimpan secara durable.
+        setPreSendError(new Error(saved.error));
+        return;
+      }
+    }
+    setPreSendError(undefined);
+    sending.current = true;
     markPendingActive(request.key, true);
     mutation.mutate(request);
   }
   return {
     send(payload: TPayload) {
       if (retryOnly) return;
-      submit({ payload, key: generateRequestKey() });
+      submit({ payload, key: generateRequestKey() }, false);
     },
     retry() {
-      if (retryOnly && mutation.variables) submit(mutation.variables);
+      if (retryOnly && mutation.variables) submit(mutation.variables, true);
     },
     busy,
     retryOnly,
-    // Input dan aksi lain dikunci selama hasil belum pasti.
-    locked: busy || retryOnly,
-    error: mutation.error,
+    blockedByPending,
+    // Input dan aksi lain dikunci selama hasil belum pasti atau ada operasi
+    // durable yang belum direkonsiliasi (reload, new mount, tab lain).
+    locked: busy || retryOnly || blockedByPending,
+    error: preSendError ?? mutation.error,
     reset() {
-      if (!retryOnly) mutation.reset();
+      if (!retryOnly) {
+        setPreSendError(undefined);
+        mutation.reset();
+      }
     },
   };
 }
 
 export type UncertainMutation<TPayload, TResult> = ReturnType<typeof useUncertainMutation<TPayload, TResult>>;
 
-// Snapshot retry hidup di komponen anak (kartu, formulir, panel). Anak
-// melaporkan kuncinya ke induk, lalu induk mengunci tab/filter/rekap yang
-// bisa melepas anak itu sebelum hasil kiriman diketahui. Tanpa ini tombol
-// Coba lagi ikut hilang dan pengguna tergoda mencatat ulang.
 export type UncertainLockReporter = (source: string, locked: boolean) => void;
 
 export function updateUncertainLocks(
@@ -139,10 +172,6 @@ export function updateUncertainLocks(
   return next;
 }
 
-// Laporkan kunci milik sendiri saja, bukan kunci gabungan dari induk,
-// agar tidak saling mengunci selamanya. Lepas laporan saat komponen
-// benar-benar dilepas (mis. keluar layar setelah konfirmasi buang draft)
-// supaya induk tidak terkunci oleh komponen yang sudah tidak ada.
 export function useReportUncertainLock(
   source: string, locked: boolean, onLockedChange?: UncertainLockReporter,
 ) {
@@ -153,9 +182,6 @@ export function useReportUncertainLock(
   }, [source, locked, onLockedChange]);
 }
 
-// Kiriman baru ditahan selama hasil belum pasti (retry payload asli) dan
-// selama konflik 409 belum ditinjau ulang: revisi/total di formulir sudah
-// basi, jadi kiriman berikutnya wajib menunggu reset + data terbaru.
 export function sendBlockedUntilReview(error: unknown): boolean {
   return isUncertainMutationError(error) || isInventoryConflict(error);
 }

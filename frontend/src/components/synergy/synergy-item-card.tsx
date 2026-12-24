@@ -18,13 +18,14 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 
 const paymentLabels = { paid: "Lunas", unpaid: "Belum lunas", refunded: "Dikembalikan" } as const;
 
-export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange }: {
+export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange, onDirtyChange }: {
   item: SynergyItem;
   selectable?: boolean;
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
   disabled?: boolean;
   onLockedChange?: UncertainLockReporter;
+  onDirtyChange?: UncertainLockReporter;
 }) {
   const [panel, setPanel] = useState<"price" | "cancel" | "return">();
   const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
@@ -45,12 +46,9 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const mutation = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: SynergyItemAction; key: string }) =>
       synergyItemAction(item.id, payload, key),
-    persist: ({ payload }) => ({
-      scope: `synergy:item:${item.id}:${payload.action}`,
-      label: `Aksi barang Sinergi ${item.item_name} (${payload.action})`,
-      path: `/api/synergy/items/${item.id}/actions`,
-      method: "POST",
-      body: payload,
+    persist: () => ({
+      scope: `synergy:item:${item.id}`,
+      kindLabel: "Tindakan barang Sinergi",
     }),
     invalidate: [synergyKey, ordersKey, ["partner-stores"], ["finance"]],
     onSuccess: () => {
@@ -62,6 +60,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   // Laporkan kunci kartu ini saja; prop disabled adalah kunci gabungan
   // dari induk dan tidak boleh ikut dilaporkan balik.
   useReportUncertainLock(`item-${item.id}`, mutation.locked, onLockedChange);
+  useReportUncertainLock(`item-${item.id}`, panel !== undefined && !mutation.locked, onDirtyChange);
   const busy = mutation.locked || !!disabled;
   const act = (action: SynergyItemAction) => mutation.send(action);
   const editable = item.settlement_status === "unsettled"

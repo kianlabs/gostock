@@ -43,9 +43,10 @@ function rowAmount(raw: string): number | undefined {
   return parseRupiahAmount(raw);
 }
 
-export function QuickEntry({ existingOrderId, onLockedChange }: {
+export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
   existingOrderId?: number;
   onLockedChange?: UncertainLockReporter;
+  onDirtyChange?: UncertainLockReporter;
 }) {
   const stores = useQuery({
     queryKey: [...partnerStoresKey, "active"],
@@ -74,12 +75,9 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
 
   const addStore = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { name: string }; key: string }) => createPartnerStore(payload.name, key),
-    persist: ({ payload }) => ({
+    persist: () => ({
       scope: "synergy:store:create",
-      label: `Tambah toko asal ${payload.name}`,
-      path: "/api/synergy/stores",
-      method: "POST",
-      body: { name: payload.name },
+      kindLabel: "Penambahan toko asal Sinergi",
     }),
     invalidate: [partnerStoresKey],
     onSuccess: (store) => {
@@ -147,6 +145,7 @@ export function QuickEntry({ existingOrderId, onLockedChange }: {
   // Tab Sinergi dikunci induk selama kiriman/tambah toko belum pasti,
   // agar formulir ini tidak dilepas dan snapshot retry-nya hilang.
   useReportUncertainLock("quick-entry", locked, onLockedChange);
+  useReportUncertainLock("quick-entry", dirty && !locked, onDirtyChange);
   useDraftGuard(addStore.locked, UNCERTAIN_MESSAGE);
 
   function sendOrder() {

@@ -22,7 +22,7 @@ export function WhatsAppShareScreen() {
   });
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [captionOverride, setCaptionOverride] = useState<string>();
+  const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
   const [prepared, setPrepared] = useState<{ key: string; files: File[] }>();
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -36,13 +36,15 @@ export function WhatsAppShareScreen() {
     ? candidates.filter((item) => `${item.productName} ${item.motifName}`.toLowerCase().includes(query))
     : candidates;
   const selected = candidates.filter((item) => selectedIds.has(item.motifId));
-  const caption = captionOverride ?? shareCaption(selected);
-  // Ikat foto yang sudah disiapkan ke snapshot katalog lengkap (foto, ready,
+  // Ikat foto dan caption yang diubah ke snapshot katalog lengkap (foto, ready,
   // ukuran, dan harga) agar refetch yang mengubah stok/harga langsung
-  // membatalkan payload lama (NEW13).
+  // membatalkan payload dan caption lama tanpa mengirim stale diam-diam (NEW13).
   const selectionKey = selected.map((item) =>
     `${item.motifId}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`,
   ).join("|");
+  const captionOverride = captionDraft?.key === selectionKey ? captionDraft.text : undefined;
+  const staleCaption = !!captionDraft && captionDraft.key !== selectionKey && selected.length > 0;
+  const caption = captionOverride ?? shareCaption(selected);
   const files = prepared?.key === selectionKey ? prepared.files : undefined;
   const stalePrepared = !!prepared && prepared.key !== selectionKey && selected.length > 0;
   const plan = files ? sharePlan(navigator, files, caption) : undefined;
@@ -51,7 +53,7 @@ export function WhatsAppShareScreen() {
   function toggle(item: ShareCandidate) {
     setError(undefined);
     setNotice(undefined);
-    setCaptionOverride(undefined);
+    setCaptionDraft(undefined);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(item.motifId)) next.delete(item.motifId);
@@ -201,9 +203,12 @@ export function WhatsAppShareScreen() {
           <label className="grid gap-1.5 text-sm text-muted-foreground">
             Caption (bisa diubah)
             <textarea value={caption} rows={Math.min(14, caption.split("\n").length + 1)}
-              onChange={(event) => setCaptionOverride(event.currentTarget.value)}
+              onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
               className="min-h-11 w-full min-w-0 rounded-search bg-secondary px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
           </label>
+          {staleCaption && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
+            Data stok, harga, atau pilihan motif berubah sejak caption diedit. Caption direset mengikuti data terbaru; periksa kembali sebelum membagikan.
+          </p>}
           {stalePrepared && <p role="alert" className="rounded-search bg-keep/15 p-3 text-sm text-keep">
             Data stok, harga, atau foto berubah sejak disiapkan. Tekan Siapkan foto ulang sebelum membagikan.
           </p>}

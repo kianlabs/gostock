@@ -93,6 +93,7 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *noti
 	payments.Register(router, db)
 	synergy.Register(router, db)
 	finance.Register(router, db)
+	registerOperationRoutes(router, db)
 	notificationService.Register(router)
 	// Service worker frontend disajikan dari akar agar cakupannya "/".
 	if len(frontend) > 0 {

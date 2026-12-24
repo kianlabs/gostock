@@ -53,7 +53,8 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   const itemMutation = useOrderWrite();
   const { pending: pendingItems, done: doneItems } = splitPreparedItems(order.items);
   const ownQuantity = Math.max(0, order.quantity - order.synergy_quantity);
-  const remainingPcs = Math.max(0, order.quantity - order.prepared_quantity);
+  const ownPreparedPcs = preparedPcs(order.items);
+  const ownRemainingPcs = Math.max(0, ownQuantity - ownPreparedPcs);
   const toggleItem = (item: OrderItem) => itemMutation.send(`/api/orders/${order.id}/actions`, {
     action: "set_item_prepared", item_id: item.id,
     prepared: !isItemPrepared(item), expected_revision: order.revision,
@@ -113,9 +114,11 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang sendiri ({ownQuantity} pcs)</h2>
         {active && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
       </header>
-      {active && (remainingPcs > 0
-        ? <p className="mb-2 px-3 text-sm font-semibold text-keep">Belum disiapkan {remainingPcs} pcs{preparedPcs(order.items) > 0 && <span className="text-ready"> · sudah disiapkan {preparedPcs(order.items)} pcs</span>}</p>
-        : <p className="mb-2 px-3 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>)}
+      {active && (order.items.length === 0
+        ? <p className="mb-2 px-3 text-sm text-muted-foreground">Tidak ada barang stok sendiri pada pesanan ini.</p>
+        : ownRemainingPcs > 0
+          ? <p className="mb-2 px-3 text-sm font-semibold text-keep">Belum disiapkan {ownRemainingPcs} pcs{ownPreparedPcs > 0 && <span className="text-ready"> · sudah disiapkan {ownPreparedPcs} pcs</span>}</p>
+          : <p className="mb-2 px-3 text-sm font-semibold text-ready">Semua barang sendiri sudah disiapkan</p>)}
       <StockMutationError error={itemMutation.error} uncertain={itemMutation.retryOnly} />
       {itemMutation.retryOnly && <Button className={actionClass} onClick={itemMutation.retry}>Coba lagi</Button>}
       {itemMutation.conflict && <div role="alert" className="mb-2 grid gap-2 px-3 text-sm text-keep">
@@ -213,7 +216,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
             </div>
             <span className="text-xs text-muted-foreground">
               {payment.method === "cash" ? "Tunai" : payment.method === "transfer" ? "Transfer" : "Metode tidak diketahui"}
-              {payment.is_historical ? " · Histori lama" : ""}
+              {payment.is_historical ? " · Waktu estimasi (histori lama)" : ""}
               {payment.reference ? ` · Ref ${payment.reference}` : ""}
               {" · "}{orderDate.format(payment.created_at * 1000)} WIB
             </span>

@@ -12,9 +12,9 @@ import {
   updateUncertainLocks, type UncertainState,
 } from "./src/lib/use-uncertain-mutation.ts";
 import {
-  PENDING_MUTATIONS_KEY, isPendingActive, listPendingMutations, markPendingActive,
-  markPendingUncertain, removePendingMutation, replayPendingMutation, savePendingMutation,
-  type StorageLike,
+  PENDING_MUTATIONS_KEY, hasBlockingPendingMutation, isPendingActive, listPendingMutations,
+  markPendingActive, markPendingUncertain, removePendingMutation, savePendingMutation,
+  updatePendingMutation, type StorageLike,
 } from "./src/lib/uncertain-storage.ts";
 
 function memoryStorage(): StorageLike & { data: Map<string, string> } {
@@ -141,7 +141,7 @@ test("tab, filter, rekap, dan toggle Sinergi terkunci selama anak uncertain", ()
   assert.ok(screen.includes("bulk.locked || toggleStore.locked || childLocks.size > 0"));
   // Tab, filter, bulk, kartu, muat lagi, Lihat rekap, toggle, panel.
   assert.ok((screen.match(/disabled=\{navigationLocked\}/g) ?? []).length >= 6, screen);
-  assert.ok(screen.includes("selected.size === 0 || navigationLocked"));
+  assert.ok(screen.includes("selectedEligible.length === 0 || navigationLocked"));
   assert.ok(screen.includes("items.isFetchingNextPage || navigationLocked"));
   assert.ok(screen.includes("navigationLocked={navigationLocked} onLockedChange={reportLock}"));
   assert.ok((screen.match(/onLockedChange=\{reportLock\}/g) ?? []).length >= 3);
@@ -176,42 +176,64 @@ test("tab, filter, rekap, dan toggle Sinergi terkunci selama anak uncertain", ()
   assert.ok(settlement.includes("Tinjau ulang rekap"));
 });
 
-test("penyimpanan transaksi belum pasti tahan muat ulang dan menjaga kunci asli", async (t) => {
+test("penyimpanan transaksi belum pasti opaq, fail-safe, dan memblokir duplikasi (EXT006)", async () => {
   const storage = memoryStorage();
-  savePendingMutation({
-    scope: "synergy:settlement:2",
-    label: "Settlement Toko A",
-    path: "/api/synergy/settlements",
-    method: "POST",
-    body: { store_id: 2, payments: [{ account_id: 1, amount: 90000 }], note: "uji" },
-    key: "idem-settle-1",
-    deviceId: "dev-123",
+  const saved = savePendingMutation({
+    opId: "idem-settle-1",
+    scope: "synergy:settlement",
+    kindLabel: "Settlement toko Sinergi",
+    dbInstanceId: "db-inst-a",
     createdAt: 1000,
   }, storage);
+  assert.equal(saved.ok, true);
   assert.equal(listPendingMutations(storage).length, 1);
+  assert.equal(hasBlockingPendingMutation(storage), true);
+  assert.equal(storage.getItem(PENDING_MUTATIONS_KEY)?.includes("body"), false);
   markPendingUncertain("idem-settle-1", storage);
   assert.equal(listPendingMutations(storage)[0].uncertain, true);
 
+  // Format lama yang membawa payload pribadi harus disanitasi saat dibaca (EXT006-PRIV).
+  storage.setItem(PENDING_MUTATIONS_KEY, JSON.stringify([{
+    scope: "finance:manual",
+    label: "Pengeluaran rahasia Rp5000",
+    key: "legacy-1",
+    body: { note: "CATATAN-RAHASIA" },
+    createdAt: 2000,
+  }]));
+  const sanitized = listPendingMutations(storage);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].opId, "legacy-1");
+  assert.equal(JSON.stringify(sanitized[0]).includes("CATATAN-RAHASIA"), false);
+  assert.equal(JSON.stringify(sanitized[0]).includes("Pengeluaran rahasia"), false);
+
+  // Setelah server mengonfirmasi not_found, kunci dapat dibuka.
+  updatePendingMutation("legacy-1", { verifiedNotFound: true, uncertain: false }, storage);
+  assert.equal(hasBlockingPendingMutation(storage), false);
+
   // Hapus dengan kunci lama yang tidak cocok tidak menghapus rekaman baru.
-  removePendingMutation("synergy:settlement:2", "kunci-lain", storage);
+  removePendingMutation("finance:manual", "kunci-lain", storage);
   assert.equal(listPendingMutations(storage).length, 1);
-
-  // Replay mengirim path, method, body, Idempotency-Key, dan X-Device-ID asli.
-  let seen: { url: string; init: RequestInit } | undefined;
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    seen = { url, init };
-    return Response.json({ id: 99 });
-  });
-  await replayPendingMutation(listPendingMutations(storage)[0]);
-  assert.equal(seen?.url, "/api/synergy/settlements");
-  assert.equal(seen?.init.method, "POST");
-  assert.equal((seen?.init.headers as Record<string, string>)["Idempotency-Key"], "idem-settle-1");
-  assert.equal((seen?.init.headers as Record<string, string>)["X-Device-ID"], "dev-123");
-  assert.equal(JSON.parse(seen?.init.body as string).store_id, 2);
-
-  removePendingMutation("synergy:settlement:2", "idem-settle-1", storage);
+  removePendingMutation("finance:manual", "legacy-1", storage);
   assert.equal(listPendingMutations(storage).length, 0);
   assert.equal(storage.data.has(PENDING_MUTATIONS_KEY), false);
+
+  // Storage penuh/diblokir wajib mengembalikan ok:false, tidak menelan error (EXT006-STORAGE).
+  const fullStorage: StorageLike = {
+    getItem: () => null,
+    setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: () => {},
+  };
+  const failed = savePendingMutation({
+    opId: "idem-quota",
+    scope: "finance:manual",
+    kindLabel: "Catatan pengeluaran kas",
+  }, fullStorage);
+  assert.equal(failed.ok, false);
+  assert.equal(savePendingMutation({
+    opId: "idem-missing",
+    scope: "finance:manual",
+    kindLabel: "Catatan pengeluaran kas",
+  }, undefined as never).ok, false);
 
   // JSON rusak di storage tidak melempar exception.
   storage.setItem(PENDING_MUTATIONS_KEY, "{rusak");
@@ -222,6 +244,27 @@ test("penyimpanan transaksi belum pasti tahan muat ulang dan menjaga kunci asli"
   assert.equal(isPendingActive("k-flight"), true);
   markPendingActive("k-flight", false);
   assert.equal(isPendingActive("k-flight"), false);
+});
+
+test("regresi Remediation 03: scope backend, banner tanpa dismiss manual, NEW09/13/14/18/bulk", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const banner = read("./src/components/layout/pending-recovery-banner.tsx");
+  assert.ok(banner.includes("Periksa status server"));
+  assert.ok(!banner.includes("Sudah dicek"));
+  assert.ok(banner.includes("fetchOperationStatus"));
+
+  // Semua scope frontend cocok dengan inventory_requests backend.
+  assert.ok(read("./src/components/orders/use-order-write.ts").includes('"orders:create"'));
+  assert.ok(read("./src/components/orders/use-order-write.ts").includes("orders:action:"));
+  assert.ok(read("./src/components/payments/payment-accounts-screen.tsx").includes('"payments:account:create"'));
+  assert.ok(read("./src/components/synergy/settlement-panel.tsx").includes('"synergy:settlement"'));
+
+  // NEW09, NEW13, NEW14, NEW18, dan bulk eligibility guard.
+  assert.ok(read("./src/components/orders/order-detail.tsx").includes("Waktu estimasi (histori lama)"));
+  assert.ok(read("./src/components/orders/order-detail.tsx").includes("ownRemainingPcs"));
+  assert.ok(read("./src/components/share/whatsapp-share-screen.tsx").includes("staleCaption"));
+  assert.ok(read("./src/components/synergy/synergy-screen.tsx").includes("confirmInternalSwitch"));
+  assert.ok(read("./src/components/synergy/synergy-screen.tsx").includes("isBulkEligible(item)"));
 });
 
 test("AppLayout memasang banner pemulihan dan semua jalur idempoten dipersistensikan", () => {
@@ -252,7 +295,7 @@ test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
   assert.ok(quick.includes("fulfillment_at: fulfillmentValue"));
   // NEW12 & NEW17: reset pilihan bulk saat ganti filter toko + group by store_id.
   const synergyScreen = read("./src/components/synergy/synergy-screen.tsx");
-  assert.ok(synergyScreen.includes("setStoreFilter(Number(event.currentTarget.value));"));
+  assert.ok(synergyScreen.includes("setStoreFilter(nextStore);"));
   assert.ok(synergyScreen.includes("groups.get(item.store_id)"));
   // NEW13 & NEW21: stale share key lengkap + label jujur bukan bukti terkirim.
   const share = read("./src/components/share/whatsapp-share-screen.tsx");

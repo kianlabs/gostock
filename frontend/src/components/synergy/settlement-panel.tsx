@@ -20,10 +20,11 @@ import {
 } from "@/lib/use-uncertain-mutation";
 import { SynergyItemCard } from "./synergy-item-card";
 
-export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
+export function SettlementPanel({ store, navigationLocked, onLockedChange, onDirtyChange }: {
   store: PartnerStore;
   navigationLocked?: boolean;
   onLockedChange?: UncertainLockReporter;
+  onDirtyChange?: UncertainLockReporter;
 }) {
   const preview = useQuery({
     queryKey: [...synergyKey, "settlement-preview", store.id],
@@ -49,12 +50,9 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
     mutationFn: ({ payload, key }: {
       payload: { payments: ReturnType<typeof toPaymentEntries>; note: string }; key: string;
     }) => createSettlement(store.id, payload.payments, payload.note, key),
-    persist: ({ payload }) => ({
-      scope: `synergy:settlement:${store.id}`,
-      label: `Settlement ${store.name}`,
-      path: "/api/synergy/settlements",
-      method: "POST",
-      body: { store_id: store.id, payments: payload.payments, note: payload.note },
+    persist: () => ({
+      scope: "synergy:settlement",
+      kindLabel: "Settlement toko Sinergi",
     }),
     invalidate: [synergyKey, partnerStoresKey, ["finance"]],
     onSuccess: (settlement) => {
@@ -67,12 +65,10 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange }: {
     },
   });
   const settleConflict = isInventoryConflict(settle.error);
-  useDraftGuard(
-    settle.locked || note.trim() !== "" || rows.some((row) => row.amount.trim() !== ""),
-    settle.locked ? UNCERTAIN_MESSAGE : undefined);
-  // Laporkan kunci settlement ini saja agar induk mengunci tab dan
-  // Lihat rekap; kartu di dalam panel melaporkan kuncinya sendiri.
+  const hasDraft = note.trim() !== "" || rows.some((row) => row.amount.trim() !== "");
+  useDraftGuard(settle.locked || hasDraft, settle.locked ? UNCERTAIN_MESSAGE : undefined);
   useReportUncertainLock(`settlement-${store.id}`, settle.locked, onLockedChange);
+  useReportUncertainLock(`settlement-${store.id}`, hasDraft && !settle.locked, onDirtyChange);
   // Pesan server ditampilkan apa adanya, mis. total setoran melebihi
   // batas aman (overflow), bukan diganti pesan generik gagal muat.
   const previewErrorMessage = preview.error instanceof Error

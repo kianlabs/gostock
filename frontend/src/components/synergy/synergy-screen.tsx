@@ -11,6 +11,7 @@ import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { confirmAction } from "@/lib/confirm";
 import {
   UNCERTAIN_MESSAGE, updateUncertainLocks, useUncertainMutation, type UncertainLockReporter,
 } from "@/lib/use-uncertain-mutation";
@@ -32,6 +33,12 @@ const tabs: { id: Tab; label: string }[] = [
   { id: "rekap", label: "Toko & rekap" },
 ];
 
+function isBulkEligible(item: SynergyItem): boolean {
+  return item.settlement_status === "unsettled"
+    && item.fulfillment_status !== "cancelled"
+    && item.fulfillment_status !== "returned";
+}
+
 export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const existingOrderId = Number(params.get("pesanan")) || undefined;
   const [tab, setTab] = useState<Tab>(existingOrderId || params.get("tab") === "entry" ? "entry" : "active");
@@ -47,12 +54,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const bulk = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: { itemIds: number[]; deduction: number }; key: string }) =>
       bulkDeduction(payload.itemIds, payload.deduction, key),
-    persist: ({ payload }) => ({
+    persist: () => ({
       scope: "synergy:bulk-deduction",
-      label: `Potongan massal ${payload.itemIds.length} barang Sinergi`,
-      path: "/api/synergy/items/bulk-deduction",
-      method: "POST",
-      body: { item_ids: payload.itemIds, deduction_per_pcs: payload.deduction },
+      kindLabel: "Potongan massal Sinergi",
     }),
     invalidate: [synergyKey, partnerStoresKey],
     onSuccess: () => {
@@ -80,6 +84,28 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     setChildLocks((current) => updateUncertainLocks(current, source, locked));
   }, []);
   const navigationLocked = bulk.locked || toggleStore.locked || childLocks.size > 0;
+  // Draft biasa (belum disubmit) dipisahkan dari kunci transaksi belum pasti (NEW14).
+  const [childDirty, setChildDirty] = useState<ReadonlySet<string>>(new Set());
+  const reportDirty = useCallback<UncertainLockReporter>((source, dirty) => {
+    setChildDirty((current) => updateUncertainLocks(current, source, dirty));
+  }, []);
+  const hasOrdinaryDraft = childDirty.size > 0;
+
+  async function confirmInternalSwitch(action: () => void) {
+    if (navigationLocked) return;
+    if (hasOrdinaryDraft) {
+      const approved = await confirmAction(
+        "Ada isian yang belum disimpan. Pindah tampilan akan membuang draft sementara tersebut.",
+        {
+          title: "Buang perubahan sementara?",
+          confirmLabel: "Pindah & buang",
+          cancelLabel: "Tetap di sini",
+        },
+      );
+      if (!approved) return;
+    }
+    action();
+  }
 
   const view = tab !== "entry" && tab !== "rekap" ? tab : undefined;
   const items = useInfiniteQuery({
@@ -95,6 +121,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   });
   const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
   const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
+  // Pangkas pilihan bulk yang sudah tidak eligible setelah refetch/perubahan status (P3).
+  const eligibleIds = useMemo(() => new Set(allItems.filter(isBulkEligible).map((item) => item.id)), [allItems]);
+  const selectedEligible = useMemo(() => [...selected].filter((id) => eligibleIds.has(id)), [selected, eligibleIds]);
   const grouped = useMemo(() => {
     // Kelompokkan berdasarkan store_id stabil agar rename toko tidak memecah
     // daftar dan dua toko dengan nama historis sama tidak tergabung (NEW17).
@@ -135,7 +164,10 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
           variant={tab === id ? "default" : "secondary"}
           className="h-11 shrink-0 rounded-full px-4"
           disabled={navigationLocked}
-          onClick={() => { setTab(id); setSelected(new Set()); }}>
+          onClick={() => {
+            if (tab === id) return;
+            void confirmInternalSwitch(() => { setTab(id); setSelected(new Set()); });
+          }}>
           {label}
         </Button>
       ))}
@@ -148,16 +180,20 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       </p>
     )}
 
-    {tab === "entry" && <QuickEntry existingOrderId={existingOrderId} onLockedChange={reportLock} />}
+    {tab === "entry" && <QuickEntry existingOrderId={existingOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
 
     {view && <div className="grid gap-3">
       <Field label="Filter toko asal">
         <select className={fieldClass} value={storeFilter} disabled={navigationLocked}
           onChange={(event) => {
-            setStoreFilter(Number(event.currentTarget.value));
-            // Bersihkan pilihan bulk saat pindah filter toko agar ID tersembunyi
-            // tidak ikut terproses diam-diam (NEW12).
-            setSelected(new Set());
+            const nextStore = Number(event.currentTarget.value);
+            if (nextStore === storeFilter) return;
+            void confirmInternalSwitch(() => {
+              setStoreFilter(nextStore);
+              // Bersihkan pilihan bulk saat pindah filter toko agar ID tersembunyi
+              // tidak ikut terproses diam-diam (NEW12).
+              setSelected(new Set());
+            });
           }}>
           <option value={0}>Semua toko</option>
           {(stores.data?.stores ?? []).map((store) => (
@@ -187,13 +223,13 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   </Field>
                 </div>
                 <Button type="button" className="h-11 rounded-full px-4"
-                  disabled={selected.size === 0 || navigationLocked
+                  disabled={selectedEligible.length === 0 || navigationLocked
                     || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
                   onClick={() => bulk.send({
-                    itemIds: [...selected],
+                    itemIds: selectedEligible,
                     deduction: bulkValue.trim() === "0" ? 0 : parseRupiahAmount(bulkValue)!,
                   })}>
-                  Terapkan ke {selected.size} barang
+                  Terapkan ke {selectedEligible.length} barang
                 </Button>
               </div>
               <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
@@ -207,11 +243,12 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               {group.items.map((item) => <SynergyItemCard key={item.id} item={item}
                 disabled={navigationLocked}
                 onLockedChange={reportLock}
-                selectable={view === "active"}
-                selected={selected.has(item.id)}
+                onDirtyChange={reportDirty}
+                selectable={view === "active" && isBulkEligible(item)}
+                selected={eligibleIds.has(item.id) && selected.has(item.id)}
                 onSelect={(checked) => setSelected((current) => {
                   const next = new Set(current);
-                  if (checked) next.add(item.id); else next.delete(item.id);
+                  if (checked && isBulkEligible(item)) next.add(item.id); else next.delete(item.id);
                   return next;
                 })} />)}
             </section>)}
@@ -250,7 +287,10 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   <div className="flex gap-2">
                     <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs"
                       disabled={navigationLocked}
-                      onClick={() => setRekapStoreId(store.id)}>Lihat rekap</Button>
+                      onClick={() => {
+                        if (rekapStoreId === store.id) return;
+                        void confirmInternalSwitch(() => setRekapStoreId(store.id));
+                      }}>Lihat rekap</Button>
                     <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs"
                       disabled={navigationLocked}
                       onClick={() => toggleStore.send({ id: store.id, archived: !store.archived })}>
@@ -267,7 +307,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             </ul>
             <UncertainFeedback error={toggleStore.error} busy={toggleStore.busy} retryOnly={toggleStore.retryOnly} onRetry={toggleStore.retry} />
             {rekapStore && <SettlementPanel key={rekapStore.id} store={rekapStore}
-              navigationLocked={navigationLocked} onLockedChange={reportLock} />}
+              navigationLocked={navigationLocked} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
           </>}
     </div>}
   </AppLayout>;

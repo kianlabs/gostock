@@ -68,12 +68,9 @@ export function FinanceScreen() {
       payload: { category: string; amount: number; account_id: number; occurred_at: number; note: string };
       key: string;
     }) => createManualFinance(payload, key),
-    persist: ({ payload }) => ({
+    persist: () => ({
       scope: "finance:manual",
-      label: `Pengeluaran kas ${formatRupiah(payload.amount)}`,
-      path: "/api/finance/manual",
-      method: "POST",
-      body: payload,
+      kindLabel: "Catatan pengeluaran kas",
     }),
     invalidate: [financeKey],
     onSuccess: () => {
@@ -90,10 +87,7 @@ export function FinanceScreen() {
       correctFinanceEntry(payload.id, payload.reason, key),
     persist: ({ payload }) => ({
       scope: `finance:correction:${payload.id}`,
-      label: `Koreksi catatan kas #${payload.id}`,
-      path: `/api/finance/entries/${payload.id}/correction`,
-      method: "POST",
-      body: { reason: payload.reason },
+      kindLabel: "Koreksi catatan Buku Kas",
     }),
     invalidate: [financeKey],
     onSuccess: () => {
@@ -172,7 +166,7 @@ export function FinanceScreen() {
               Selisih ini bukan laba dan bukan saldo rekening. Kredit toko tidak masuk kas;
               settlement hanya mencatat uang aktual yang dibayar. Catatan manual yang sudah dikoreksi
               dan baris pembaliknya tetap tampil di riwayat tetapi tidak dihitung sebagai arus kas.
-              Filter harian tidak memasukkan histori lama yang waktu aktualnya tidak diketahui.
+              Filter harian, mingguan, dan bulanan tidak memasukkan histori lama yang waktu aktualnya tidak diketahui (pilih Semua untuk melihat total keseluruhan).
             </p>
             <div className="mt-2 grid gap-1 text-sm">
               {Object.entries(data.by_method).map(([method, totals]) => (
