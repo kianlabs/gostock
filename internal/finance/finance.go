@@ -167,19 +167,24 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	tests := []string{"1=1"}
 	var args []any
 	if from > 0 {
-		tests = append(tests, "occurred_at>=? AND occurred_at<?")
+		tests = append(tests, "f.occurred_at>=? AND f.occurred_at<?")
 		args = append(args, from, to)
+		if filter.Period == "day" {
+			// Waktu pembayaran historis berasal dari updated_at, bukan event aktual:
+			// jangan dimasukkan ke filter harian seolah tanggal pasti (NEW09).
+			tests = append(tests, "f.is_historical=0")
+		}
 	}
 	if filter.AccountID > 0 {
-		tests = append(tests, "account_id=?")
+		tests = append(tests, "f.account_id=?")
 		args = append(args, filter.AccountID)
 	}
 	if filter.Direction != "" {
-		tests = append(tests, "direction=?")
+		tests = append(tests, "f.direction=?")
 		args = append(args, filter.Direction)
 	}
 	if filter.Category != "" {
-		tests = append(tests, "category=?")
+		tests = append(tests, "f.category=?")
 		args = append(args, filter.Category)
 	}
 	where := strings.Join(tests, " AND ")
@@ -192,13 +197,27 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	}
 	defer release()
 	if err := conn.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM finance_entries WHERE "+where, args...).Scan(&summary.Total); err != nil {
+		"SELECT COUNT(*) FROM finance_entries f WHERE "+where, args...).Scan(&summary.Total); err != nil {
 		return Summary{}, err
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT method,account_id,account_label,
-		COALESCE(SUM(amount) FILTER (WHERE direction='in'),0),
-		COALESCE(SUM(amount) FILTER (WHERE direction='out'),0)
-		FROM finance_entries WHERE `+where+` GROUP BY method,account_id,account_label ORDER BY account_id`, args...)
+	// Ringkasan kas hanya menghitung uang aktual: catatan manual yang sudah
+	// dikoreksi beserta baris pembaliknya tetap tampil di riwayat audit,
+	// tetapi tidak menjadi pemasukan atau pengeluaran fiktif (NEW10).
+	// Pengelompokan memakai account_id stabil agar rename rekening tidak
+	// memecah satu rekening menjadi dua baris ringkasan (NEW16).
+	rows, err := conn.QueryContext(ctx, `SELECT
+		CASE pa.kind WHEN 'cash' THEN 'cash' WHEN 'bank' THEN 'transfer' ELSE 'unknown' END,
+		f.account_id,
+		COALESCE(pa.label, MAX(f.account_label)),
+		COALESCE(SUM(f.amount) FILTER (WHERE f.direction='in'),0),
+		COALESCE(SUM(f.amount) FILTER (WHERE f.direction='out'),0)
+		FROM finance_entries f
+		LEFT JOIN payment_accounts pa ON pa.id = f.account_id
+		WHERE `+where+`
+		  AND f.category <> 'correction'
+		  AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id)
+		GROUP BY f.account_id
+		ORDER BY f.account_id`, args...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -233,14 +252,14 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 		if err != nil {
 			return Summary{}, err
 		}
-		entryTests = append(entryTests, "(occurred_at<? OR (occurred_at=? AND id<?))")
+		entryTests = append(entryTests, "(f.occurred_at<? OR (f.occurred_at=? AND f.id<?))")
 		entryArgs = append(entryArgs, occurred, occurred, id)
 	}
 	// Ambil satu baris ekstra hanya untuk tahu masih ada halaman berikut.
 	entryArgs = append(entryArgs, filter.Limit+1)
-	entryRows, err := conn.QueryContext(ctx, `SELECT id,direction,category,amount,account_id,account_label,method,
-		occurred_at,note,source_kind,source_id,COALESCE(correction_of,0),is_historical,created_at
-		FROM finance_entries WHERE `+strings.Join(entryTests, " AND ")+` ORDER BY occurred_at DESC,id DESC LIMIT ?`, entryArgs...)
+	entryRows, err := conn.QueryContext(ctx, `SELECT f.id,f.direction,f.category,f.amount,f.account_id,f.account_label,f.method,
+		f.occurred_at,f.note,f.source_kind,f.source_id,COALESCE(f.correction_of,0),f.is_historical,f.created_at
+		FROM finance_entries f WHERE `+strings.Join(entryTests, " AND ")+` ORDER BY f.occurred_at DESC,f.id DESC LIMIT ?`, entryArgs...)
 	if err != nil {
 		return Summary{}, err
 	}

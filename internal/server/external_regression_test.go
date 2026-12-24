@@ -176,8 +176,11 @@ func TestExternalCorrectionActualCash(t *testing.T) {
 	requireInventoryStatus(t, corrDup, http.StatusConflict)
 
 	after := financeSummary(t, f, "period=day&date="+day)
-	if after.Difference != 0 || after.ByMethod["cash"].In != 25000 || after.ByMethod["cash"].Out != 25000 || len(after.Entries) != 2 {
-		t.Fatalf("setelah koreksi di hari yang sama = %+v", after)
+	if after.TotalIn != 0 || after.TotalOut != 0 || after.Difference != 0 || len(after.Entries) != 2 {
+		t.Fatalf("NEW10: koreksi tidak boleh membuat arus kas fiktif: %+v", after)
+	}
+	if _, hasCash := after.ByMethod["cash"]; hasCash {
+		t.Fatalf("NEW10: metode kas tidak boleh memuat nominal koreksi fiktif: %+v", after.ByMethod)
 	}
 	// Total keseluruhan tetap sama dengan uang aktual dari pembayaran pelanggan saja.
 	all := financeSummary(t, f, "period=all")

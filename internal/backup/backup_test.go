@@ -108,6 +108,117 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 	}
 }
 
+func TestBackupLogicalReconciliationAndV9ToV13Restore(t *testing.T) {
+	ctx := t.Context()
+	// Upgrade schema 009 -> 013 pada salinan terisolasi, buat backup, verifikasi,
+	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak (NEW11).
+	live := filepath.Join(t.TempDir(), "gostock.db")
+	db, err := database.Open(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i := 0; i < 9; i++ {
+		if _, err := db.ExecContext(ctx, database.Migrations[i]); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "PRAGMA user_version=9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO customers(id,name,phone) VALUES (1,'Uji','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
+			VALUES (1,1,'Uji','6281234567890','Mama','btc',0,'completed','paid','cash',100000,1798022400,1798004400,1798022400,1798010000);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrate(db); err != nil {
+		t.Fatalf("upgrade 009->013: %v", err)
+	}
+	// Seed settlement + credit valid untuk menguji rekonsiliasi penuh.
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO partner_stores(id,name,created_at,updated_at) VALUES (1,'Toko Uji',1,1);
+		INSERT INTO synergy_items(id,order_id,store_id,store_name,item_name,quantity,share_price,deduction_per_pcs,fulfillment_status,physical_status,settlement_status,created_at,updated_at)
+			VALUES (1,1,1,'Toko Uji','Gamis',1,100000,10000,'delivered','with_customer','settled',1,1);
+		INSERT INTO settlements(id,store_id,store_name,gross_share,total_deduction,total_due,credit_applied,cash_paid,created_at)
+			VALUES (1,1,'Toko Uji',100000,10000,90000,0,90000,1);
+		INSERT INTO settlement_items(id,settlement_id,synergy_item_id,item_name,quantity,share_price,deduction_per_pcs,share_total,deduction_total,due_amount)
+			VALUES (1,1,1,'Gamis',1,100000,10000,100000,10000,90000);
+		INSERT INTO settlement_payments(id,settlement_id,account_id,account_label,method,amount,created_at)
+			VALUES (1,1,1,'Kas tunai','cash',90000,1);
+		INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,created_at)
+			VALUES ('out','settlement',90000,1,'Kas tunai','cash',1,'settlement_payment',1,'settlement_payment:1',1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := filepath.Join(t.TempDir(), "valid.db")
+	if err := Create(ctx, live, snap); err != nil {
+		t.Fatalf("create valid backup: %v", err)
+	}
+	if err := Verify(ctx, snap); err != nil {
+		t.Fatalf("verify valid 013 backup: %v", err)
+	}
+
+	// Restore terisolasi lalu cek counts & user_version.
+	restoredPath := filepath.Join(t.TempDir(), "restored.db")
+	raw, err := os.ReadFile(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(restoredPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := database.Open(restoredPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version, ordersCount int
+	if err := restored.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != len(database.Migrations) {
+		t.Fatalf("restored schema version = %d, %v", version, err)
+	}
+	if err := restored.QueryRowContext(ctx, "SELECT COUNT(*) FROM orders").Scan(&ordersCount); err != nil || ordersCount != 1 {
+		t.Fatalf("restored orders count = %d, %v", ordersCount, err)
+	}
+	restored.Close()
+
+	// Kerusakan logis harus gagal Verify meski SQLite integrity_check ok.
+	for _, tc := range []struct{ name, sql string }{
+		{"orphan order_payment in cashbook", "DELETE FROM finance_entries WHERE source_kind='order_payment'"},
+		{"settlement item mismatch", "UPDATE settlement_items SET due_amount=80000 WHERE id=1"},
+		{"settlement payment mismatch", "UPDATE settlement_payments SET amount=80000 WHERE id=1"},
+		{"missing settlement cashbook", "DELETE FROM finance_entries WHERE source_kind='settlement_payment'"},
+		{"bad correction relation", "INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,source_kind,source_id,source_key,correction_of,created_at) VALUES ('in','correction',5000,1,'Kas tunai','cash',1,'correction',1,'correction:bad',1,1)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			corrupt := filepath.Join(t.TempDir(), "corrupt.db")
+			if err := os.WriteFile(corrupt, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cdb, err := database.Open(corrupt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cdb.ExecContext(ctx, tc.sql); err != nil {
+				cdb.Close()
+				t.Fatalf("inject %s: %v", tc.name, err)
+			}
+			if _, err := cdb.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+				cdb.Close()
+				t.Fatal(err)
+			}
+			cdb.Close()
+			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+				_ = os.Remove(corrupt + suffix)
+			}
+			if err := Verify(ctx, corrupt); err == nil {
+				t.Fatalf("NEW11: corrupt snapshot %q should fail Verify", tc.name)
+			}
+		})
+	}
+}
+
 func TestVerifyBackupRejectsIncompatibleOrUnsafeSnapshots(t *testing.T) {
 	for _, tc := range []struct{ name, sql string }{
 		{"older label", "PRAGMA user_version=6"},

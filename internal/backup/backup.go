@@ -178,17 +178,123 @@ func Verify(ctx context.Context, path string) error {
 		}
 	}
 	if version >= 12 {
-		// Kredit tidak negatif, settlement seimbang, dan buku kas tidak
-		// mencatat sumber yang sama dua kali.
-		var invalidSynergy bool
-		if err := db.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM store_credits WHERE remaining<0 OR remaining>amount)
-			OR EXISTS(SELECT 1 FROM settlements WHERE gross_share-total_deduction<>total_due
-				OR credit_applied+cash_paid<>total_due)
-			OR EXISTS(SELECT 1 FROM synergy_items WHERE share_price IS NOT NULL
-				AND deduction_per_pcs IS NOT NULL AND deduction_per_pcs>share_price)
-			OR EXISTS(SELECT 1 FROM finance_entries GROUP BY source_key HAVING COUNT(*)>1)`).Scan(&invalidSynergy); err != nil || invalidSynergy {
-			return errors.New("snapshot synergy finance check failed")
+		// Rekonsiliasi logis finansial penuh (NEW11): tidak cukup integrity_check.
+		// Setiap mismatch relasi pembayaran/settlement/kredit/buku kas/koreksi
+		// wajib menggagalkan verifikasi snapshot.
+		checks := []struct {
+			name  string
+			query string
+		}{
+			{
+				"kredit toko tidak valid",
+				`SELECT EXISTS(SELECT 1 FROM store_credits WHERE remaining<0 OR remaining>amount)`,
+			},
+			{
+				"kredit tidak cocok dengan alokasi",
+				`SELECT EXISTS(
+					SELECT 1 FROM store_credits c
+					WHERE c.amount - COALESCE((SELECT SUM(a.amount) FROM credit_allocations a WHERE a.credit_id=c.id),0) <> c.remaining
+				)`,
+			},
+			{
+				"settlement header tidak seimbang",
+				`SELECT EXISTS(SELECT 1 FROM settlements WHERE gross_share-total_deduction<>total_due OR credit_applied+cash_paid<>total_due)`,
+			},
+			{
+				"settlement tidak cocok dengan item",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.gross_share <> COALESCE((SELECT SUM(i.share_total) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+					   OR s.total_deduction <> COALESCE((SELECT SUM(i.deduction_total) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+					   OR s.total_due <> COALESCE((SELECT SUM(i.due_amount) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"settlement cash paid tidak cocok dengan pembayaran",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.cash_paid <> COALESCE((SELECT SUM(p.amount) FROM settlement_payments p WHERE p.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"settlement credit applied tidak cocok dengan alokasi kredit",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.credit_applied <> COALESCE((SELECT SUM(a.amount) FROM credit_allocations a WHERE a.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"potongan sinergi melebihi harga share",
+				`SELECT EXISTS(SELECT 1 FROM synergy_items WHERE share_price IS NOT NULL AND deduction_per_pcs IS NOT NULL AND deduction_per_pcs>share_price)`,
+			},
+			{
+				"duplikasi source_key buku kas",
+				`SELECT EXISTS(SELECT 1 FROM finance_entries GROUP BY source_key HAVING COUNT(*)>1)`,
+			},
+			{
+				"order_payments tidak sinkron dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM order_payments p
+					WHERE NOT EXISTS (
+						SELECT 1 FROM finance_entries f
+						WHERE f.source_kind='order_payment' AND f.source_id=p.id
+						  AND f.amount=p.amount AND f.account_id=p.account_id
+						  AND f.direction = CASE WHEN p.kind='payment' THEN 'in' ELSE 'out' END
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='order_payment' AND NOT EXISTS (
+						SELECT 1 FROM order_payments p WHERE p.id=f.source_id
+					)
+				)`,
+			},
+			{
+				"settlement_payments tidak sinkron dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlement_payments sp
+					WHERE NOT EXISTS (
+						SELECT 1 FROM finance_entries f
+						WHERE f.source_kind='settlement_payment' AND f.source_id=sp.id
+						  AND f.amount=sp.amount AND f.account_id=sp.account_id
+						  AND f.direction='out' AND f.category='settlement'
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='settlement_payment' AND NOT EXISTS (
+						SELECT 1 FROM settlement_payments sp WHERE sp.id=f.source_id
+					)
+				)`,
+			},
+			{
+				"store_refund tidak sinkron dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM synergy_items s
+					JOIN settlement_items si ON si.synergy_item_id=s.id
+					WHERE s.settlement_status='cash_refunded'
+					  AND si.due_amount <> COALESCE((
+						SELECT SUM(f.amount) FROM finance_entries f
+						WHERE f.source_kind='store_refund' AND f.source_id=s.id AND f.direction='in' AND f.category='store_refund'
+					  ),0)
+				)`,
+			},
+			{
+				"relasi koreksi buku kas tidak valid",
+				`SELECT EXISTS(
+					SELECT 1 FROM finance_entries c
+					WHERE c.category='correction' AND NOT EXISTS (
+						SELECT 1 FROM finance_entries orig
+						WHERE orig.id=c.correction_of AND orig.source_kind='manual'
+						  AND orig.amount=c.amount AND orig.account_id=c.account_id
+						  AND orig.direction<>c.direction
+					)
+				)`,
+			},
+		}
+		for _, check := range checks {
+			var invalid bool
+			if err := db.QueryRowContext(ctx, check.query).Scan(&invalid); err != nil || invalid {
+				return fmt.Errorf("snapshot synergy finance check failed: %s", check.name)
+			}
 		}
 	}
 	if version >= 10 {
