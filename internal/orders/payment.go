@@ -49,7 +49,7 @@ func syncPaymentStatus(order *Order) {
 	switch {
 	case order.isFullyRefundedClosed():
 		order.PaymentStatus = "refunded"
-	case order.totalAmount() > 0 && order.outstanding() <= 0:
+	case order.Status != "cancelled" && order.totalAmount() > 0 && order.outstanding() <= 0:
 		order.PaymentStatus = "paid"
 	default:
 		order.PaymentStatus = "unpaid"

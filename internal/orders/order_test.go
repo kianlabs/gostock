@@ -45,3 +45,23 @@ func TestCreateAndEditDeliveryRules(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncPaymentStatusOnCancelledOrder(t *testing.T) {
+	unpaidCancelled := Order{Status: "cancelled", Subtotal: 105000, AmountPaid: 0, AmountRefunded: 0}
+	syncPaymentStatus(&unpaidCancelled)
+	if unpaidCancelled.PaymentStatus != "unpaid" {
+		t.Fatalf("cancelled unpaid order payment_status = %q, want unpaid", unpaidCancelled.PaymentStatus)
+	}
+
+	refundedCancelled := Order{Status: "cancelled", Subtotal: 105000, AmountPaid: 105000, AmountRefunded: 105000}
+	syncPaymentStatus(&refundedCancelled)
+	if refundedCancelled.PaymentStatus != "refunded" {
+		t.Fatalf("cancelled refunded order payment_status = %q, want refunded", refundedCancelled.PaymentStatus)
+	}
+
+	activePaid := Order{Status: "keep", Subtotal: 105000, AmountPaid: 105000, AmountRefunded: 0}
+	syncPaymentStatus(&activePaid)
+	if activePaid.PaymentStatus != "paid" {
+		t.Fatalf("active paid order payment_status = %q, want paid", activePaid.PaymentStatus)
+	}
+}

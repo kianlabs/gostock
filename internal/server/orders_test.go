@@ -832,3 +832,29 @@ func TestMVPOrderMotifLabelAdaptsWithoutChangingSnapshot(t *testing.T) {
 	requireInventoryStatus(t, f.json(http.MethodPatch, firstPath, `{"name":"Nama katalog baru"}`, ""), http.StatusNoContent)
 	checkLabel(false)
 }
+
+func TestCancelUnpaidOrderKeepsUnpaidPaymentStatus(t *testing.T) {
+	f := newInventoryFixture(t)
+	path := f.createModel()
+	motif := f.createMotif(path, `[{"size":"M","stock":3,"price":70000}]`)
+	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Pelanggan batal", Phone: "081234567891"})
+	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: motif.Variants[0].ID, Quantity: 1})
+	input.PaymentStatus = "unpaid"
+	order := createMVPOrder(t, f, input, "cancel-unpaid-create")
+
+	sendOrderAction(t, f, order.ID, "cancel-unpaid-act", orders.OrderAction{
+		Action:           "cancel",
+		ExpectedRevision: 1,
+	}, http.StatusOK)
+
+	detail := mvpOrderDetail(t, f, order.ID)
+	if detail.Status != "cancelled" {
+		t.Fatalf("status = %q, want cancelled", detail.Status)
+	}
+	if detail.PaymentStatus != "unpaid" {
+		t.Fatalf("cancelled unpaid order payment_status = %q, want unpaid", detail.PaymentStatus)
+	}
+	if detail.AmountPaid != 0 || detail.AmountRefunded != 0 {
+		t.Fatalf("unexpected ledger totals on unpaid cancelled order: paid=%d refunded=%d", detail.AmountPaid, detail.AmountRefunded)
+	}
+}
