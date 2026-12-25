@@ -3,6 +3,7 @@ import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
+import { InsetGroup, SegmentedControl } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { cn } from "@/lib/utils";
@@ -103,27 +104,19 @@ export function MotifGalleryScreen({
           </Button>
         </div>
         <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter} inert={!showStockFilter}>
-          <div role="group" aria-label="Status stok" className="grid grid-cols-3 gap-1 rounded-search bg-card px-[3px]">
-            {filterOptions.map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                tabIndex={showStockFilter ? 0 : -1}
-                aria-pressed={filter === id}
-                onClick={onFilterChange ? () => onFilterChange(id) : undefined}
-                disabled={!onFilterChange}
-                className="app-control relative h-11 rounded-search text-xs font-medium before:absolute before:inset-x-0 before:inset-y-[3px] before:rounded-[9px] aria-pressed:before:bg-border enabled:hover:before:bg-border disabled:opacity-50"
-              >
-                <span className="relative">{label}</span>
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            label="Status stok"
+            value={filter}
+            options={filterOptions}
+            onChange={(value) => onFilterChange?.(value)}
+            disabled={!onFilterChange}
+          />
         </div>
         <div className="mt-[9px]">
           <CatalogBatchActions compact onAddMany={onAddMany} onRestockMany={onRestockMany} />
         </div>
       </>}
-      {notice && <p role="status" className="mt-2 rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
+      {notice && <p role="status" className="mt-2 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-sm text-ready dark:border-border/50">{notice}</p>}
       {!needsFirstStock && <div className="mt-[13px]">
         {contentStatus ? <CatalogState status={contentStatus} /> : (
           <ul ref={list} className="app-list-enter grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar motif">
@@ -145,16 +138,18 @@ function GalleryStockSummary({ summary }: { summary: StockSummary }) {
   ];
 
   return (
-    <dl className="mt-[25px] grid grid-cols-3 divide-x divide-border tabular-nums">
-      {metrics.map(({ label, value, color }) => (
-        <div key={label} className="min-w-0 px-3.25 nth-2:pl-3.75 nth-3:pl-4.5">
-          <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
-          <dd className="mt-[5px] flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("text-2xl leading-6 font-semibold wrap-anywhere", color)}>{catalogNumber.format(value)}</span>
-            <span className="text-xs leading-4 text-muted-foreground">pcs</span>
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <InsetGroup className="mt-4">
+      <dl className="grid grid-cols-3 divide-x divide-border/70 text-center tabular-nums">
+        {metrics.map(({ label, value, color }) => (
+          <div key={label} className="min-w-0 px-2 py-3">
+            <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
+            <dd className="mt-1 flex items-baseline justify-center gap-1">
+              <span className={cn("text-xl leading-6 font-semibold wrap-anywhere", color)}>{catalogNumber.format(value)}</span>
+              <span className="text-[11px] leading-4 text-muted-foreground">pcs</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </InsetGroup>
   );
 }

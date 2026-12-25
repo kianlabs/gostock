@@ -2,6 +2,7 @@ import { useMovingList } from "@/lib/motion";
 import { Check } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
+import { InsetGroup } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { catalogNumber } from "./catalog-format";
@@ -58,40 +59,42 @@ export function CatalogScreen({
   const list = useMovingList();
 
   return (
-    <AppLayout navigation={navigation} enterFrom={enterFrom} mainClassName="px-5 pt-[max(54px,env(safe-area-inset-top,0px))]">
-      <header className="grid grid-cols-[1fr_auto] items-center gap-2">
-        <h1 className="text-[clamp(1.5rem,7.8vw,2rem)] leading-tight font-semibold tracking-[-0.025em]">Stok barang</h1>
-        <CatalogAddButton label="Model" link={addModelLink} className="min-w-[100px]" />
+    <AppLayout navigation={navigation} enterFrom={enterFrom} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Stok</h1>
+        <CatalogAddButton label="Model" link={addModelLink} />
       </header>
 
       {summary && (
-        <dl className="mt-3 grid grid-cols-3 divide-x divide-border rounded-search bg-card px-2 py-2.5 text-center text-xs tabular-nums">
-          <div className="min-w-0 px-1">
-            <dt className="text-muted-foreground">Model</dt>
-            <dd className="mt-0.5 text-base font-semibold text-foreground">{catalogNumber.format(summary.models)}</dd>
-          </div>
-          <div className="min-w-0 px-1">
-            <dt className="text-muted-foreground">Ready</dt>
-            <dd className="mt-0.5 text-base font-semibold text-ready">{catalogNumber.format(summary.ready)}</dd>
-          </div>
-          <div className="min-w-0 px-1">
-            <dt className="text-muted-foreground">Keep</dt>
-            <dd className="mt-0.5 text-base font-semibold text-keep">{catalogNumber.format(summary.keep)}</dd>
-          </div>
-        </dl>
+        <InsetGroup className="mt-4">
+          <dl className="grid grid-cols-3 divide-x divide-border/70 text-center text-xs tabular-nums">
+            <div className="min-w-0 px-2 py-3">
+              <dt className="text-muted-foreground">Model</dt>
+              <dd className="mt-0.5 text-base font-semibold text-foreground">{catalogNumber.format(summary.models)}</dd>
+            </div>
+            <div className="min-w-0 px-2 py-3">
+              <dt className="text-muted-foreground">Ready</dt>
+              <dd className="mt-0.5 text-base font-semibold text-ready">{catalogNumber.format(summary.ready)}</dd>
+            </div>
+            <div className="min-w-0 px-2 py-3">
+              <dt className="text-muted-foreground">Keep</dt>
+              <dd className="mt-0.5 text-base font-semibold text-keep">{catalogNumber.format(summary.keep)}</dd>
+            </div>
+          </dl>
+        </InsetGroup>
       )}
 
-      <CatalogSearch label="Cari nama model" search={search} className="mt-3 min-h-[48px]" />
+      <CatalogSearch label="Cari nama model" search={search} className="mt-3.5 min-h-[46px]" />
 
       {onFilterChange && (
-        <div role="group" aria-label="Filter stok model" className="mt-2.5 flex flex-wrap gap-1.5">
+        <div role="group" aria-label="Filter stok model" className="mt-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {modelFilterOptions.map(({ id, label }) => (
             <Button
               key={id}
               type="button"
               variant="secondary"
               aria-pressed={filter === id}
-              className="h-11 rounded-full bg-card px-3.5 text-xs aria-pressed:bg-border aria-pressed:text-foreground"
+              className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
               onClick={() => onFilterChange(id)}
             >
               {label}
@@ -105,21 +108,21 @@ export function CatalogScreen({
       </div>
 
       {notice && (
-        <p role="status" className="mt-2 flex items-center gap-2 rounded-search bg-card p-3 text-sm text-ready wrap-anywhere">
+        <p role="status" className="mt-2.5 flex items-center gap-2 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-sm text-ready dark:border-border/50 wrap-anywhere">
           <Check aria-hidden="true" className="size-4 shrink-0" />{notice}
         </p>
       )}
 
       {contentStatus ? (
-        <div className="mt-3"><CatalogState status={contentStatus} /></div>
+        <div className="mt-3.5"><CatalogState status={contentStatus} /></div>
       ) : (
         <>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground tabular-nums" role="status">
+          <p className="mt-2.5 px-1 text-xs leading-5 text-muted-foreground tabular-nums" role="status">
             {catalogNumber.format(models.length)} model ditampilkan
           </p>
           <ul
             ref={list}
-            className="app-list-enter mt-2 grid divide-y divide-border overflow-hidden rounded-motif bg-card"
+            className="app-list-enter mt-2 grid divide-y divide-border/70 overflow-hidden rounded-[14px] border border-border/80 bg-card dark:border-border/50"
             aria-label="Daftar model"
           >
             {models.map((model, index) => (

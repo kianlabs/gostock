@@ -1,4 +1,5 @@
 import { AppLayout } from "@/components/layout/app-layout";
+import { InsetGroup } from "@/components/layout/inset-ui";
 import type { StockAdjustMode } from "@/components/inventory/stock-adjust-sheet";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
@@ -105,8 +106,8 @@ export function MotifDetailScreen({
 
 function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
   return (
-    <div className="rounded-search bg-card">
-      <table className="w-full border-separate border-spacing-0 text-right text-sm tabular-nums [&_td]:px-2 [&_th]:px-2 [&_tr>:first-child]:pl-3 [&_tr>:last-child]:pr-3">
+    <InsetGroup>
+      <table className="w-full border-separate border-spacing-0 text-right text-sm tabular-nums [&_td]:px-2 [&_th]:px-2 [&_tr>:first-child]:pl-3.5 [&_tr>:last-child]:pr-3.5">
         <caption className="sr-only">Stok per ukuran. Harga dalam rupiah.</caption>
         <colgroup>
           <col className="w-[18%]" />
@@ -115,18 +116,18 @@ function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
           <col className="w-[18%]" />
           <col className="w-[24%]" />
         </colgroup>
-        <thead className="bg-secondary text-xs text-muted-foreground">
-          <tr className="h-[35px] [&_th]:font-medium">
-            <th scope="col" className="rounded-tl-search text-left">Ukuran</th>
+        <thead className="bg-secondary/70 text-xs text-muted-foreground">
+          <tr className="h-[36px] [&_th]:font-medium">
+            <th scope="col" className="text-left">Ukuran</th>
             <th scope="col">Harga</th>
             <th scope="col">Fisik</th>
             <th scope="col">Keep</th>
-            <th scope="col" className="rounded-tr-search">Ready</th>
+            <th scope="col">Ready</th>
           </tr>
         </thead>
         <tbody>
           {sizes.map((row) => (
-            <tr key={row.id} className="h-[43px] [&>*]:border-t [&>*]:py-1 [&>*]:wrap-anywhere">
+            <tr key={row.id} className="h-[44px] [&>*]:border-t [&>*]:border-border/70 [&>*]:py-1 [&>*]:wrap-anywhere">
               <th scope="row" className="text-left font-semibold">{row.size}</th>
               <td>{catalogNumber.format(row.price)}</td>
               <td>{catalogNumber.format(row.physical)}</td>
@@ -136,6 +137,6 @@ function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </InsetGroup>
   );
 }
