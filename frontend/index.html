@@ -2,8 +2,18 @@
 <html lang="id" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="theme-color" content="#101010" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#F7F6F3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101010" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("gostock:theme:v1");
+          var light = saved === "light";
+          document.documentElement.classList.toggle("dark", !light);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", light ? "#F7F6F3" : "#101010");
+        } catch (e) {}
+      })();
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

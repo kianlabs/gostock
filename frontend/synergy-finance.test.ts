@@ -35,6 +35,6 @@ test("kategori buku kas manual lengkap dan tab Sinergi/Kas aktif", () => {
   for (const label of ["Ambil gaji", "Plastik OPP", "Lakban", "Perlengkapan packing", "Operasional lainnya"]) {
     assert.ok(Object.values(financeCategoryLabels).includes(label), label);
   }
-  assert.equal(activeTabFromHash("#/sinergi"), "orders");
-  assert.equal(activeTabFromHash("#/kas"), "orders");
+  assert.equal(activeTabFromHash("#/sinergi"), "menu");
+  assert.equal(activeTabFromHash("#/kas"), "menu");
 });

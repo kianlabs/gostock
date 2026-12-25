@@ -179,7 +179,7 @@ export function WhatsAppShareScreen() {
     setNotice("Foto disimpan. Buka WhatsApp, pilih grup, lalu lampirkan foto dari galeri/unduhan.");
   }
 
-  return <AppLayout navigation={{ activeTab: "stok" }}>
+  return <AppLayout navigation={{ activeTab: "menu" }}>
     <ScreenHeader title="Bagikan ke WhatsApp" back="#/beranda"
       subtitle="Foto stok sendiri yang ready saja. Grup dipilih dan dikirim manual." />
     {!secure && <p role="alert" className="mb-3 rounded-search bg-destructive/10 p-3 text-sm text-destructive">

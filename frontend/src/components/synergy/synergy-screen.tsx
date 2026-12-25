@@ -171,7 +171,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   const rekapStore = stores.data?.stores.find((store) => store.id === rekapStoreId)
     ?? stores.data?.stores.find((store) => !store.archived);
 
-  return <AppLayout navigation={{ activeTab: "orders" }}>
+  return <AppLayout navigation={{ activeTab: "menu" }}>
     <ScreenHeader title="Sinergi Toko" back="#/beranda"
       subtitle="Barang toko lain, checklist ambil, retur, dan settlement" />
     <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Tampilan Sinergi">

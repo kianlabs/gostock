@@ -73,7 +73,7 @@ function CustomerList({ params }: { params?: URLSearchParams }) {
     getNextPageParam: (page) => page.next || undefined,
   });
   const customers = result.data?.pages.flatMap((page) => page.customers) ?? [];
-  return <AppLayout navigation={{ activeTab: "customers" }} mainClassName="px-4 pt-[max(28px,env(safe-area-inset-top,0px))]">
+  return <AppLayout navigation={{ activeTab: "menu" }} mainClassName="px-4 pt-[max(28px,env(safe-area-inset-top,0px))]">
     <header className="mb-5 flex items-center justify-between gap-2">
       <h1 className="text-[clamp(24px,7.8vw,32px)] font-semibold tracking-tight">Pelanggan</h1>
       <Button className="h-11 rounded-photo px-3" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>

@@ -17,6 +17,7 @@ const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-a
 const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
 const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));
 const WhatsAppShareScreen = lazy(() => import("@/components/share/whatsapp-share-screen").then((m) => ({ default: m.WhatsAppShareScreen })));
+const MenuScreen = lazy(() => import("@/components/menu/menu-screen").then((m) => ({ default: m.MenuScreen })));
 
 function watchHash(notify: () => void) {
   let hash = location.hash;
@@ -163,6 +164,7 @@ export default function WorkspaceApp() {
     case "sinergi": screen = <SynergyScreen params={params} />; break;
     case "kas": screen = <FinanceScreen />; break;
     case "bagikan": screen = <WhatsAppShareScreen />; break;
+    case "menu": screen = <MenuScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 

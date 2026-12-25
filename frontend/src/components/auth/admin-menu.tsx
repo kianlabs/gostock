@@ -72,7 +72,7 @@ export function AdminMenu() {
       )}>
       <header className="mb-[29px] flex items-center justify-between gap-1 px-1.5">
         <h2 id={heading} className="text-[clamp(20px,6.4vw,26px)] font-semibold">Administrator</h2>
-        <Button type="button" size="icon" variant="secondary" aria-label="Tutup" className="size-12 rounded-full border border-border bg-[#25282c]" disabled={busy || closing} onClick={() => dismiss()}>
+        <Button type="button" size="icon" variant="secondary" aria-label="Tutup" className="size-12 rounded-full border border-border bg-secondary" disabled={busy || closing} onClick={() => dismiss()}>
           <X aria-hidden="true" className="size-3.5!" />
         </Button>
       </header>
@@ -95,7 +95,7 @@ function AdminAction({ label, icon: Icon, onClick, disabled, destructive }: {
   label: string; icon: typeof KeyRound; onClick: () => void; disabled: boolean; destructive?: boolean;
 }) {
   return <Button type="button" variant="secondary" disabled={disabled} onClick={onClick}
-    className={cn("h-[52px] w-full justify-start gap-3 rounded-full bg-[#25282c] px-4 text-base", destructive && "text-destructive")}>
+    className={cn("h-[52px] w-full justify-start gap-3 rounded-search bg-secondary px-4 text-base", destructive && "text-destructive")}>
     <Icon aria-hidden="true" className="size-5!" />
     {label}
     {!destructive && <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted-foreground" />}

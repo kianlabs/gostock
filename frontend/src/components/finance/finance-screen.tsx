@@ -114,7 +114,7 @@ export function FinanceScreen() {
   const methodLabel = (method: string) =>
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
 
-  return <AppLayout navigation={{ activeTab: "orders" }}>
+  return <AppLayout navigation={{ activeTab: "menu" }}>
     <ScreenHeader title="Buku Kas" back="#/beranda"
       subtitle="Uang masuk dan keluar tercatat, bukan laba atau saldo" />
     <div className="grid gap-3">
