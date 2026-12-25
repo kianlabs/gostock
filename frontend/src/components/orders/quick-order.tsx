@@ -6,13 +6,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { customerKey, fetchCustomer } from "@/api/customers";
 import { fetchOrder, orderNumber, payments, statuses } from "@/api/orders";
 import { fetchProducts, productsQueryKey } from "@/api/products";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { ActionBar, actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { getBackHash } from "@/lib/navigation";
 import { pushDraftStepState } from "@/lib/use-draft-guard";
 import { OrderPicker, type OrderDraft, type OrderPickerView } from "./order-picker";
 import { OrderInformation } from "./order-information";
@@ -91,7 +93,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const input = buildOrderInput(draft, items, now);
   const locked = mutation.locked;
   const canSave = existing ? true : !!input;
-  const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
+  const back = existing ? `#/pesanan/${existing}` : getBackHash("#/pesanan");
   const reviewRequired = stale && !locked;
 
   const isOurStep2State = (state: unknown) => {
@@ -196,8 +198,11 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
   return <AppLayout key={step} footer={<ActionBar className="justify-between">
     <div className="min-w-0 pl-1 text-sm wrap-anywhere">
-      <p className={review ? "text-muted-foreground" : "text-base font-semibold"}><span className="app-count" key={quantity}>{quantity}</span> pcs {existing ? "tambahan" : "dipilih"}</p>
-      <p className={review ? "text-xl font-semibold tabular-nums" : "text-xs text-muted-foreground tabular-nums"}>
+      <p className="flex flex-wrap items-baseline gap-x-1.5">
+        <QuantityValue value={<span className="app-count" key={quantity}>{catalogNumber.format(quantity)}</span>} scale="item" />
+        <span className="text-xs text-muted-foreground">{existing ? "tambahan" : "dipilih"}</span>
+      </p>
+      <p className={review ? "mt-0.5 text-lg font-semibold tabular-nums" : "mt-0.5 text-xs text-muted-foreground tabular-nums"}>
         {formatRupiah(existing ? subtotal : total)}{!review && " · Belum dikunci"}
       </p>
     </div>
@@ -253,9 +258,14 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
           )}
         </section> : <OrderInformation draft={draft} update={(next) => { setDraft(next); setSubmitError(undefined); }}
           locked={locked || reviewRequired} error={formError ?? submitError} day={day} total={total} />}
-        <ul className="mt-4 divide-y divide-border rounded-motif bg-card px-3">
-          {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex justify-between gap-2 py-2 text-sm">
-            <span>{name} · {variant.size} × {quantity}</span><span className="tabular-nums">{formatRupiah(variant.price * quantity)}</span>
+        <ul className="mt-4 divide-y divide-border rounded-motif border border-border/80 bg-card px-3.5 dark:border-border/50">
+          {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex items-center justify-between gap-2.5 py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-foreground wrap-anywhere">{name}</p>
+              <p className="text-xs text-muted-foreground">Ukuran {variant.size}</p>
+            </div>
+            <QuantityValue value={catalogNumber.format(quantity)} scale="order" className="shrink-0" />
+            <span className="shrink-0 font-semibold text-foreground tabular-nums">{formatRupiah(variant.price * quantity)}</span>
           </li>)}
           {fees > 0 && (
             <li className="flex justify-between gap-2 py-2 text-sm text-muted-foreground">

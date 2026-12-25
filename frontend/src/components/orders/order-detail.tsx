@@ -5,13 +5,15 @@ import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError, StockQuantity } from "@/components/inventory/stock-controls";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { InsetGroup, QuantityValue, SectionLabel, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
+import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { getOrderReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { fulfillmentLabel, pendingDeadline } from "./order-schedule";
 import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
@@ -31,31 +33,43 @@ const eventLabels: Record<string, string> = {
   set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
 
-function orderHeaderStatus(order: OrderDetail, now: number) {
-  if (isRefundOnly(order)) return { label: "Perlu refund", className: "bg-destructive/15 text-destructive" };
+function orderHeaderStatus(order: OrderDetail, now: number): { label: string; tone: SemanticTone } {
+  if (isRefundOnly(order)) return { label: "Perlu refund", tone: "destructive" };
   const isActive = order.status === "keep" || order.status === "prepared";
   const overdue = isActive && order.keep_until <= now;
   if (overdue) {
     return {
       label: order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas",
-      className: "bg-destructive/15 text-destructive",
+      tone: "destructive",
     };
   }
-  if (order.status === "keep" && order.keep_extension_count > 0) return { label: "Pending", className: "bg-keep/15 text-keep" };
-  if (order.status === "keep") return { label: statuses.keep, className: "bg-keep/15 text-keep" };
-  if (order.status === "prepared") return { label: statuses.prepared, className: "bg-info/15 text-info" };
-  if (order.status === "completed") return { label: statuses.completed, className: "bg-ready/15 text-ready" };
-  return { label: statuses[order.status], className: "bg-secondary text-muted-foreground" };
+  if (order.status === "keep" && order.keep_extension_count > 0) return { label: "Pending", tone: "keep" };
+  if (order.status === "keep") return { label: statuses.keep, tone: "keep" };
+  if (order.status === "prepared") return { label: statuses.prepared, tone: "info" };
+  if (order.status === "completed") return { label: statuses.completed, tone: "ready" };
+  return { label: statuses[order.status], tone: "muted" };
+}
+
+function customerInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
 export function OrderDetailScreen({ id }: { id: number }) {
   const order = useQuery({ queryKey: [...ordersKey, id], queryFn: ({ signal }) => fetchOrder(id, signal) });
   const now = useOrderTime(order.data?.server_now);
   const badge = order.data ? orderHeaderStatus(order.data, now) : undefined;
+  const backHash = getOrderReturnHash();
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
+    <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back={backHash}
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
-      action={order.data && badge && <span key={badge.label} className={`app-count shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>{badge.label}</span>} />
+      action={order.data && badge && (
+        <span key={badge.label} className="app-count shrink-0 pr-1">
+          <StatusDot tone={badge.tone}>{badge.label}</StatusDot>
+        </span>
+      )} />
     {order.isPending ? <CatalogState status={{ kind: "loading" }} /> : !order.data ? <CatalogState status={{
       kind: "error", message: order.error?.message ?? "Pesanan gagal dimuat.", onRetry: () => { void order.refetch(); },
     }} /> : <OrderRecord order={order.data} retryLoad={order.isRefetchError ? () => { void order.refetch(); } : undefined} />}
@@ -83,7 +97,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   });
   const renderItem = (item: OrderItem) => {
     const done = isItemPrepared(item);
-    return <li className={`grid gap-2 py-3 ${done ? "opacity-60" : ""}`} key={item.id}>
+    return <li className="px-4 py-3.5" key={item.id}>
       <div className="flex items-start gap-3">
         <ItemPreparedCheckbox checked={done}
           disabled={!active || itemMutation.busy || itemMutation.retryOnly || itemMutation.conflict}
@@ -91,14 +105,22 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           onToggle={() => toggleItem(item)} />
         <OrderThumbnail url={item.photo_url} />
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 font-semibold wrap-anywhere">
-            {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
-          </p>
-          <p className="text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}{done ? " · Sudah disiapkan" : ""}</p>
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
+          <div className="flex items-start justify-between gap-2">
+            <p className="flex min-w-0 flex-wrap items-center gap-2 text-[15px] font-semibold text-foreground wrap-anywhere">
+              {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
+            </p>
+            <QuantityValue value={catalogNumber.format(item.quantity)} scale="item" className="shrink-0" />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+            <span className="font-medium text-foreground">Ukuran {item.size}</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatRupiah(item.unit_price)}/pcs</span>
+            {done && <StatusDot tone="ready">Sudah disiapkan</StatusDot>}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[14.5px] font-semibold text-foreground tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
             {active && (
-              <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
+              <Button type="button" variant="secondary" className="h-11 rounded-full px-3.5 text-xs"
                 aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
                 onClick={() => setReducing(item)}>
                 Kurangi
@@ -111,119 +133,208 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   };
   const now = useOrderTime(order.server_now);
   const expired = editable && order.keep_until <= now;
-  return <div className="grid gap-4">
+  const netPaid = order.amount_paid - order.amount_refunded;
+  return <div className="grid gap-5">
     {retryLoad && <CatalogState status={{ kind: "error", message: "Pesanan gagal diperbarui.", onRetry: retryLoad }} />}
-    <div className={`grid gap-1 text-sm ${panelClass}`}>
-      <div className="flex justify-between gap-2"><span>Pembayaran</span><strong key={order.payment_status} className={emptyActive ? "app-count text-destructive" : order.payment_status === "paid" ? "app-count text-ready" : "app-count text-keep"}>
-        {emptyActive ? "Perlu refund / pembatalan" : `${payments[order.payment_status]} · ${paymentMethods[order.payment_method]}`}</strong></div>
-      <div className="flex justify-between gap-2"><span>{emptyActive ? "Ongkir tercatat" : order.has_unknown_price ? "Total sementara (harga Sinergi belum lengkap)" : "Total tagihan"}</span><span className="tabular-nums">{formatRupiah(order.total_amount)}</span></div>
-      <div className="flex justify-between gap-2"><span>{emptyActive ? "Dana belum dikembalikan" : "Sudah dibayar"}</span><span className="tabular-nums">{formatRupiah(order.amount_paid - order.amount_refunded)}</span></div>
-      {order.amount_refunded > 0 && <div className="flex justify-between gap-2"><span>Total refund</span><span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span></div>}
-      {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && (
-        <div className="flex justify-between gap-2 font-semibold text-keep"><span>Sisa tagihan</span><span className="tabular-nums">{formatRupiah(order.outstanding_amount)}</span></div>
-      )}
-      {emptyActive && <p className="text-muted-foreground">Tidak ada barang aktif. Selesaikan pengembalian dana pelanggan dan pembatalan; pesanan tidak dapat ditambah atau dibayar lagi.</p>}
-      {emptyActive && refundDue > 0 && (
-        <div className="flex justify-between gap-2 font-semibold text-destructive"><span>Sisa kewajiban refund</span><span className="tabular-nums">{formatRupiah(refundDue)}</span></div>
-      )}
-      {editable && <div className="flex flex-wrap justify-between gap-2"><span>{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span><span className={expired ? "text-destructive" : "text-muted-foreground"}>{orderDate.format(order.keep_until * 1000)} WIB</span></div>}
-      {editable && order.keep_extension_count > 0 && <p className="text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>}
-      {expired && <p className="text-destructive">{order.keep_extension_count > 0 ? "Pending lewat batas." : "Keep lewat batas."} Stok masih direservasi, tidak dibatalkan otomatis.</p>}
-    </div>
-    <div className="flex items-center justify-between gap-2 px-3">
-      <a href={`#/pelanggan/${order.customer_id}`} className="app-control flex min-h-11 min-w-0 flex-col justify-center rounded-search focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring wrap-anywhere">
-        <p className="font-semibold">{order.customer_name}</p><p className="text-sm text-muted-foreground">+{order.customer_phone}</p>
-      </a>
-      <Button variant="secondary" className={actionClass} nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
-        <MessageCircle aria-hidden="true" /> Chat WA
-      </Button>
-    </div>
+
+    <InsetGroup>
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+        <a href={`#/pelanggan/${order.customer_id}`} className="app-control flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-search text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-semibold text-foreground">
+            {customerInitials(order.customer_name)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold text-foreground">{order.customer_name}</span>
+            <span className="block text-[13px] text-muted-foreground">+{order.customer_phone}</span>
+          </span>
+        </a>
+        <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
+          <MessageCircle aria-hidden="true" className="size-3.5" /> Chat WA
+        </Button>
+      </div>
+    </InsetGroup>
+
+    <InsetGroup>
+      <dl className="grid grid-cols-3 divide-x divide-border/70 tabular-nums">
+        <div className="px-3.5 py-3">
+          <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Ongkir" : "Total"}</dt>
+          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
+        </div>
+        <div className="px-3.5 py-3">
+          <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Dana tertahan" : "Dibayar"}</dt>
+          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
+        </div>
+        <div className="px-3.5 py-3">
+          <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Wajib refund" : "Sisa"}</dt>
+          <dd className={`mt-0.5 text-[14px] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
+            {emptyActive ? formatRupiah(refundDue) : formatRupiah(order.status === "cancelled" ? 0 : order.outstanding_amount)}
+          </dd>
+        </div>
+      </dl>
+      <div className="grid gap-1.5 px-4 py-3 text-[13px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Pembayaran</span>
+          <strong key={order.payment_status} className={`app-count font-medium ${emptyActive ? "text-destructive" : order.payment_status === "paid" ? "text-ready" : "text-keep"}`}>
+            {emptyActive ? "Perlu refund / pembatalan" : `${payments[order.payment_status]} · ${paymentMethods[order.payment_method]}`}
+          </strong>
+        </div>
+        {order.has_unknown_price && !emptyActive && (
+          <p className="text-xs text-keep">Total sementara (harga Sinergi belum lengkap)</p>
+        )}
+        {order.amount_refunded > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Total refund</span>
+            <span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span>
+          </div>
+        )}
+        {emptyActive && (
+          <p className="text-xs text-muted-foreground">Tidak ada barang aktif. Selesaikan pengembalian dana pelanggan dan pembatalan; pesanan tidak dapat ditambah atau dibayar lagi.</p>
+        )}
+        {emptyActive && refundDue > 0 && (
+          <div className="flex justify-between gap-2 font-semibold text-destructive">
+            <span>Sisa kewajiban refund</span>
+            <span className="tabular-nums">{formatRupiah(refundDue)}</span>
+          </div>
+        )}
+        {editable && (
+          <div className="flex flex-wrap justify-between gap-2">
+            <span className="text-muted-foreground">{order.keep_extension_count > 0 ? "Batas Pending" : "Batas Keep"}</span>
+            <span className={`tabular-nums ${expired ? "font-medium text-destructive" : "text-foreground"}`}>{orderDate.format(order.keep_until * 1000)} WIB</span>
+          </div>
+        )}
+        {editable && order.keep_extension_count > 0 && (
+          <p className="text-xs text-muted-foreground">Pending sudah dipakai. Cutoff awal {orderDate.format(order.keep_initial_until * 1000)} WIB.</p>
+        )}
+        {expired && (
+          <p className="text-xs font-medium text-destructive">{order.keep_extension_count > 0 ? "Pending lewat batas." : "Keep lewat batas."} Stok masih direservasi, tidak dibatalkan otomatis.</p>
+        )}
+      </div>
+    </InsetGroup>
+
     <section>
-      <header className="mb-2 flex items-center justify-between gap-2"><h2 className="text-xl font-semibold tracking-tight">Barang sendiri ({ownQuantity} pcs)</h2>
-        {editable && <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}><Plus aria-hidden="true" /> Tambah barang</Button>}
-      </header>
-      {active && (order.items.length === 0
-        ? <p className="mb-2 px-3 text-sm text-muted-foreground">Tidak ada barang stok sendiri pada pesanan ini.</p>
-        : ownRemainingPcs > 0
-          ? <p className="mb-2 px-3 text-sm font-semibold text-keep">Belum disiapkan {ownRemainingPcs} pcs{ownPreparedPcs > 0 && <span className="text-ready"> · sudah disiapkan {ownPreparedPcs} pcs</span>}</p>
-          : <p className="mb-2 px-3 text-sm font-semibold text-ready">Semua barang sendiri sudah disiapkan</p>)}
+      <SectionLabel
+        action={editable ? (
+          <Button variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}>
+            <Plus aria-hidden="true" className="size-3.5" /> Tambah
+          </Button>
+        ) : undefined}
+      >
+        <span className="inline-flex items-baseline">
+          <span>Barang sendiri (</span><QuantityValue value={catalogNumber.format(ownQuantity)} scale="group" /><span>)</span>
+        </span>
+      </SectionLabel>
+      {active && order.items.length > 0 && (
+        ownRemainingPcs > 0
+          ? <p className="mb-2 px-1 text-xs font-medium text-keep">Belum disiapkan {ownRemainingPcs} pcs{ownPreparedPcs > 0 && <span className="text-ready"> · sudah disiapkan {ownPreparedPcs} pcs</span>}</p>
+          : <p className="mb-2 px-1 text-xs font-medium text-ready">Semua barang sendiri sudah disiapkan</p>
+      )}
       <StockMutationError error={itemMutation.error} uncertain={itemMutation.retryOnly} />
-      {itemMutation.retryOnly && <Button className={actionClass} onClick={itemMutation.retry}>Coba lagi</Button>}
-      {itemMutation.conflict && <div role="alert" className="mb-2 grid gap-2 px-3 text-sm text-keep">
+      {itemMutation.retryOnly && <Button className={`mb-2 ${actionClass}`} onClick={itemMutation.retry}>Coba lagi</Button>}
+      {itemMutation.conflict && <div role="alert" className="mb-2 grid gap-2 rounded-[14px] border border-border/80 bg-card p-3.5 text-sm text-keep">
         <p>Pesanan berubah di perangkat lain. Periksa kembali barangnya sebelum melanjutkan.</p>
         <Button className={actionClass} onClick={itemMutation.reset}>Tinjau ulang</Button>
       </div>}
-      <div className="border-b px-3 pb-2">
-        {pendingItems.length > 0 && <ul className="divide-y divide-border">{pendingItems.map(renderItem)}</ul>}
-        {doneItems.length > 0 && (pendingItems.length > 0 && active
-          ? <details>
-              <summary className="app-control flex min-h-11 cursor-pointer items-center rounded-search text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                Sudah disiapkan sebelumnya ({preparedPcs(doneItems)} pcs)
-              </summary>
-              <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>
-            </details>
-          : <ul className="divide-y divide-border">{doneItems.map(renderItem)}</ul>)}
-      </div>
-      {active && order.items.length > 0 && order.amount_paid - order.amount_refunded > 0 && (
-        <p className="mt-2 text-xs text-muted-foreground">
+      {order.items.length === 0 ? (
+        <InsetGroup>
+          <p className="px-4 py-3.5 text-sm text-muted-foreground">Tidak ada barang stok sendiri pada pesanan ini.</p>
+        </InsetGroup>
+      ) : (
+        <InsetGroup>
+          {pendingItems.length > 0 && <ul className="divide-y divide-border/70">{pendingItems.map(renderItem)}</ul>}
+          {doneItems.length > 0 && (pendingItems.length > 0 && active
+            ? <details>
+                <summary className="app-control flex min-h-11 cursor-pointer items-center px-4 text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  Sudah disiapkan sebelumnya ({preparedPcs(doneItems)} pcs)
+                </summary>
+                <ul className="divide-y divide-border/70 border-t border-border/70">{doneItems.map(renderItem)}</ul>
+              </details>
+            : <ul className="divide-y divide-border/70">{doneItems.map(renderItem)}</ul>)}
+        </InsetGroup>
+      )}
+      {active && order.items.length > 0 && netPaid > 0 && (
+        <p className="mt-2 px-1 text-xs text-muted-foreground">
           Mengurangi barang yang sudah dibayar mewajibkan refund kelebihan dana pada transaksi yang sama.
         </p>
       )}
     </section>
-    <section className="grid gap-2">
-      <header className="flex items-center justify-between gap-2">
-        <h2 className="text-xl font-semibold tracking-tight">Barang Sinergi ({order.synergy_quantity} pcs)</h2>
-        {editable && <Button variant="ghost" className={actionClass} nativeButton={false}
-          render={<a href={`#/sinergi?pesanan=${order.id}`} />}><Plus aria-hidden="true" /> Tambah Sinergi</Button>}
-      </header>
-      {order.synergy_items.length === 0
-        ? <p className="rounded-motif bg-card px-3 py-3 text-sm text-muted-foreground">
+
+    <section>
+      <SectionLabel
+        action={editable ? (
+          <Button variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" nativeButton={false}
+            render={<a href={`#/sinergi?pesanan=${order.id}`} />}>
+            <Plus aria-hidden="true" className="size-3.5" /> Tambah
+          </Button>
+        ) : undefined}
+      >
+        <span className="inline-flex items-baseline">
+          <span>Barang Sinergi (</span><QuantityValue value={catalogNumber.format(order.synergy_quantity)} scale="group" /><span>)</span>
+        </span>
+      </SectionLabel>
+      {order.synergy_items.length === 0 ? (
+        <InsetGroup>
+          <p className="px-4 py-3.5 text-sm text-muted-foreground">
             Belum ada barang toko lain pada pesanan ini. Barang Sinergi tidak mengurangi stok sendiri.
           </p>
-        : order.synergy_items.map((item) => <SynergyItemCard key={item.id} item={item} hideCustomerLink />)}
-      {order.has_unknown_price && <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
-        Harga share belum lengkap. Lengkapi harga dulu sebelum totalan atau pembayaran.
-      </p>}
+        </InsetGroup>
+      ) : (
+        <div className="grid gap-2.5">
+          {order.synergy_items.map((item) => <SynergyItemCard key={item.id} item={item} hideCustomerLink />)}
+        </div>
+      )}
+      {order.has_unknown_price && (
+        <p role="status" className="mt-2 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-sm text-keep">
+          Harga share belum lengkap. Lengkapi harga dulu sebelum totalan atau pembayaran.
+        </p>
+      )}
     </section>
-    <section className={`grid gap-2 text-sm ${panelClass}`}>
-      <header className="flex items-center justify-between gap-2">
-        <h2 className="font-semibold">Informasi pengiriman</h2>
-        {editable && (
-          <Button type="button" variant="ghost" className="min-h-11 rounded-full px-3 text-xs" onClick={() => choose("edit_info")}>
+
+    <section>
+      <SectionLabel
+        action={editable ? (
+          <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" onClick={() => choose("edit_info")}>
             <Pencil aria-hidden="true" className="size-3.5" /> Edit info
           </Button>
-        )}
-      </header>
-      <dl className="grid gap-2">
-        <Pair label="Penerimaan" value={deliveries[order.channel]} />
-        <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
-        {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
-        {order.notes && <Pair label="Catatan" value={order.notes} />}
-        <Pair label="Dicatat untuk" value={orderOwnerName(order.owner)} />
-      </dl>
+        ) : undefined}
+      >
+        Informasi pengiriman & rincian
+      </SectionLabel>
+      <InsetGroup>
+        <dl className="divide-y divide-border/70 text-[13.5px]">
+          <Pair label="Penerimaan" value={deliveries[order.channel]} />
+          <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
+          {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
+          {order.notes && <Pair label="Catatan" value={order.notes} />}
+          <Pair label="Dicatat untuk" value={orderOwnerName(order.owner)} />
+          <Pair label="Subtotal" value={formatRupiah(order.subtotal)} tabular />
+          <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} tabular />
+          <div className="flex justify-between gap-3 px-4 py-3 text-[15px] font-semibold">
+            <dt className="shrink-0 text-foreground">{emptyActive ? "Ongkir tercatat" : "Total"}</dt>
+            <dd className="text-right tabular-nums">{formatRupiah(order.total_amount)}</dd>
+          </div>
+        </dl>
+      </InsetGroup>
     </section>
-    <dl className={`grid gap-2 text-sm ${panelClass}`}>
-      <Pair label="Subtotal" value={formatRupiah(order.subtotal)} />
-      <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
-      <div className="border-t pt-2 text-lg font-semibold"><Pair label={emptyActive ? "Ongkir tercatat" : "Total"} value={formatRupiah(order.total_amount)} /></div>
-      {!emptyActive && order.outstanding_amount > 0 && order.status !== "cancelled" && <Pair label="Sisa tagihan" value={formatRupiah(order.outstanding_amount)} />}
-      {emptyActive && refundDue > 0 && <Pair label="Sisa kewajiban refund" value={formatRupiah(refundDue)} />}
-    </dl>
+
     <div className="grid gap-2">
       {!emptyActive && order.status !== "cancelled" && order.outstanding_amount > 0 && !order.has_unknown_price &&
-        <Button className="h-[50px] rounded-full text-base font-semibold" onClick={() => choose("pay")}>
+        <Button className="h-[50px] rounded-full text-[15px] font-semibold" onClick={() => choose("pay")}>
           Catat pembayaran {formatRupiah(order.outstanding_amount)}
         </Button>}
-      {order.status !== "cancelled" && order.amount_paid - order.amount_refunded > 0 &&
-        <Button variant="secondary" className={actionClass} onClick={() => choose("refund")}>Refund sebagian / penuh</Button>}
-      {!emptyActive && order.status === "keep" && <Button variant="secondary" className="h-12 rounded-full" onClick={() => choose("prepare")}>Tandai siap</Button>}
+      {!emptyActive && order.status === "keep" && (
+        <Button variant={order.outstanding_amount > 0 ? "secondary" : "default"} className="h-12 rounded-full font-semibold" onClick={() => choose("prepare")}>
+          Tandai siap
+        </Button>
+      )}
       {!emptyActive && order.status === "prepared" && (
         unpaid ? (
-          <p role="status" className="rounded-search bg-card p-3 text-sm text-keep">
+          <p role="status" className="rounded-[14px] border border-border/80 bg-card px-4 py-3 text-sm text-keep">
             Pesanan wajib lunas sebelum serah terima. Catat pembayaran terlebih dahulu.
           </p>
         ) : (
-          <Button variant="secondary" className={actionClass} onClick={() => choose("complete")}>Selesaikan serah terima</Button>
+          <Button className="h-[50px] rounded-full text-[15px] font-semibold" onClick={() => choose("complete")}>
+            Selesaikan serah terima
+          </Button>
         )
       )}
       {editable && order.keep_extension_count === 0 && (
@@ -231,35 +342,60 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           Pending sampai {orderDate.format(pendingDeadline(order.keep_initial_until || order.keep_until) * 1000)} WIB
         </Button>
       )}
-      {active && <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>{emptyActive ? "Selesaikan pembatalan dan refund" : "Batalkan keep"}</Button>}
+      {order.status !== "cancelled" && netPaid > 0 && (
+        <Button variant="secondary" className={actionClass} onClick={() => choose("refund")}>
+          Refund sebagian / penuh
+        </Button>
+      )}
+      {active && (
+        <Button variant="ghost" className={`${actionClass} text-destructive`} onClick={() => choose("cancel")}>
+          {emptyActive ? "Selesaikan pembatalan dan refund" : "Batalkan keep"}
+        </Button>
+      )}
     </div>
-    <section><h2 className="mb-2 font-semibold">Histori pembayaran</h2>
-      {order.payments.length ? <ul className="divide-y divide-border rounded-motif bg-card px-3">
-        {order.payments.map((payment) => (
-          <li key={payment.id} className="grid gap-0.5 py-2 text-sm">
-            <div className="flex flex-wrap justify-between gap-2">
-              <span className="font-semibold">{payment.kind === "refund" ? "Refund" : "Pembayaran"} · {payment.account_label}</span>
-              <span className={`tabular-nums ${payment.kind === "refund" ? "text-destructive" : "text-ready"}`}>
-                {payment.kind === "refund" ? "-" : "+"}{formatRupiah(payment.amount)}
+
+    <section>
+      <SectionLabel>Histori pembayaran</SectionLabel>
+      {order.payments.length ? (
+        <InsetGroup as="ul" ariaLabel="Histori pembayaran">
+          {order.payments.map((payment) => (
+            <li key={payment.id} className="grid gap-0.5 px-4 py-3 text-sm">
+              <div className="flex flex-wrap justify-between gap-2">
+                <span className="font-medium text-foreground">{payment.kind === "refund" ? "Refund" : "Pembayaran"} · {payment.account_label}</span>
+                <span className={`font-semibold tabular-nums ${payment.kind === "refund" ? "text-destructive" : "text-ready"}`}>
+                  {payment.kind === "refund" ? "-" : "+"}{formatRupiah(payment.amount)}
+                </span>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {payment.method === "cash" ? "Tunai" : payment.method === "transfer" ? "Transfer" : "Metode tidak diketahui"}
+                {payment.is_historical ? " · Waktu estimasi (histori lama)" : ""}
+                {payment.reference ? ` · Ref ${payment.reference}` : ""}
+                {" · "}{orderDate.format(payment.created_at * 1000)} WIB
               </span>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {payment.method === "cash" ? "Tunai" : payment.method === "transfer" ? "Transfer" : "Metode tidak diketahui"}
-              {payment.is_historical ? " · Waktu estimasi (histori lama)" : ""}
-              {payment.reference ? ` · Ref ${payment.reference}` : ""}
-              {" · "}{orderDate.format(payment.created_at * 1000)} WIB
-            </span>
-            {payment.reason && <span className="text-xs text-muted-foreground wrap-anywhere">{payment.reason}</span>}
+              {payment.reason && <span className="text-xs text-muted-foreground wrap-anywhere">{payment.reason}</span>}
+            </li>
+          ))}
+        </InsetGroup>
+      ) : (
+        <InsetGroup>
+          <p className="px-4 py-3.5 text-sm text-muted-foreground">Belum ada pembayaran tercatat.</p>
+        </InsetGroup>
+      )}
+    </section>
+
+    <section>
+      <SectionLabel>Aktivitas pesanan</SectionLabel>
+      <InsetGroup as="ul" ariaLabel="Aktivitas pesanan">
+        {order.events.map((event, index) => (
+          <li key={`${event.kind}/${event.created_at}/${index}`} className="px-4 py-3 text-sm">
+            <span className="font-medium text-foreground">{eventLabels[event.kind] ?? event.kind}</span>
+            {event.detail && <span className="mt-0.5 block whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{event.detail}</span>}
+            <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">{orderDate.format(event.created_at * 1000)} WIB</span>
           </li>
         ))}
-      </ul> : <p className="rounded-motif bg-card px-3 py-3 text-sm text-muted-foreground">Belum ada pembayaran tercatat.</p>}
+      </InsetGroup>
     </section>
-    <section><h2 className="mb-2 font-semibold">Aktivitas pesanan</h2>
-      <ul className="divide-y divide-border rounded-motif bg-card px-3">{order.events.map((event, index) =>
-        <li key={`${event.kind}/${event.created_at}/${index}`} className="py-2 text-sm">
-          {eventLabels[event.kind] ?? event.kind}{event.detail && <span className="block whitespace-pre-wrap wrap-anywhere text-muted-foreground">{event.detail}</span>} <span className="block text-xs text-muted-foreground">{orderDate.format(event.created_at * 1000)} WIB</span>
-        </li>)}</ul>
-    </section>
+
     {reducing && (
       <ReduceItemSheet
         order={order}
@@ -274,9 +410,9 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   </div>;
 }
 
-function Pair({ label, value }: { label: string; value: string }) {
-  return <div className="flex justify-between gap-3"><dt className="shrink-0 text-muted-foreground">{label}</dt>
-    <dd className="text-right whitespace-pre-wrap wrap-anywhere">{value}</dd></div>;
+function Pair({ label, value, tabular }: { label: string; value: string; tabular?: boolean }) {
+  return <div className="flex justify-between gap-3 px-4 py-3"><dt className="shrink-0 text-muted-foreground">{label}</dt>
+    <dd className={`text-right text-foreground whitespace-pre-wrap wrap-anywhere ${tabular ? "tabular-nums" : ""}`}>{value}</dd></div>;
 }
 
 function useOrderSheet(latest: OrderDetail, retryLoad: OrderView["retryLoad"], onSaved: () => void, isDirty: (order: OrderDetail) => boolean) {
@@ -316,13 +452,15 @@ function ReviewOrder({ order, retryLoad, onReview, onClose, children }: OrderVie
           {onReview ? "Tinjau pesanan terbaru sebelum menyimpan kembali." : "Tindakan ini sudah tidak tersedia."}
         </p>
         <OrderSummary order={order} />
-        <dl className="grid gap-1 text-sm">
-          <Pair label="Penerimaan" value={deliveries[order.channel]} />
-          <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
-          {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
-          <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} />
-          <Pair label="Catatan" value={order.notes || "—"} />
-        </dl>
+        <InsetGroup>
+          <dl className="divide-y divide-border/70 text-[13px]">
+            <Pair label="Penerimaan" value={deliveries[order.channel]} />
+            <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
+            {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
+            <Pair label="Ongkir" value={formatRupiah(order.shipping_fee)} tabular />
+            <Pair label="Catatan" value={order.notes || "—"} />
+          </dl>
+        </InsetGroup>
         {children}
         {onReview && <Button className={actionClass} onClick={onReview}>Tinjau ulang</Button>}
       </>}

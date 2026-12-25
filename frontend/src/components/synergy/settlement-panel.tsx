@@ -5,9 +5,10 @@ import {
   createSettlement, fetchSettlementPreview, fetchSettlements, partnerStoresKey, synergyKey,
   type PartnerStore,
 } from "@/api/synergy";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
+import { InsetGroup, QuantityValue, SectionLabel } from "@/components/layout/inset-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { orderDate } from "@/api/orders";
 import { PaymentEntries } from "@/components/orders/payment-entries";
@@ -87,23 +88,23 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
 
   const settlements = useMemo(() => history.data?.pages.flatMap((page) => page.settlements) ?? [], [history.data]);
   const historyTotal = history.data?.pages[0]?.total ?? settlements.length;
-  const historySection = <section className="grid gap-2">
-    <h3 className="font-semibold">Riwayat settlement</h3>
+  const historySection = <section className="grid gap-1.5">
+    <SectionLabel>Riwayat settlement</SectionLabel>
     {history.isPending ? <p role="status" className="text-sm text-muted-foreground">Memuat riwayat…</p>
       : history.isError && settlements.length === 0
         ? <CatalogState status={{ kind: "error", message: "Riwayat settlement gagal dimuat.", onRetry: () => { void history.refetch(); } }} />
         : settlements.length === 0
-          ? <p className="rounded-motif bg-card p-3 text-sm text-muted-foreground">Belum ada settlement untuk toko ini.</p>
+          ? <InsetGroup><p className="px-4 py-3.5 text-sm text-muted-foreground">Belum ada settlement untuk toko ini.</p></InsetGroup>
           : <>
-            <p className="text-xs text-muted-foreground tabular-nums">
+            <p className="px-1 text-xs text-muted-foreground tabular-nums">
               Menampilkan {settlements.length} dari {historyTotal} settlement
               {settlements.length < historyTotal && ` · sisa ${historyTotal - settlements.length}`}
             </p>
-            <ul className="divide-y divide-border rounded-motif bg-card px-3">
-              {settlements.map((settlement) => <li key={settlement.id} className="grid gap-1 py-3 text-sm">
+            <InsetGroup as="ul" ariaLabel="Riwayat settlement">
+              {settlements.map((settlement) => <li key={settlement.id} className="grid gap-1 px-4 py-3.5 text-sm">
                 <p className="flex flex-wrap justify-between gap-2">
-                  <span className="font-semibold">{orderDate.format(settlement.created_at * 1000)} WIB</span>
-                  <span className="tabular-nums">Bayar {formatRupiah(settlement.cash_paid)}</span>
+                  <span className="font-semibold text-foreground">{orderDate.format(settlement.created_at * 1000)} WIB</span>
+                  <span className="font-semibold tabular-nums">Bayar {formatRupiah(settlement.cash_paid)}</span>
                 </p>
                 <p className="text-xs text-muted-foreground tabular-nums">
                   Share {formatRupiah(settlement.gross_share)} · Potongan {formatRupiah(settlement.total_deduction)}
@@ -111,9 +112,13 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
                   {settlement.credit_applied > 0 && <> · Kredit {formatRupiah(settlement.credit_applied)}</>}
                 </p>
                 {(settlement.items ?? []).map((item) => (
-                  <p key={item.id} className="text-xs text-muted-foreground">
-                    {item.item_name} · {item.quantity} pcs · setoran {formatRupiah(item.due_amount)}
-                  </p>
+                  <div key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 pt-0.5 text-xs">
+                    <span className="font-medium text-foreground wrap-anywhere">{item.item_name}</span>
+                    <span className="inline-flex items-baseline gap-2.5 tabular-nums">
+                      <QuantityValue value={catalogNumber.format(item.quantity)} scale="order" />
+                      <span className="text-muted-foreground">setoran {formatRupiah(item.due_amount)}</span>
+                    </span>
+                  </div>
                 ))}
                 {(settlement.payments ?? []).map((payment) => (
                   <p key={payment.id} className="text-xs text-muted-foreground">
@@ -122,7 +127,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
                 ))}
                 {settlement.note && <p className="text-xs text-muted-foreground">{settlement.note}</p>}
               </li>)}
-            </ul>
+            </InsetGroup>
             {history.hasNextPage && (
               <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
                 disabled={history.isFetchingNextPage}
@@ -177,23 +182,27 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
         Muat ulang rekap
       </Button>
     </div>}
-    <div className="grid gap-1 rounded-motif bg-card p-3 text-sm tabular-nums">
-      <h3 className="font-semibold">Rekap setoran {data.store_name}</h3>
-      <p className="flex justify-between"><span>Barang eligible</span><span>{data.items.length} baris</span></p>
-      <p className="flex justify-between"><span>Total share</span><span>{formatRupiah(data.gross_share)}</span></p>
-      <p className="flex justify-between"><span>Total potongan</span><span>-{formatRupiah(data.total_deduction)}</span></p>
-      <p className="flex justify-between font-semibold"><span>Total setoran</span><span>{formatRupiah(data.total_due)}</span></p>
-      <p className="flex justify-between"><span>Kredit toko dipakai</span><span>-{formatRupiah(data.credit_applied)}</span></p>
-      <p className="flex justify-between text-base font-semibold"><span>Bayar aktual sekarang</span><span>{formatRupiah(data.cash_due)}</span></p>
-      <p className="text-xs text-muted-foreground">
-        Hanya barang lunas, sudah diserahkan, harga dan potongan lengkap, dan belum disetor.
-        Barang pending atau belum diserahkan tidak masuk. Settlement manual kapan saja,
-        dibayar penuh saat konfirmasi, tanpa cicilan.
-      </p>
-      {data.credit_balance > data.credit_applied && (
-        <p className="text-xs text-muted-foreground">Sisa kredit setelah settlement: {formatRupiah(data.credit_balance - data.credit_applied)}</p>
-      )}
-    </div>
+    <InsetGroup className="text-sm tabular-nums">
+      <div className="px-4 py-3.5">
+        <p className="text-xs font-medium text-muted-foreground">Bayar aktual · {data.store_name}</p>
+        <p className="mt-1 text-[24px] leading-tight font-semibold tracking-[-0.02em] text-foreground">{formatRupiah(data.cash_due)}</p>
+      </div>
+      <div className="grid gap-1.5 px-4 py-3 text-[13.5px]">
+        <p className="flex justify-between"><span className="text-muted-foreground">Barang eligible</span><span>{data.items.length} baris</span></p>
+        <p className="flex justify-between"><span className="text-muted-foreground">Total share</span><span>{formatRupiah(data.gross_share)}</span></p>
+        <p className="flex justify-between"><span className="text-muted-foreground">Total potongan</span><span>-{formatRupiah(data.total_deduction)}</span></p>
+        <p className="flex justify-between font-semibold"><span>Total setoran</span><span>{formatRupiah(data.total_due)}</span></p>
+        <p className="flex justify-between"><span className="text-muted-foreground">Kredit toko dipakai</span><span>-{formatRupiah(data.credit_applied)}</span></p>
+        <p className="pt-1 text-xs text-muted-foreground">
+          Hanya barang lunas, sudah diserahkan, harga dan potongan lengkap, dan belum disetor.
+          Barang pending atau belum diserahkan tidak masuk. Settlement manual kapan saja,
+          dibayar penuh saat konfirmasi, tanpa cicilan.
+        </p>
+        {data.credit_balance > data.credit_applied && (
+          <p className="text-xs font-medium text-info">Sisa kredit setelah settlement: {formatRupiah(data.credit_balance - data.credit_applied)}</p>
+        )}
+      </div>
+    </InsetGroup>
     {data.items.map((item) => <SynergyItemCard key={item.id} item={item}
       disabled={navigationLocked} onLockedChange={onLockedChange} onDirtyChange={onDirtyChange} />)}
     {retryBlock}

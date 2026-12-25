@@ -60,20 +60,32 @@ export function orderGroupKey(order: Pick<Order, "status" | "fulfillment_at">, n
 
 // Kelompokkan pesanan di dalam tiap hari ke setiap nama toko terkait
 // (Stok sendiri dan/atau tiap toko Sinergi). Pesanan campuran muncul pada
-// masing-masing tokonya sementara total pesanan tetap utuh di kartu & detail.
-export function orderStoreGroups(order: Pick<Order, "quantity" | "synergy_quantity" | "store_names">): { key: string; label: string; rank: number }[] {
+// masing-masing tokonya dengan jumlah pcs khusus toko tersebut (bila tersedia
+// pada payload daftar) sementara ringkasan harian tetap memakai total asli tanpa double counting.
+export function orderStoreGroups(
+  order: Pick<Order, "quantity" | "synergy_quantity" | "store_names">,
+): { key: string; label: string; rank: number; quantity?: number }[] {
   const own = Math.max(0, order.quantity - order.synergy_quantity);
-  const stores = order.store_names ?? [];
-  const groups: { key: string; label: string; rank: number }[] = [];
-  if (own > 0 || stores.length === 0) {
-    groups.push({ key: "own", label: "Stok sendiri", rank: 0 });
-  }
+  const rawStores = order.store_names ?? [];
+  const uniqueStores: { key: string; label: string }[] = [];
   const seen = new Set<string>();
-  for (const name of stores) {
+  for (const name of rawStores) {
     const key = `store:${name.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    groups.push({ key, label: name, rank: 1 });
+    uniqueStores.push({ key, label: name });
+  }
+  const groups: { key: string; label: string; rank: number; quantity?: number }[] = [];
+  if (own > 0 || uniqueStores.length === 0) {
+    groups.push({ key: "own", label: "Stok sendiri", rank: 0, quantity: own });
+  }
+  for (const store of uniqueStores) {
+    groups.push({
+      key: store.key,
+      label: store.label,
+      rank: 1,
+      quantity: uniqueStores.length === 1 ? order.synergy_quantity : undefined,
+    });
   }
   return groups;
 }

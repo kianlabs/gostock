@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
+import { recordNavigation, syncNavigationStart } from "@/lib/navigation";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
@@ -17,13 +18,16 @@ const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-a
 const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
 const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));
 const WhatsAppShareScreen = lazy(() => import("@/components/share/whatsapp-share-screen").then((m) => ({ default: m.WhatsAppShareScreen })));
+const MenuScreen = lazy(() => import("@/components/menu/menu-screen").then((m) => ({ default: m.MenuScreen })));
 
 function watchHash(notify: () => void) {
   let hash = location.hash;
+  syncNavigationStart(hash);
   function change() {
     if (hash === location.hash) return;
     const path = hash.split("?")[0];
     hash = location.hash;
+    recordNavigation(hash);
     const next = hash.split("?")[0];
     const from = path.split("/");
     const to = next.split("/");
@@ -163,6 +167,7 @@ export default function WorkspaceApp() {
     case "sinergi": screen = <SynergyScreen params={params} />; break;
     case "kas": screen = <FinanceScreen />; break;
     case "bagikan": screen = <WhatsAppShareScreen />; break;
+    case "menu": screen = <MenuScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 

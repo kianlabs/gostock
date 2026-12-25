@@ -64,9 +64,11 @@ export function StockHistoryScreen({ product, motif, backLink }: {
           <>Fisik {catalogNumber.format(summary.physical)} pcs · {catalogNumber.format(summary.ready)} ready · {catalogNumber.format(summary.keep)} keep</>
         } />
       </div>
-      <div className="mt-6 grid grid-cols-3 gap-1 sm:grid-cols-6" role="group" aria-label="Filter riwayat stok">
+      <div className="mt-5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Filter riwayat stok">
         {filters.map(({ id, label }) => (
-          <Button type="button" key={id} variant="secondary" className={`h-11 rounded-search border text-xs ${filter === id ? "border-border bg-secondary text-foreground" : "border-transparent bg-card"}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
+          <Button type="button" key={id} variant="secondary"
+            className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            aria-pressed={filter === id} onClick={() => setFilter(id)}>
             {label}
           </Button>
         ))}

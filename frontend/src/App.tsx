@@ -14,8 +14,10 @@ import { StockAdjustSheet, type StockAdjustMode } from "@/components/inventory/s
 import { StockHistoryScreen } from "@/components/inventory/stock-history-screen";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
-import { catalogHref, useCatalogNavigation, type CatalogRoute } from "@/lib/catalog-navigation";
+import { catalogHref, useCatalogNavigation, type CatalogLink, type CatalogRoute } from "@/lib/catalog-navigation";
 import { toCatalogModel, toMotifDetail, toMotifGallery } from "@/lib/catalog-view-data";
+import { getCatalogEntryReturnHash } from "@/lib/navigation";
+import { confirmDiscardDraft, hasUnsavedDraft } from "@/lib/use-draft-guard";
 
 type InventoryDialog =
   | { kind: "select-model" | "add-motif" | "manage-model" | "manage"; route: string }
@@ -51,9 +53,26 @@ function App() {
     }} />;
   }
 
+  const externalReturn = getCatalogEntryReturnHash();
+  function entryBackLink(): CatalogLink {
+    if (!externalReturn) return linkTo(modelRoute, true);
+    const target = externalReturn;
+    return {
+      href: target,
+      onClick(event) {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void (async () => {
+          if (hasUnsavedDraft() && !await confirmDiscardDraft()) return;
+          window.location.hash = target.slice(1);
+        })();
+      },
+    };
+  }
+
   if (route.kind === "create") {
     return <AddModelScreen
-      backLink={linkTo(modelRoute, true)}
+      backLink={entryBackLink()}
       enterFrom={enterFrom}
       onCheckCatalog={() => {
         setFeedback(undefined);
@@ -101,7 +120,7 @@ function App() {
   const newModel = () => navigate({ kind: "create", modelSearch: "" });
   if (route.kind === "models") {
     if (catalog.data && route.view === "restock") {
-      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
+      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={entryBackLink()} onSaved={(message) => complete(message, modelRoute)} />;
     }
     const query = searchTerm(route.modelSearch);
     const setSearch = (modelSearch: string) => {

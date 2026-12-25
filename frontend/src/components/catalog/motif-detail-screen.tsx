@@ -1,4 +1,5 @@
 import { AppLayout } from "@/components/layout/app-layout";
+import { InsetGroup, QuantityValue } from "@/components/layout/inset-ui";
 import type { StockAdjustMode } from "@/components/inventory/stock-adjust-sheet";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
@@ -86,7 +87,11 @@ export function MotifDetailScreen({
                 <h2 className="min-w-0 text-2xl leading-[30px] font-semibold tracking-[-0.02em] wrap-anywhere">{detail.motifName}</h2>
                 <p className="text-xl leading-[26px] font-semibold tracking-[-0.02em]">{formatRupiah(detail.price)}</p>
               </div>
-              <p className={cn("mt-2 leading-5 font-semibold", detail.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(detail.ready)} ready</p>
+              <div className="mt-2">
+                {detail.ready === 0
+                  ? <span className="text-base font-semibold text-destructive">Habis (0 pcs ready)</span>
+                  : <QuantityValue value={catalogNumber.format(detail.ready)} unit="pcs ready" scale="item" tone="ready" />}
+              </div>
             </div>
             <div className="mt-[13px]">
               {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran.", action: onManageSizes ? { label: "Kelola ukuran", onClick: onManageSizes } : undefined }} />}
@@ -105,8 +110,8 @@ export function MotifDetailScreen({
 
 function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
   return (
-    <div className="rounded-search bg-card">
-      <table className="w-full border-separate border-spacing-0 text-right text-sm tabular-nums [&_td]:px-2 [&_th]:px-2 [&_tr>:first-child]:pl-3 [&_tr>:last-child]:pr-3">
+    <InsetGroup>
+      <table className="w-full border-separate border-spacing-0 text-right text-sm tabular-nums [&_td]:px-2 [&_th]:px-2 [&_tr>:first-child]:pl-3.5 [&_tr>:last-child]:pr-3.5">
         <caption className="sr-only">Stok per ukuran. Harga dalam rupiah.</caption>
         <colgroup>
           <col className="w-[18%]" />
@@ -115,27 +120,27 @@ function MotifSizeTable({ sizes }: { sizes: readonly MotifSizeRow[] }) {
           <col className="w-[18%]" />
           <col className="w-[24%]" />
         </colgroup>
-        <thead className="bg-secondary text-xs text-muted-foreground">
-          <tr className="h-[35px] [&_th]:font-medium">
-            <th scope="col" className="rounded-tl-search text-left">Ukuran</th>
+        <thead className="bg-secondary/70 text-xs text-muted-foreground">
+          <tr className="h-[36px] [&_th]:font-medium">
+            <th scope="col" className="text-left">Ukuran</th>
             <th scope="col">Harga</th>
             <th scope="col">Fisik</th>
             <th scope="col">Keep</th>
-            <th scope="col" className="rounded-tr-search">Ready</th>
+            <th scope="col">Ready</th>
           </tr>
         </thead>
         <tbody>
           {sizes.map((row) => (
-            <tr key={row.id} className="h-[43px] [&>*]:border-t [&>*]:py-1 [&>*]:wrap-anywhere">
-              <th scope="row" className="text-left font-semibold">{row.size}</th>
-              <td>{catalogNumber.format(row.price)}</td>
-              <td>{catalogNumber.format(row.physical)}</td>
-              <td className={row.keep === 0 ? "text-muted-foreground" : "text-keep"}>{catalogNumber.format(row.keep)}</td>
-              <td className={cn("font-semibold", row.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(row.ready)}</td>
+            <tr key={row.id} className="h-[52px] [&>*]:border-t [&>*]:border-border/70 [&>*]:py-2 [&>*]:wrap-anywhere">
+              <th scope="row" className="text-left text-[15px] font-semibold">{row.size}</th>
+              <td className="text-[13.5px] text-muted-foreground">{catalogNumber.format(row.price)}</td>
+              <td className="text-[20px] leading-none font-semibold text-foreground">{catalogNumber.format(row.physical)}</td>
+              <td className={cn("text-[20px] leading-none font-semibold", row.keep === 0 ? "text-muted-foreground" : "text-keep")}>{catalogNumber.format(row.keep)}</td>
+              <td className={cn("text-[20px] leading-none font-semibold", row.ready === 0 ? "text-destructive" : "text-ready")}>{catalogNumber.format(row.ready)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </InsetGroup>
   );
 }

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { StockQuantity } from "@/components/inventory/stock-controls";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { useDraftGuard } from "@/lib/use-draft-guard";
@@ -141,8 +142,11 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
         {only.variants.map((variant) => {
           const chosen = selection[variant.id] ?? 0;
           return <li key={variant.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div><p className="font-semibold">{variant.size}</p>
-              <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · {variant.available} ready</p>
+            <div><p className="text-[15px] font-semibold text-foreground">{variant.size}</p>
+              <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground tabular-nums">
+                <span>{formatRupiah(variant.price)}</span>
+                <QuantityValue value={catalogNumber.format(variant.available)} unit="ready" scale="order" tone={variant.available > 0 ? "ready" : "destructive"} />
+              </p>
             </div>
             <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
               disabled={!variant.available && !chosen} value={editingText[variant.id] ?? String(chosen)}
@@ -166,8 +170,12 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           <div className="mx-1 mt-2 border-b pb-2 text-sm text-muted-foreground min-[380px]:mx-3">
             <p className="font-semibold text-base text-foreground wrap-anywhere">{item.name}</p>
             <p>{Number.isFinite(price) ? formatRupiah(price) : "—"}</p>
-            <p className="wrap-anywhere">{item.variants.length ? `${single ? "" : "Ukuran "}${item.variants.map((variant) => variant.size).join(", ")}` : "Belum ada ukuran"}</p>
-            <p className={ready ? "text-ready" : "text-destructive"}>{ready} pcs ready</p>
+            <p className="wrap-anywhere text-xs">{item.variants.length ? `${single ? "" : "Ukuran "}${item.variants.map((variant) => variant.size).join(", ")}` : "Belum ada ukuran"}</p>
+            <div className="mt-1">
+              {ready > 0
+                ? <QuantityValue value={catalogNumber.format(ready)} unit="pcs ready" scale="order" tone="ready" />
+                : <span className="text-sm font-semibold text-destructive">Habis</span>}
+            </div>
           </div>
           {single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">
             <StockQuantity label={`Jumlah ${item.name} ${single.size}`} min={0} max={single.available} disabled={!ready && !chosen}

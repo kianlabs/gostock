@@ -4,8 +4,9 @@ import {
   fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
   type SynergyItem, type SynergyItemAction,
 } from "@/api/synergy";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
+import { QuantityValue, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { paymentDraftError, parseRupiahAmount, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
@@ -78,41 +79,53 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const storeError = item.settlement_status === "settled" && !zeroDue && returnMethod === "cash"
     ? paymentDraftError(storeRows, item.settlement_due ?? 0, { requireReference: true }) : undefined;
 
-  return <article className="grid gap-2 rounded-motif bg-card p-3">
-    <div className="flex items-start gap-2">
+  const fulfillmentTone: SemanticTone = item.fulfillment_status === "delivered" ? "ready"
+    : item.fulfillment_status === "cancelled" || item.fulfillment_status === "returned" ? "destructive"
+    : item.fulfillment_status === "picked_up" ? "info"
+    : "keep";
+
+  return <article className="grid gap-2.5 rounded-[14px] border border-border/80 bg-card p-4 dark:border-border/50">
+    <div className="flex items-start gap-2.5">
       {selectable && <label className="-mt-2 -ml-2 grid size-11 shrink-0 cursor-pointer place-items-center">
-        <input type="checkbox" className="size-5" checked={!!selected} disabled={busy}
+        <input type="checkbox" className="size-5 accent-foreground" checked={!!selected} disabled={busy}
           aria-label={`Pilih ${item.item_name} untuk potongan massal`}
           onChange={(event) => onSelect?.(event.currentTarget.checked)} />
       </label>}
       <div className="min-w-0 flex-1">
-        <p className="font-semibold wrap-anywhere">{item.item_name}
-          {item.variant_label && <span className="font-normal text-muted-foreground"> · {item.variant_label}</span>}
+        <p className="text-[15.5px] font-semibold text-foreground wrap-anywhere">{item.item_name}</p>
+        <p className="mt-0.5 text-[13px] text-muted-foreground wrap-anywhere">
+          <span className="font-medium text-foreground">{item.store_name}</span>
+          {item.variant_label && <> · {item.variant_label}</>}
         </p>
-        <p className="text-sm text-muted-foreground wrap-anywhere">
-          {item.store_name} · {item.quantity} pcs
-        </p>
-        {item.customer_name && !hideCustomerLink && (
-          <a className="app-control inline-flex min-h-11 items-center text-sm text-info underline" href={`#/pesanan/${item.order_id}`}>
-            Pesanan {item.customer_name}
-          </a>
-        )}
       </div>
-      <div className="shrink-0 text-right text-sm tabular-nums">
+      <div className="shrink-0 text-right tabular-nums">
         {item.share_total !== undefined
-          ? <p className="font-semibold">{formatRupiah(item.share_total)}</p>
-          : <p className="font-semibold text-keep">Harga belum diisi</p>}
+          ? <p className="text-[15.5px] font-semibold text-foreground">{formatRupiah(item.share_total)}</p>
+          : <p className="text-xs font-semibold text-keep">Harga belum diisi</p>}
         {item.settlement_due !== undefined
-          ? <p className="text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
-          : <p className="text-xs text-keep">Potongan belum lengkap</p>}
+          ? <p className="mt-0.5 text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
+          : <p className="mt-0.5 text-xs text-keep">Potongan belum lengkap</p>}
       </div>
     </div>
-    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-      <div><dt className="text-muted-foreground">Pemenuhan</dt><dd>{fulfillmentLabels[item.fulfillment_status]}</dd></div>
-      <div><dt className="text-muted-foreground">Fisik</dt><dd>{physicalLabels[item.physical_status]}</dd></div>
-      <div><dt className="text-muted-foreground">Pembayaran</dt><dd>{paymentLabels[item.payment_status]}</dd></div>
-      <div><dt className="text-muted-foreground">Setoran</dt><dd>{settlementLabels[item.settlement_status]}</dd></div>
-    </dl>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <QuantityValue value={catalogNumber.format(item.quantity)} scale="synergy" />
+      {item.customer_name && !hideCustomerLink && (
+        <a className="app-control inline-flex min-h-11 items-center text-[13px] font-medium text-info underline" href={`#/pesanan/${item.order_id}`}>
+          {item.customer_name}
+        </a>
+      )}
+    </div>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 pt-2 text-xs">
+      <StatusDot tone={fulfillmentTone}>{fulfillmentLabels[item.fulfillment_status]}</StatusDot>
+      <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+      <span className="text-muted-foreground">{physicalLabels[item.physical_status]}</span>
+      <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+      <span className={item.payment_status === "paid" ? "font-medium text-ready" : item.payment_status === "refunded" ? "text-muted-foreground" : "font-medium text-keep"}>
+        {paymentLabels[item.payment_status]}
+      </span>
+      <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+      <span className="text-muted-foreground">{settlementLabels[item.settlement_status]}</span>
+    </div>
     {(item.share_price !== undefined || item.deduction_per_pcs !== undefined) && (
       <p className="text-xs text-muted-foreground tabular-nums">
         Share {item.share_price !== undefined ? `${formatRupiah(item.share_price)}/pcs` : "belum diisi"}

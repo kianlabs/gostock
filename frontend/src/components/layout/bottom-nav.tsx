@@ -1,4 +1,4 @@
-import { House, Package, ShoppingBag, Users } from "lucide-react";
+import { House, Menu, Package, ShoppingBag } from "lucide-react";
 import type { ReactNode } from "react";
 import type { NavigationTab } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
@@ -7,10 +7,15 @@ const navigationItems = [
   { id: "home", label: "Beranda", icon: House },
   { id: "stok", label: "Stok", icon: Package },
   { id: "orders", label: "Pesanan", icon: ShoppingBag },
-  { id: "customers", label: "Pelanggan", icon: Users },
+  { id: "menu", label: "Menu", icon: Menu },
 ] as const;
 
-const tabHrefs = { home: "#/beranda", stok: "#/stok", orders: "#/pesanan", customers: "#/pelanggan" };
+const tabHrefs: Record<NavigationTab, string> = {
+  home: "#/beranda",
+  stok: "#/stok",
+  orders: "#/pesanan",
+  menu: "#/menu",
+};
 
 export interface BottomNavProps {
   activeTab?: NavigationTab;
@@ -38,7 +43,7 @@ export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavPr
                 isActive ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
-              <Icon aria-hidden="true" size={20} />
+              <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
               <span>{label}</span>
             </a>
           );
@@ -51,15 +56,21 @@ export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavPr
 export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
   return (
     <nav aria-label="Navigasi utama" className="app-bottom app-bottom-nav">
-      <ul className="grid h-16 grid-cols-4 rounded-navigation border border-border bg-card p-1 px-[7px]">
+      <ul className="grid h-16 grid-cols-4 rounded-navigation border border-border/80 bg-card/95 p-1 px-[7px] shadow-[0_6px_24px_rgba(0,0,0,0.08)] backdrop-blur-md dark:border-border/60 dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)]">
         {navigationItems.map(({ id, label, icon: Icon }) => {
           const isActive = id === activeTab;
           const href = hrefs?.[id] ?? tabHrefs[id];
           const className = cn(
-            "relative isolate flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-tab text-[clamp(10px,3vw,12px)] leading-4",
+            "relative isolate flex min-w-0 flex-col items-center justify-center gap-1 rounded-tab text-[clamp(11px,3vw,12px)] leading-4",
             isActive ? "font-semibold text-foreground" : "text-muted-foreground",
           );
-          const content = <>{isActive && <span aria-hidden="true" className="app-indicator absolute inset-0 -z-10 rounded-tab bg-accent" />}<Icon aria-hidden="true" size={20} /><span>{label}</span></>;
+          const content = (
+            <>
+              {isActive && <span aria-hidden="true" className="app-indicator absolute inset-0 -z-10 rounded-tab bg-accent" />}
+              <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
+              <span>{label}</span>
+            </>
+          );
 
           return (
             <li key={id} className="grid min-w-0">

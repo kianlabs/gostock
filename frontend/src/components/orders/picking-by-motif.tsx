@@ -1,6 +1,6 @@
-import { orderItemName } from "@/api/orders";
-import { CheckCircle2 } from "lucide-react";
-import { deliveries, orderNumber, type OrderItem, type PreparationRow } from "@/api/orders";
+import { deliveries, orderItemName, orderNumber, type OrderItem, type PreparationRow } from "@/api/orders";
+import { catalogNumber } from "@/components/catalog/catalog-format";
+import { InsetGroup, QuantityValue, StatusDot } from "@/components/layout/inset-ui";
 import { fulfillmentLabel } from "./order-schedule";
 import { OrderThumbnail } from "./orders-screen";
 
@@ -27,40 +27,47 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
     }
   }
   const sorted = [...groups.entries()].sort((a, b) => Number(b[1].pendingQty > 0) - Number(a[1].pendingQty > 0));
-  return <ul className="app-list-enter grid divide-y border-t">
+  return <InsetGroup as="ul" ariaLabel="Daftar ambil per model dan motif" className="app-list-enter">
     {sorted.map(([key, { item, pendingQty, preparedQty, orders }]) => {
       const total = pendingQty + preparedQty;
-      return <li key={key} className="px-3 py-4">
+      return <li key={key} className="px-4 py-4">
         <div className="flex items-center gap-3">
           <OrderThumbnail large url={item.photo_url} />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold wrap-anywhere">{orderItemName(item)}</p>
-            <p className="text-sm text-muted-foreground">Ukuran {item.size}</p>
-            <p className="mt-0.5 text-xs tabular-nums">
-              <span className={pendingQty ? "text-keep" : "text-muted-foreground"}>{pendingQty} belum siap</span>
-              {" · "}
-              <span className={preparedQty ? "text-ready" : "text-muted-foreground"}>{preparedQty} siap</span>
+            <p className="text-[15.5px] font-semibold text-foreground wrap-anywhere">{orderItemName(item)}</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground">Ukuran {item.size}</p>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs tabular-nums">
+              <span className={pendingQty ? "font-medium text-keep" : "text-muted-foreground"}>{pendingQty} belum siap</span>
+              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <span className={preparedQty ? "font-medium text-ready" : "text-muted-foreground"}>{preparedQty} siap</span>
             </p>
           </div>
-          <strong className="shrink-0 tabular-nums text-info">{total} pcs</strong>
+          <QuantityValue
+            value={catalogNumber.format(total)}
+            scale="prep"
+            tone={pendingQty === 0 ? "ready" : "foreground"}
+            className="shrink-0"
+          />
         </div>
-        <ul className="mt-2 divide-y divide-border">
+        <ul className="mt-3 divide-y divide-border/70 border-t border-border/70">
           {[...orders.values()].map(({ order, quantity: pieces }) => {
             const prepared = order.status === "prepared";
             return <li key={order.id}>
-              <a className={`app-control flex min-h-11 items-center justify-between gap-2 rounded-search text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${prepared ? "text-muted-foreground" : ""}`} href={`#/pesanan/${order.id}`}>
-                <span className="flex min-w-0 items-center gap-2 wrap-anywhere">
-                  {prepared && <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-ready" />}
-                  <span>{order.customer_name} · {deliveries[order.channel]} · {orderNumber(order.id)}
-                    <span className="block text-xs text-muted-foreground">{fulfillmentLabel(order.fulfillment_at)}</span>
-                    {order.delivery_address && <span className="block text-xs text-muted-foreground">{order.delivery_address}</span>}
+              <a className="app-control flex min-h-12 items-center justify-between gap-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={`#/pesanan/${order.id}`}>
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  <span className="block font-semibold text-foreground">
+                    {order.customer_name} <span className="font-normal text-muted-foreground">· {orderNumber(order.id)}</span>
                   </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {deliveries[order.channel]} · {fulfillmentLabel(order.fulfillment_at)}
+                  </span>
+                  {order.delivery_address && <span className="block text-xs text-muted-foreground">{order.delivery_address}</span>}
                 </span>
-                <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                  <span className={`rounded-full px-2 py-0.5 text-xs ${prepared ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  <QuantityValue value={catalogNumber.format(pieces)} scale="order" tone={prepared ? "ready" : "foreground"} />
+                  <StatusDot tone={prepared ? "ready" : "keep"}>
                     {prepared ? "Siap" : "Belum siap"}
-                  </span>
-                  <span>{pieces} pcs</span>
+                  </StatusDot>
                 </span>
               </a>
             </li>;
@@ -68,5 +75,5 @@ export function PickingByMotif({ orders }: { orders: PreparationRow[] }) {
         </ul>
       </li>;
     })}
-  </ul>;
+  </InsetGroup>;
 }
