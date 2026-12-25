@@ -4,12 +4,13 @@ import type { NotificationStatus } from "@/api/notifications";
 import { notificationStatusDescription } from "@/lib/notification-bell";
 import { cn } from "@/lib/utils";
 
-export function NotificationToggle({ status, busy, message, error, onToggle }: {
+export function NotificationToggle({ status, busy, message, error, onToggle, embedded }: {
   status: NotificationStatus | undefined;
   busy: boolean;
   message: string | undefined;
   error: string | undefined;
   onToggle: () => Promise<void>;
+  embedded?: boolean;
 }) {
   const descriptionId = useId();
   const labelId = useId();
@@ -17,7 +18,7 @@ export function NotificationToggle({ status, busy, message, error, onToggle }: {
   const unavailable = !status || status.support !== "supported" || status.permission === "denied";
 
   return (
-    <div className="rounded-[26px] bg-secondary px-4 py-3.5 text-secondary-foreground">
+    <div className={cn(embedded ? "px-4 py-3.5 text-foreground" : "rounded-[26px] bg-secondary px-4 py-3.5 text-secondary-foreground")}>
       <div className="flex items-center gap-3">
         {enabled
           ? <Bell aria-hidden="true" className="size-5! shrink-0" />

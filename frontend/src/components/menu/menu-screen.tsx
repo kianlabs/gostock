@@ -114,15 +114,14 @@ export function MenuScreen() {
         <section>
           <SectionLabel>Notifikasi &amp; Keamanan</SectionLabel>
           <InsetGroup>
-            <div className="px-4 py-3.5">
-              <NotificationToggle
-                status={notifications.status}
-                busy={notifications.busy}
-                message={notifications.message}
-                error={notifications.error}
-                onToggle={notifications.toggle}
-              />
-            </div>
+            <NotificationToggle
+              embedded
+              status={notifications.status}
+              busy={notifications.busy}
+              message={notifications.message}
+              error={notifications.error}
+              onToggle={notifications.toggle}
+            />
             {admin && (
               <>
                 <MenuActionRow
