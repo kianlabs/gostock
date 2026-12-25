@@ -9,6 +9,7 @@ import { InsetGroup, StatusDot } from "@/components/layout/inset-ui";
 import { actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { CustomerOrders } from "@/components/orders/orders-screen";
+import { getBackHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { replaceHashParams } from "@/lib/utils";
 import { CustomerForm } from "./customer-form";
@@ -21,7 +22,7 @@ export function CustomersScreen({ id, mode, params }: { id?: number; mode?: "new
   });
   if (!id && mode !== "new") return <CustomerList params={params} />;
   const customer = record.data;
-  const back = id && mode === "edit" ? `#/pelanggan/${id}` : "#/pelanggan";
+  const back = id && mode === "edit" ? `#/pelanggan/${id}` : getBackHash("#/pelanggan");
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title={mode === "new" ? "Tambah pelanggan" : mode === "edit" ? "Edit pelanggan" : "Detail pelanggan"} back={back}
       action={customer && !mode && <Button variant="secondary" className={actionClass} nativeButton={false}
@@ -86,12 +87,10 @@ function CustomerList({ params }: { params?: URLSearchParams }) {
   });
   const customers = result.data?.pages.flatMap((page) => page.customers) ?? [];
   return <AppLayout navigation={{ activeTab: "menu" }} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
-    <header className="mb-4 flex items-center justify-between gap-2">
-      <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Pelanggan</h1>
-      <Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
+    <ScreenHeader title="Pelanggan" back={getBackHash("#/menu")}
+      action={<Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
         <Plus aria-hidden="true" className="size-4" /> Pelanggan
-      </Button>
-    </header>
+      </Button>} />
     <CatalogSearch label="Cari nama atau nomor WA" search={{ value: search, onChange: setSearch }} />
     <div className="mt-4 grid gap-2.5">
       {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{ kind: "error", message: "Pelanggan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />

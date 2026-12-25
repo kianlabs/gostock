@@ -13,6 +13,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { ActionBar, actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { getBackHash } from "@/lib/navigation";
 import { pushDraftStepState } from "@/lib/use-draft-guard";
 import { OrderPicker, type OrderDraft, type OrderPickerView } from "./order-picker";
 import { OrderInformation } from "./order-information";
@@ -91,7 +92,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const input = buildOrderInput(draft, items, now);
   const locked = mutation.locked;
   const canSave = existing ? true : !!input;
-  const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
+  const back = existing ? `#/pesanan/${existing}` : getBackHash("#/pesanan");
   const reviewRequired = stale && !locked;
 
   const isOurStep2State = (state: unknown) => {

@@ -7,6 +7,7 @@ import {
   whenOverlaySentinelSettled,
 } from "./use-overlay-back";
 import { transitionPage } from "./motion";
+import { recordNavigation, replaceCurrentNavigation } from "./navigation";
 import { useRef, useCallback, useEffect, useState, type MouseEventHandler } from "react";
 import type { MotifFilter } from "@/components/catalog/motif-gallery-screen";
 
@@ -126,7 +127,9 @@ export function useCatalogNavigation() {
       ? { ...(window.history.state as Record<string, unknown>) }
       : {};
     delete state.gostockOverlay;
-    window.history.replaceState(state, "", catalogHref(route));
+    const nextHref = catalogHref(route);
+    window.history.replaceState(state, "", nextHref);
+    replaceCurrentNavigation(nextHref);
     sync();
   }
 
@@ -152,6 +155,7 @@ export function useCatalogNavigation() {
         return;
       }
       window.history.replaceState(null, "", href);
+      recordNavigation(href);
       sync();
       return;
     }
@@ -165,6 +169,7 @@ export function useCatalogNavigation() {
     } else {
       window.history.pushState({ catalogParent: current && catalogHref(current) }, "", href);
     }
+    recordNavigation(href);
     sync();
   }
 
