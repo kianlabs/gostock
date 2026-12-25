@@ -50,7 +50,7 @@ export function DesktopSidebar({ activeTab = "stok", hrefs, admin }: BottomNavPr
 
 export function BottomNav({ activeTab = "stok", hrefs }: BottomNavProps) {
   return (
-    <nav aria-label="Navigasi utama" className="app-bottom">
+    <nav aria-label="Navigasi utama" className="app-bottom app-bottom-nav">
       <ul className="grid h-16 grid-cols-4 rounded-navigation border border-border bg-card p-1 px-[7px]">
         {navigationItems.map(({ id, label, icon: Icon }) => {
           const isActive = id === activeTab;

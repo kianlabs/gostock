@@ -13,10 +13,23 @@ dari penjualan berlebih (oversell).
 - Pesanan dengan reservasi stok atomik: stok yang sudah dipesan
   pelanggan tidak bisa terjual dua kali
 - Dashboard ringkasan toko dan daftar pesanan yang perlu disiapkan
+- Pembayaran tunai/transfer/kombinasi per rekening penerima, sisa tagihan, dan refund append-only
+- Sinergi Toko: barang toko lain tanpa katalog/stok sendiri, checklist ambil per toko, pending, retur, dan settlement per toko dengan kredit retur
+- Bagikan ke WhatsApp manual: pilih foto stok sendiri yang ready, caption harga katalog dibuat otomatis, lalu grup dipilih dan pesan dikirim manual lewat share sheet HP (tanpa bot/API/kirim otomatis)
+- Buku Kas sederhana: uang masuk/keluar otomatis dari pembayaran, refund, settlement, dan pengembalian toko, plus pengeluaran manual dan koreksi auditable
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
 - Notifikasi Web Push per perangkat untuk aktivitas pesanan dari perangkat lain
+
+Bagikan ke WhatsApp hanya menampilkan motif stok sendiri yang ready dan
+berfoto di server ini (barang Sinergi tidak ikut). Maksimal 10 foto sekali
+bagikan; foto disiapkan lebih dulu (dikecilkan maks 1080px JPEG) agar tombol
+Bagikan langsung membuka share sheet dalam gestur pengguna. Bila HP tidak
+mendukung foto+caption sekaligus, caption disalin untuk ditempel manual;
+bila share sheet tidak tersedia, foto dapat disimpan lalu dilampirkan manual
+dari WhatsApp. Tidak ada grup yang dipilihkan dan tidak ada pesan yang
+terkirim otomatis.
 
 ## Teknologi
 
@@ -124,6 +137,89 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 015 adalah migrasi data saja: menutup parent pesanan aktif tanpa barang
+yang dana bersihnya sudah nol (termasuk database kandidat lama skema 013/014).
+Status menjadi cancelled/refunded bila ada refund, cancelled/unpaid bila tidak
+pernah menerima pembayaran. Revisi naik satu; histori pembayaran, Buku Kas,
+stok, dan kewajiban pengembalian fisik Sinergi tidak diubah. Pesanan dengan sisa
+refund positif tetap aktif untuk menyelesaikan refund atau pembatalan.
+
+Skema 014 menambahkan `db_metadata` (identitas instance database stabil yang
+independen dari rotasi PIN/auth revision) dan `aborted_operations`
+(cancellation fence atomik agar permintaan tertunda yang terlambat tiba
+ditolak 409 setelah rekonsiliasi terminal). Browser perlu Web Locks API pada
+origin aman untuk mencatat transaksi idempoten baru; jika tidak tersedia,
+kiriman baru ditahan dengan pesan eksplisit, tetapi rekonsiliasi tetap tersedia.
+
+Skema 013 menormalisasi batas Keep aktif lama (yang belum pernah memakai
+Pending) ke cutoff harian 15.00 WIB tanpa perpanjangan otomatis atau
+histori fiktif, serta menetapkan status pembayaran `refunded` dan sisa
+tagihan nol bagi pesanan selesai yang sudah direfund penuh.
+
+Skema 012 menambahkan Sinergi Toko dan Buku Kas. Master `partner_stores`
+hanya nama dengan identitas stabil; toko diarsipkan, tidak dihapus.
+`synergy_items` menyimpan snapshot toko, nama barang, ukuran/warna, pcs,
+harga share, dan potongan per pcs (bawaan entry Rp10.000, dapat diubah per
+barang atau massal). Harga dan potongan boleh dilengkapi belakangan: harga
+wajib sebelum totalan/pembayaran, potongan wajib sebelum settlement.
+Tagihan pelanggan memakai share, setoran toko `(share - potongan) x pcs`,
+ongkir terpisah. Barang Sinergi dapat bercampur barang sendiri dalam satu
+pesanan, satu tagihan, dan satu pembayaran; barang Sinergi tidak mengurangi
+stok/reservasi dan tidak membuat pergerakan stok atau katalog permanen.
+Status empat dimensi terpisah: pemenuhan, fisik, pembayaran (turunan ledger
+pesanan), dan setoran. Cutoff Keep 15.00 WIB dan Pending satu kali berlaku
+juga. Batal setelah toko menyisihkan tetap diambil lalu dikembalikan; retur
+terkonfirmasi mengeluarkan barang dari tagihan dan merefund kelebihan bayar
+pelanggan dalam transaksi yang sama.
+
+Settlement manual kapan saja tanpa cutoff: rekap per toko hanya barang
+lunas, sudah diserahkan, belum disetor, harga dan potongan lengkap, dan
+tidak batal/retur. Seluruh barang eligible saat konfirmasi dibayar penuh
+tanpa cicilan, sumber tunai/rekening boleh kombinasi, dan eligibility
+divalidasi ulang dalam transaksi yang sama agar tidak dobel. Snapshot
+`settlement_items` unik per barang. Retur setelah settlement memilih toko
+mengembalikan uang aktual (masuk Buku Kas) atau kredit settlement
+berikutnya (`store_credits` + `credit_allocations`); kredit bukan pemasukan
+kas dan tidak dapat dipakai dobel atau menjadi negatif.
+
+`finance_entries` adalah Buku Kas sederhana, bukan akuntansi: uang masuk
+otomatis dari pembayaran pelanggan dan pengembalian aktual toko, uang
+keluar otomatis dari refund dan settlement (hanya uang aktual, bagian
+kredit tidak masuk kas), serta pengeluaran manual berkategori ambil gaji,
+plastik OPP, lakban, perlengkapan packing, dan operasional lainnya dengan
+sumber dana, tanggal, dan catatan. Satu baris per sumber unik
+(`source_key`) mencegah pencatatan dobel; koreksi catatan manual membuat
+baris pembalik auditable, catatan otomatis dikoreksi lewat transaksi
+sumbernya. Ringkasan menampilkan total masuk, total keluar, dan selisih
+kas tercatat (bukan laba atau saldo), rincian tunai/transfer dan per
+rekening, riwayat, serta filter rekening, jenis, kategori, dan periode
+harian/mingguan (Senin-Minggu)/bulanan WIB. Migrasi mengisi Buku Kas dari
+ledger pembayaran lama apa adanya, termasuk rekening tidak diketahui;
+histori yang tidak diketahui tidak dikarang.
+
+Skema 011 menambahkan master penerima pembayaran `payment_accounts`
+(kas tunai; slot rekening bank BRI, Mandiri, dan BCA tanpa identitas pemilik
+hardcoded — nama pemilik diisi manual oleh admin bila diperlukan; rekening
+tidak diketahui khusus histori; rekening Mamah ditambahkan manual tanpa
+menebak bank/detail) dan ledger append-only `order_payments`. Tidak ada
+nomor rekening, saldo, atau API bank. Pembayaran lama tunai dicatat ke kas,
+transfer lama tetap rekening tidak diketahui. Satu pencatatan pembayaran
+melunasi seluruh sisa tagihan (tunai, transfer, atau kombinasi), tanpa
+cicilan dan tanpa kelebihan bayar. Tambah barang setelah lunas menjadi sisa
+tagihan dan serah terima terblokir sampai lunas. Refund sebagian/penuh
+mencatat nominal, alasan, sumber, waktu, dan referensi; pembatalan dan
+pengurangan barang merefund kelebihan dana dalam transaksi yang sama.
+Refund setelah serah terima tidak mengembalikan stok otomatis.
+
+Skema 010 menyimpan cutoff Keep awal di `orders.keep_initial_until` beserta
+histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).
+Pesanan lama memakai `keep_until` yang sudah tercatat sebagai cutoff awal,
+tidak dihitung ulang. Cutoff pesanan baru pukul 15.00 WIB; pencatatan mulai
+15.00 jatuh tempo besok 15.00, dan Pending manual satu kali sampai 15.00
+hari berikutnya setelah cutoff awal. Lewat batas tidak membatalkan pesanan
+atau melepas stok otomatis. Daftar pesanan urut pencatatan terbaru dengan
+grup tanggal pencatatan WIB; daftar persiapan tetap urut jadwal.
+
 Skema 009 menambahkan kesiapan per barang: `order_items.prepared_quantity`
 dan `order_items.created_at`. Saat migrasi, barang pada pesanan yang sudah
 siap atau selesai dianggap sudah disiapkan penuh, sedangkan barang pada
@@ -149,19 +245,20 @@ Skema 007 menyimpan urutan nomor motif per model di
 `product_motif_sequences`. Kolom `motifs.motif_number` boleh kosong untuk
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
-Sebelum upgrade dari 007, hentikan penulisan, buat dan verifikasi snapshot,
-serta amankan pepper dan kunci VAPID secara terpisah. Simpan binary dan
-frontend versi lama bersama snapshot 007. Setelah migrasi, periksa nomor
-motif dan verifikasi snapshot baru. Verifier membandingkan seluruh definisi
-objek SQLite aplikasi dengan hasil migrasi resmi sesuai versi snapshot
-(001–009). Objek tambahan atau definisi SQL manual yang berbeda dapat
-ditolak. Pada skema 007 ke atas, verifier juga memeriksa batas urutan motif;
-pada skema 008 ke atas, snapshot tidak boleh berisi pengiriman notifikasi
-tertunda; pada skema 009, verifier juga memeriksa batas
-`prepared_quantity`.
-Binary lama menolak database 008, jadi rollback tidak cukup mengganti binary:
-gunakan pasangan aplikasi lama dan snapshot 007 di lokasi bersih. Jika ada
-transaksi setelah upgrade, rekonsiliasi sebelum memulihkan data.
+Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
+migrasi resmi sesuai versi snapshot (001–015). Objek tambahan atau definisi SQL
+manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
+memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
+berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
+batas `prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
+batas Pending satu kali; pada skema 011, verifier memeriksa ledger pembayaran
+tidak melebihi total pesanan aktif/selesai; pada skema 012 ke atas, verifier
+memeriksa kredit tidak negatif, settlement seimbang, potongan tidak melebihi
+share, dan rekonsiliasi satu-ke-satu Buku Kas dengan ledger sumber. Prosedur
+upgrade dan rollback resmi dari production skema **009** ke **015** ada di
+bagian **Runbook upgrade dan rollback (009 ke 015)** di bawah (binary lama
+menolak database berskema lebih baru, jadi rollback wajib memakai pasangan
+binary + frontend + snapshot yang cocok).
 
 Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
 Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.
@@ -170,13 +267,40 @@ menolak skema 6. Untuk rollback sebelum penulisan dibuka kembali, pulihkan
 snapshot pra-upgrade beserta versi aplikasi sebelumnya di direktori bersih.
 Jika sudah ada transaksi baru, rekonsiliasi dahulu agar transaksi tidak hilang.
 
-Setiap POST pesanan memerlukan `Idempotency-Key`. Kedelapan aksi pada pesanan
+Setiap POST pesanan memerlukan `Idempotency-Key`. Kesepuluh aksi pada pesanan
 yang sudah ada memerlukan `expected_revision` dari tampilan yang dikonfirmasi.
 Kirim `confirmed_total` dalam Rupiah termasuk ongkir saat membuat pesanan
-lunas, mencatat pelunasan, menambah barang lunas (total akhir), atau
-mengonfirmasi refund penuh. Setelah HTTP 409, muat ulang dan tinjau perubahan
+lunas, mencatat pelunasan, menambah barang setelah ada pembayaran (total
+akhir), atau membatalkan pesanan yang dananya harus direfund. Rincian
+penerima dikirim sebagai `payments` (`account_id`, `amount`, `reference`
+opsional untuk pembayaran dan wajib untuk refund eksplisit); totalnya harus
+persis sisa tagihan atau nominal refund. Tunai tanpa rincian masuk kas
+tunai, transfer tanpa rekening ditolak. Setelah HTTP 409, muat ulang dan tinjau perubahan
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
+
+## Runbook upgrade dan rollback (009 ke 015)
+
+Production berjalan di skema **009**; kandidat ini memakai skema **015**
+(migrasi aditif 010–015). Binary lama menolak database berskema lebih baru,
+sehingga **rollback tidak boleh mengganti binary saja**.
+
+1. Hentikan penulisan ke aplikasi sebelum upgrade.
+2. Buat snapshot pra-upgrade memakai `gostock backup <file>` dan pastikan
+   `gostock verify-backup <file>` lulus (mencakup pemeriksaan skema, integritas
+   SQLite, foreign key, dan rekonsiliasi logis pembayaran/settlement/kredit/Buku Kas).
+3. Simpan pasangan binary, `frontend/dist`, pepper, dan kunci VAPID versi lama
+   bersama snapshot pra-upgrade di direktori bersih terpisah.
+4. Uji pemulihan (restore) dan migrasi 009 ke 015 di salinan terisolasi terlebih
+   dahulu; jangan menguji langsung di database production.
+5. Setelah upgrade selesai, jalankan `gostock backup` dan `verify-backup` baru,
+   lalu verifikasi health, login, daftar pesanan, Sinergi, dan Buku Kas.
+6. Bila rollback diperlukan **sebelum** ada transaksi baru pasca-upgrade:
+   hentikan layanan, pulihkan snapshot pra-upgrade beserta pasangan binary dan
+   `frontend/dist` lama di direktori bersih.
+7. Bila sudah ada transaksi baru pasca-upgrade: **jangan timpa database** tanpa
+   rekonsiliasi manual atas seluruh pesanan, pembayaran, refund, setoran, dan
+   catatan kas yang terjadi setelah waktu snapshot.
 
 ## Build binary
 
@@ -199,6 +323,7 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o out/android/gostock ./cmd/go
 - `internal/httpapi/` memuat aturan parsing, respons dan fingerprint request.
 - `internal/database/` mengelola SQLite, transaksi, bukti idempotensi dan SQL tersemat di `migrations/`.
 - `internal/backup/` membuat dan memverifikasi snapshot. `internal/privatefile/` menerbitkan berkas tanpa menimpa tujuan.
+- `internal/payments/` mengelola master rekening/kas penerima pembayaran.
 - `internal/notifications/` mengelola langganan Web Push, outbox, worker pengiriman, dan kunci VAPID.
 - `frontend/`: aplikasi web React + TypeScript
 - `seeds/`: data awal katalog

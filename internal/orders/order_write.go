@@ -28,21 +28,41 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 		if err != nil {
 			return err
 		}
+		method := input.PaymentMethod
+		if !validPaymentMethod(method) {
+			method = "transfer"
+		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO orders(customer_id,customer_name,customer_phone,owner,channel,
-			delivery_address,shipping_fee,notes,status,payment_status,payment_method,keep_until,
+			delivery_address,shipping_fee,notes,status,payment_status,payment_method,keep_until,keep_initial_until,
 			created_at,fulfillment_at,updated_at)
-			SELECT id,name,phone,?,?,?, ?,?,'keep',?,?,?,?,?,? FROM customers WHERE id=? RETURNING id`,
-			input.Owner, input.Channel, input.Address, input.ShippingFee, input.Notes, input.PaymentStatus, input.PaymentMethod,
-			keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
+			SELECT id,name,phone,?,?,?, ?,?,'keep',?,?,?,?,?,?,? FROM customers WHERE id=? RETURNING id`,
+			input.Owner, input.Channel, input.Address, input.ShippingFee, input.Notes, input.PaymentStatus, method,
+			keep, keep, now.Unix(), fulfillment, now.Unix(), input.CustomerID).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
 		}
-		amount, _, err := reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee), now)
-		if err != nil {
-			return err
+		var amount int64
+		if len(input.Items) > 0 {
+			amount, _, err = reserveOrderItems(ctx, tx, receipt.ID, input.Items, int64(input.ShippingFee), now)
+			if err != nil {
+				return err
+			}
+		}
+		if len(input.SynergyItems) > 0 {
+			if _, err := insertSynergyItems(ctx, tx, receipt.ID, input.SynergyItems, now); err != nil {
+				return err
+			}
+			known, _, err := synergyKnownTotal(input.SynergyItems)
+			if err != nil {
+				return err
+			}
+			if known > maxOrderTotal-amount-int64(input.ShippingFee) {
+				return httpapi.InputError("Total harga melebihi batas.")
+			}
+			amount += known
 		}
 		if err := checkOrderTotal(input.ConfirmedTotal, amount+int64(input.ShippingFee), input.PaymentStatus == "paid"); err != nil {
 			return err
@@ -54,7 +74,29 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 			return err
 		}
 		if input.PaymentStatus == "paid" {
-			if err := addOrderEvent(ctx, tx, receipt.ID, "paid", now); err != nil {
+			total := amount + int64(input.ShippingFee)
+			entries, err := entriesOrCashShorthand(input.Payments, input.PaymentMethod, total)
+			if err != nil {
+				return err
+			}
+			sum, err := validatePaymentEntries(entries, false)
+			if err != nil {
+				return err
+			}
+			if sum != total {
+				return orderConflict("Total pembayaran harus sama dengan total pesanan agar lunas.")
+			}
+			detail, derived, err := recordPaymentEntries(ctx, tx, receipt.ID, "payment", entries, "", now)
+			if err != nil {
+				return err
+			}
+			if derived != "mixed" {
+				if _, err := tx.ExecContext(ctx, "UPDATE orders SET payment_method=? WHERE id=?", derived, receipt.ID); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(?,?,?,?)",
+				receipt.ID, "paid", detail, now.Unix()); err != nil {
 				return err
 			}
 		}
@@ -159,12 +201,14 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 }
 
 // Change satu transaksi untuk semua aksi pesanan:
-// pay: unpaid->paid, termasuk completed yang belum lunas.
-// prepare: keep->prepared | complete: prepared+paid->completed
-// cancel: keep/prepared->cancelled (lunas wajib konfirmasi refund)
+// pay: melunasi sisa tagihan persis, termasuk completed yang belum lunas.
+// refund: sebagian/penuh append-only, stok tidak berubah.
+// prepare: keep->prepared | complete: prepared+lunas->completed
+// cancel: keep/prepared->cancelled, sisa dana wajib direfund atomik.
 // add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
-// reduce_item: hanya keep/prepared yang belum lunas.
+// reduce_item: kelebihan bayar wajib direfund dalam transaksi yang sama.
 // set_item_prepared: centang siap per barang, idempoten.
+// extend_keep: Pending manual satu kali dari cutoff awal.
 // Status prepared hanya bila semua barang disiapkan penuh; barang lama
 // yang sudah siap tidak ikut ter-reset oleh tambah/kurangi/ganti penerimaan.
 // Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
@@ -178,42 +222,146 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			return err
 		}
 		order := Order{ID: id}
-		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision
+		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision,
+			keep_until,keep_initial_until,COALESCE(keep_extended_at,0),keep_extension_count
 			FROM orders WHERE id=?`, id).
-			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision)
+			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision,
+				&order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount)
 		if err != nil {
 			return err
 		}
 		if action.ExpectedRevision != order.Revision {
 			return orderConflict("Versi pesanan tidak sesuai. Tinjau pesanan terbaru sebelum melanjutkan.")
 		}
-		// Pesanan lama bisa sudah diserahkan sebelum pembayaran dicatat.
-		if order.Status != "keep" && order.Status != "prepared" && !(order.Status == "completed" && order.PaymentStatus == "unpaid" && action.Action == "pay") {
+		order.AmountPaid, order.AmountRefunded, err = ledgerTotals(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		order.TotalAmount = order.totalAmount()
+		order.OutstandingAmount = order.outstanding()
+		// Pesanan lama bisa sudah diserahkan sebelum pembayaran dicatat;
+		// refund setelah serah terima tidak mengembalikan stok otomatis.
+		if order.Status != "keep" && order.Status != "prepared" &&
+			!(order.Status == "completed" && (action.Action == "pay" || action.Action == "refund")) {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
+		}
+		// Once all goods are cancelled, the active parent exists only to
+		// account for the remaining customer refund. Do not reopen it for
+		// another payment, reservation, edits or fulfillment.
+		if (order.Status == "keep" || order.Status == "prepared") && action.Action != "refund" && action.Action != "cancel" {
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tidak memiliki barang aktif. Selesaikan refund atau pembatalan.")
+			}
 		}
 		eventDetail := ""
 		var notification *notifications.Event
 		switch action.Action {
 		case "pay":
-			if order.PaymentStatus != "unpaid" {
-				return orderConflict("Pembayaran sudah dicatat.")
-			}
-			if !validPaymentMethod(action.PaymentMethod) {
-				return httpapi.InputError("Pilih metode pembayaran.")
-			}
-			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, true); err != nil {
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
 				return err
 			}
-			order.PaymentStatus, order.PaymentMethod = "paid", action.PaymentMethod
+			if activeItems == 0 {
+				return orderConflict("Pesanan tanpa barang aktif tidak dapat menerima pembayaran baru.")
+			}
+			if err := requireKnownSynergyPrice(ctx, tx, id); err != nil {
+				return err
+			}
+			if order.outstanding() <= 0 {
+				return orderConflict("Pembayaran sudah lunas.")
+			}
+			if err := checkOrderTotal(action.ConfirmedTotal, order.totalAmount(), true); err != nil {
+				return err
+			}
+			entries, err := entriesOrCashShorthand(action.Payments, action.PaymentMethod, order.outstanding())
+			if err != nil {
+				return err
+			}
+			sum, err := validatePaymentEntries(entries, false)
+			if err != nil {
+				return err
+			}
+			// Tanpa cicilan: satu pencatatan melunasi seluruh sisa, tidak lebih.
+			if sum != order.outstanding() {
+				return orderConflict(fmt.Sprintf("Pembayaran harus sama dengan sisa tagihan Rp%d.", order.outstanding()))
+			}
+			detail, derived, err := recordPaymentEntries(ctx, tx, id, "payment", entries, "", now)
+			if err != nil {
+				return err
+			}
+			order.AmountPaid += sum
+			if derived != "mixed" {
+				order.PaymentMethod = derived
+			}
+			eventDetail = detail
 			notification = &notifications.Event{Type: notifications.PaymentReceived}
+		case "refund":
+			// Barang Sinergi yang sudah disetor ke toko hanya boleh
+			// direfund lewat retur agar kredit/uang toko ikut tercatat.
+			var settledSynergy bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM synergy_items
+				WHERE order_id=? AND settlement_status='settled'
+				AND fulfillment_status IN ('delivered','return_pending'))`, id).Scan(&settledSynergy); err != nil {
+				return err
+			}
+			if settledSynergy {
+				return orderConflict("Barang Sinergi sudah disetor ke toko. Gunakan retur barang Sinergi agar pengembalian toko tercatat.")
+			}
+			if order.netPaid() <= 0 {
+				return orderConflict("Tidak ada dana yang dapat dikembalikan.")
+			}
+			if strings.TrimSpace(action.RefundReason) == "" {
+				return httpapi.InputError("Alasan refund wajib diisi.")
+			}
+			sum, err := validatePaymentEntries(action.Payments, true)
+			if err != nil {
+				return err
+			}
+			if sum > order.netPaid() {
+				return orderConflict(fmt.Sprintf("Refund melebihi dana yang diterima Rp%d.", order.netPaid()))
+			}
+			detail, _, err := recordPaymentEntries(ctx, tx, id, "refund", action.Payments, action.RefundReason, now)
+			if err != nil {
+				return err
+			}
+			order.AmountRefunded += sum
+			eventDetail = fmt.Sprintf("%s · %s", detail, strings.TrimSpace(action.RefundReason))
+			if order.Status == "keep" || order.Status == "prepared" {
+				activeItems, err := countActiveOrderItems(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				if activeItems == 0 && order.netPaid() == 0 {
+					// NEW03-FIN01: seluruh barang batal & seluruh dana kembali ->
+					// parent otomatis ditutup sebagai cancelled tanpa aksi manual.
+					order.Status = "cancelled"
+				}
+			}
 		case "prepare":
 			if order.Status != "keep" {
 				return orderConflict("Barang sudah ditandai siap.")
 			}
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tidak memiliki barang aktif untuk disiapkan.")
+			}
 			if _, err := tx.ExecContext(ctx, "UPDATE order_items SET prepared_quantity=quantity WHERE order_id=?", id); err != nil {
 				return err
 			}
-			order.Status = "prepared"
+			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if order.Status != "prepared" {
+				eventDetail = "Barang sendiri siap; barang Sinergi belum diambil dari toko asal"
+			}
 		case "set_item_prepared":
 			eventDetail, err = setItemPrepared(ctx, tx, id, action)
 			if err != nil {
@@ -227,58 +375,189 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if order.Status != "prepared" {
 				return orderConflict("Tandai barang siap sebelum serah terima.")
 			}
-			if order.PaymentStatus != "paid" {
-				return orderConflict("Catat pembayaran hingga lunas sebelum serah terima.")
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if activeItems == 0 {
+				return orderConflict("Pesanan tanpa barang aktif tidak dapat diserahkan.")
+			}
+			if order.outstanding() > 0 {
+				return orderConflict(fmt.Sprintf("Sisa tagihan Rp%d. Catat pembayaran hingga lunas sebelum serah terima.", order.outstanding()))
+			}
+			if err := requireKnownSynergyPrice(ctx, tx, id); err != nil {
+				return err
+			}
+			if blocked, err := synergyBlocksPrepared(ctx, tx, id); err != nil {
+				return err
+			} else if blocked {
+				return orderConflict("Barang Sinergi belum diambil dari toko asal.")
 			}
 			if err := settleOrderStock(ctx, tx, id, true); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET fulfillment_status='delivered',
+				physical_status='with_customer',delivered_at=?,updated_at=?
+				WHERE order_id=? AND fulfillment_status='picked_up'`, now.Unix(), now.Unix(), id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO synergy_events(synergy_item_id,kind,detail,created_at)
+				SELECT id,'delivered','Diserahkan ke pelanggan',? FROM synergy_items
+				WHERE order_id=? AND fulfillment_status='delivered' AND delivered_at=?`,
+				now.Unix(), id, now.Unix()); err != nil {
+				return err
+			}
 			order.Status = "completed"
 		case "cancel":
-			if order.PaymentStatus == "paid" && !action.RefundConfirmed {
-				return orderConflict("Konfirmasi pengembalian dana sebelum membatalkan pesanan lunas.")
-			}
-			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, order.PaymentStatus == "paid"); err != nil {
-				return err
-			}
-			if err := settleOrderStock(ctx, tx, id, false); err != nil {
-				return err
-			}
-			if order.PaymentStatus == "paid" {
-				order.PaymentStatus = "refunded"
-				if err := addOrderEvent(ctx, tx, id, "refund", now); err != nil {
-					return err
-				}
-			}
-			order.Status = "cancelled"
-			notification = &notifications.Event{Type: notifications.OrderCancelled}
 			eventDetail = strings.TrimSpace(action.Reason)
 			if utf8.RuneCountInString(eventDetail) > 300 {
 				return httpapi.InputError("Alasan pembatalan maksimal 300 karakter.")
 			}
-		case "add_items":
-			if err := validateOrderItems(action.Items); err != nil {
+			if err := checkOrderTotal(action.ConfirmedTotal, order.totalAmount(), order.netPaid() > 0); err != nil {
 				return err
 			}
-			if order.PaymentStatus == "paid" && !action.PaidConfirmed {
-				return orderConflict("Konfirmasi pembayaran tambahan untuk pesanan lunas.")
+			var refundEntries []PaymentEntryInput
+			if order.netPaid() > 0 {
+				var entries []PaymentEntryInput
+				if len(action.Payments) > 0 {
+					entries = action.Payments
+				} else {
+					allCash, err := ledgerIsAllCash(ctx, tx, id)
+					if err != nil {
+						return err
+					}
+					if !allCash {
+						return httpapi.InputError("Pilih rekening sumber refund aktual untuk pembayaran transfer, campuran, atau historis tidak diketahui.")
+					}
+					method := action.PaymentMethod
+					if method == "" && action.RefundConfirmed {
+						method = "cash"
+					}
+					entries, err = entriesOrCashShorthand(nil, method, order.netPaid())
+					if err != nil {
+						return err
+					}
+				}
+				// Rincian eksplisit wajib referensi; jalan pintas tunai lama
+				// hanya berlaku untuk ledger all-cash dan dilindungi kunci idempotensi.
+				sum, err := validatePaymentEntries(entries, len(action.Payments) > 0)
+				if err != nil {
+					return err
+				}
+				if sum != order.netPaid() {
+					return orderConflict(fmt.Sprintf("Refund pembatalan harus sama dengan dana diterima Rp%d.", order.netPaid()))
+				}
+				refundEntries = entries
+			} else if len(action.Payments) > 0 {
+				return orderConflict("Pesanan ini tidak memiliki dana untuk direfund.")
+			}
+			if err := settleOrderStock(ctx, tx, id, false); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE synergy_items SET
+				physical_status=CASE
+					WHEN physical_status='set_aside' THEN 'awaiting_return_pickup'
+					WHEN physical_status='picked_up' THEN 'picked_up_for_return'
+					ELSE physical_status END,
+				fulfillment_status='cancelled',cancelled_at=?,updated_at=?
+				WHERE order_id=? AND fulfillment_status IN ('keep','reserved','picked_up')`,
+				now.Unix(), now.Unix(), id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO synergy_events(synergy_item_id,kind,detail,created_at)
+				SELECT id,'cancelled','Pesanan dibatalkan',? FROM synergy_items
+				WHERE order_id=? AND fulfillment_status='cancelled' AND cancelled_at=?`,
+				now.Unix(), id, now.Unix()); err != nil {
+				return err
+			}
+			if len(refundEntries) > 0 {
+				reason := strings.TrimSpace(action.RefundReason)
+				if reason == "" {
+					reason = eventDetail
+				}
+				if reason == "" {
+					reason = "Pembatalan pesanan"
+				}
+				detail, _, err := recordPaymentEntries(ctx, tx, id, "refund", refundEntries, reason, now)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, "INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(?,?,?,?)",
+					id, "refund", detail+" · "+reason, now.Unix()); err != nil {
+					return err
+				}
+				order.AmountRefunded += order.netPaid()
+				if eventDetail != "" {
+					eventDetail += " · "
+				}
+				eventDetail += "Refund " + detail
+			}
+			order.Status = "cancelled"
+			notification = &notifications.Event{Type: notifications.OrderCancelled}
+		case "add_items":
+			if len(action.Items)+len(action.SynergyItems) == 0 {
+				return httpapi.InputError("Pilih barang tambahan.")
+			}
+			if len(action.Items) > 0 {
+				if err := validateOrderItems(action.Items); err != nil {
+					return err
+				}
+			}
+			if err := validateSynergyInputs(action.SynergyItems); err != nil {
+				return err
 			}
 			var lines int
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM order_items WHERE order_id=?", id).Scan(&lines); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT
+				(SELECT COUNT(*) FROM order_items WHERE order_id=?) +
+				(SELECT COUNT(*) FROM synergy_items WHERE order_id=?
+					AND fulfillment_status NOT IN ('cancelled','returned'))`, id, id).Scan(&lines); err != nil {
 				return err
 			}
-			if lines+len(action.Items) > maxOrderItems {
-				return httpapi.InputError("Pesanan maksimal 200 baris ukuran.")
+			if lines+len(action.Items)+len(action.SynergyItems) > maxOrderItems {
+				return httpapi.InputError("Pesanan maksimal 200 baris barang.")
 			}
-			added, detail, err := reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee, now)
-			if err != nil {
-				return err
+			var added int64
+			var detail string
+			if len(action.Items) > 0 {
+				added, detail, err = reserveOrderItems(ctx, tx, id, action.Items, order.Subtotal+order.ShippingFee, now)
+				if err != nil {
+					return err
+				}
+			}
+			if len(action.SynergyItems) > 0 {
+				synergyDetail, err := insertSynergyItems(ctx, tx, id, action.SynergyItems, now)
+				if err != nil {
+					return err
+				}
+				known, unknown, err := synergyKnownTotal(action.SynergyItems)
+				if err != nil {
+					return err
+				}
+				if unknown && order.netPaid() > 0 {
+					return orderConflict("Harga share barang Sinergi tambahan wajib dilengkapi karena pesanan sudah ada pembayaran.")
+				}
+				if known > maxOrderTotal-order.Subtotal-added-order.ShippingFee {
+					return httpapi.InputError("Total harga melebihi batas.")
+				}
+				added += known
+				if detail != "" {
+					detail += "; "
+				}
+				detail += synergyDetail
 			}
 			order.Subtotal += added
-			if err := checkOrderTotal(action.ConfirmedTotal, order.Subtotal+order.ShippingFee, order.PaymentStatus == "paid"); err != nil {
+			if _, unknown, err := orderSubtotalTx(ctx, tx, id); err != nil {
 				return err
+			} else if !unknown {
+				if err := checkOrderTotal(action.ConfirmedTotal, order.totalAmount(), order.netPaid() > 0); err != nil {
+					return err
+				}
 			}
 			eventDetail = detail
+			// Tambahan setelah lunas menjadi sisa tagihan, bukan lunas diam-diam.
+			if order.outstanding() > 0 && order.netPaid() > 0 {
+				eventDetail += fmt.Sprintf(" · Sisa tagihan Rp%d", order.outstanding())
+			}
 			// Barang tambahan belum disiapkan, barang lama tetap seperti semula.
 			order.Status, err = refreshPreparedStatus(ctx, tx, id)
 			if err != nil {
@@ -288,21 +567,77 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 				Type: notifications.OrderItemsAdded, Items: selectionDeltas(action.Items),
 			}
 		case "reduce_item":
-			if order.PaymentStatus == "paid" {
-				return orderConflict("Pesanan sudah lunas. Pengurangan barang pada pesanan lunas belum didukung karena pencatatan pengembalian dana sebagian belum tersedia; batalkan pesanan dengan konfirmasi refund jika perlu.")
+			var refundSum int64
+			if len(action.Payments) > 0 {
+				sum, err := validatePaymentEntries(action.Payments, true)
+				if err != nil {
+					return err
+				}
+				refundSum = sum
 			}
 			var reduced notifications.ItemDelta
 			order.Subtotal, eventDetail, reduced, err = reduceOrderItem(ctx, tx, id, action)
 			if err != nil {
 				return err
 			}
-			order.Status, err = refreshPreparedStatus(ctx, tx, id)
+			// Refund hanya kelebihan bayar setelah total baru dihitung.
+			requiredRefund := order.netPaid() - order.totalAmount()
+			if requiredRefund < 0 {
+				requiredRefund = 0
+			}
+			if refundSum != requiredRefund {
+				return orderConflict(fmt.Sprintf("Pengurangan ini wajib refund Rp%d dari sumber dana.", requiredRefund))
+			}
+			if requiredRefund > 0 {
+				reason := strings.TrimSpace(action.RefundReason)
+				if reason == "" {
+					reason = "Pengurangan barang"
+				}
+				detail, _, err := recordPaymentEntries(ctx, tx, id, "refund", action.Payments, reason, now)
+				if err != nil {
+					return err
+				}
+				order.AmountRefunded += refundSum
+				eventDetail += " · Refund " + detail
+			}
+			activeItems, err := countActiveOrderItems(ctx, tx, id)
 			if err != nil {
 				return err
+			}
+			if activeItems == 0 {
+				if order.netPaid() == 0 {
+					order.Status = "cancelled"
+				} else {
+					order.Status = "keep"
+				}
+			} else {
+				order.Status, err = refreshPreparedStatus(ctx, tx, id)
+				if err != nil {
+					return err
+				}
 			}
 			notification = &notifications.Event{
 				Type: notifications.OrderItemsReduced, Items: []notifications.ItemDelta{reduced},
 			}
+		case "extend_keep":
+			// Pending manual satu kali; lewat batas tidak membatalkan apa pun.
+			if order.KeepExtensionCount >= 1 {
+				return orderConflict("Pending sudah dipakai satu kali untuk pesanan ini.")
+			}
+			initial := order.KeepInitialUntil
+			if initial <= 0 {
+				initial = order.KeepUntil
+			}
+			target := pendingDeadline(initial)
+			if target <= now.Unix() {
+				return orderConflict("Batas Pending sudah terlewat. Hubungi pelanggan untuk keputusan Keep berikutnya.")
+			}
+			eventDetail = fmt.Sprintf("Batas Keep %s WIB menjadi Pending sampai %s WIB",
+				time.Unix(order.KeepUntil, 0).In(WIB).Format("02 Jan 2006 15.04"),
+				time.Unix(target, 0).In(WIB).Format("02 Jan 2006 15.04"))
+			order.KeepUntil = target
+			order.KeepExtendedAt = now.Unix()
+			order.KeepExtensionCount = 1
 		case "edit_info":
 			eventDetail, err = order.editInfo(action, now)
 			if err != nil {
@@ -311,9 +646,16 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		default:
 			return httpapi.InputError("Aksi pesanan tidak valid.")
 		}
+		syncPaymentStatus(&order)
+		var extendedAt any
+		if order.KeepExtendedAt > 0 {
+			extendedAt = order.KeepExtendedAt
+		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
+			keep_until=?,keep_extended_at=?,keep_extension_count=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
-			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(), id, action.ExpectedRevision).Scan(&receipt.ID)
+			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(),
+			order.KeepUntil, extendedAt, order.KeepExtensionCount, id, action.ExpectedRevision).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
 		}
@@ -344,15 +686,40 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 	return receipt, err
 }
 
-// refreshPreparedStatus: pesanan siap hanya bila tidak ada barang yang
-// belum disiapkan penuh.
+// countActiveOrderItems menghitung total pcs aktif (stok sendiri + Sinergi
+// yang belum batal/retur) agar pesanan campuran atau kosong terdeteksi akurat.
+func countActiveOrderItems(ctx context.Context, tx *sql.Tx, id int) (int, error) {
+	var total int
+	err := tx.QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT SUM(quantity) FROM order_items WHERE order_id=?),0) +
+		COALESCE((SELECT SUM(quantity) FROM synergy_items WHERE order_id=?
+			AND fulfillment_status NOT IN ('cancelled','returned')),0)`, id, id).Scan(&total)
+	return total, err
+}
+
+// refreshPreparedStatus: pesanan siap hanya bila punya barang aktif dan
+// tidak ada barang yang belum disiapkan penuh.
 func refreshPreparedStatus(ctx context.Context, tx *sql.Tx, id int) (string, error) {
+	active, err := countActiveOrderItems(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if active == 0 {
+		return "keep", nil
+	}
 	var pending bool
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE order_id=? AND prepared_quantity<quantity)", id).Scan(&pending)
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE order_id=? AND prepared_quantity<quantity)", id).Scan(&pending)
 	if err != nil {
 		return "", err
 	}
 	if pending {
+		return "keep", nil
+	}
+	blocked, err := synergyBlocksPrepared(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if blocked {
 		return "keep", nil
 	}
 	return "prepared", nil
@@ -407,8 +774,8 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 	if action.RemoveQuantity > itemQty {
 		return 0, "", notifications.ItemDelta{}, httpapi.InputError("Jumlah pengurangan melebihi jumlah barang pada pesanan.")
 	}
-	var totalQty int
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?", id).Scan(&totalQty); err != nil {
+	totalQty, err := countActiveOrderItems(ctx, tx, id)
+	if err != nil {
 		return 0, "", notifications.ItemDelta{}, err
 	}
 	if totalQty-action.RemoveQuantity <= 0 {
@@ -431,7 +798,8 @@ func reduceOrderItem(ctx context.Context, tx *sql.Tx, id int, action OrderAction
 			return 0, "", notifications.ItemDelta{}, err
 		}
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(quantity*unit_price),0) FROM order_items WHERE order_id=?", id).Scan(&subtotal); err != nil {
+	subtotal, _, err = orderSubtotalTx(ctx, tx, id)
+	if err != nil {
 		return 0, "", notifications.ItemDelta{}, err
 	}
 	if err := writeOrderStock(ctx, tx, id, before, before.Size, before.Stock, before.Reserved-action.RemoveQuantity, "kurangi_keep"); err != nil {
@@ -467,7 +835,21 @@ func settleOrderStock(ctx context.Context, tx *sql.Tx, id int, complete bool) er
 		return err
 	}
 	if len(entries) == 0 {
-		return orderConflict("Tidak ada barang untuk diproses.")
+		// Pesanan Sinergi saja memang tanpa pergerakan stok sendiri, tetapi
+		// tetap wajib memiliki minimal satu barang Sinergi yang belum batal/retur
+		// saat diselesaikan (serah terima tidak boleh kosong).
+		var synergy int
+		query := "SELECT COUNT(*) FROM synergy_items WHERE order_id=?"
+		if complete {
+			query += " AND fulfillment_status NOT IN ('cancelled','returned')"
+		}
+		if err := tx.QueryRowContext(ctx, query, id).Scan(&synergy); err != nil {
+			return err
+		}
+		if synergy == 0 {
+			return orderConflict("Tidak ada barang aktif untuk diproses.")
+		}
+		return nil
 	}
 	for _, entry := range entries {
 		before := entry.before

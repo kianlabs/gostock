@@ -9,19 +9,26 @@ import (
 	"time"
 
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/database"
+	"github.com/kianlabs/gostock/internal/notifications"
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
+func TestOrderListGroupsByFulfillmentDateWIBAndPreservesHistory(t *testing.T) {
 	f := newInventoryFixture(t)
 	model := f.createModel()
-	variant := f.createMotif(model, `[{"size":"All Size","stock":20}]`).Variants[0]
+	variant := f.createMotif(model, `[{"size":"All Size","stock":30}]`).Variants[0]
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 
+	// Tetapkan waktu referensi: Kamis 24 Des 2026 pukul 22.00 WIB.
+	// Pesanan Keep yang dicatat Kamis untuk jadwal ambil/kirim Jumat harus masuk grup Jumat.
 	now := time.Now().In(orders.WIB)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix()
-	tomorrow := today + 24*3600
-	yesterday := today - 24*3600
+	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, orders.WIB)
+	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, orders.WIB).Unix()
+	tomorrowEnd := todayEnd + 24*3600
+	dayAfterEnd := todayEnd + 2*24*3600
+	yesterdayEnd := todayEnd - 24*3600
+	twoDaysAgoEnd := todayEnd - 2*24*3600
 
 	makeOrder := func(key string, quantity int, schedule int64) int {
 		t.Helper()
@@ -29,84 +36,177 @@ func TestOrderGroupsCoverAllFilteredOrdersAcrossPages(t *testing.T) {
 		input.FulfillmentAt = schedule
 		return createMVPOrder(t, f, input, key).ID
 	}
-	overdue := makeOrder("group-overdue", 2, tomorrow)
-	makeOrder("group-today", 1, today)
-	makeOrder("group-tomorrow", 3, tomorrow)
-	unscheduled := makeOrder("group-unscheduled", 1, tomorrow)
-	finished := makeOrder("group-finished", 4, tomorrow)
-	for _, change := range []struct {
-		id    int
-		field string
-		value any
+
+	// Kasus UAT utama: dicatat hari ini (Kamis), jadwal besok (Jumat).
+	recordedTodayForTomorrow := makeOrder("uat-thu-for-fri", 2, tomorrowEnd)
+	todayActive := makeOrder("group-today", 1, todayEnd)
+	overdueActive := makeOrder("group-overdue", 3, tomorrowEnd)
+	unscheduledActive := makeOrder("group-unscheduled", 1, tomorrowEnd)
+	completedYesterday := makeOrder("group-completed-yest", 4, tomorrowEnd)
+	completedOlder := makeOrder("group-completed-older", 1, tomorrowEnd)
+	cancelledOrder := makeOrder("group-cancelled", 2, tomorrowEnd)
+
+	origCreated := mvpOrderDetail(t, f, recordedTodayForTomorrow).CreatedAt
+	origKeepUntil := mvpOrderDetail(t, f, recordedTodayForTomorrow).KeepUntil
+
+	updates := []struct {
+		id     int
+		fields string
+		args   []any
 	}{
-		{overdue, "fulfillment_at", now.Add(-time.Hour).Unix()},
-		{unscheduled, "fulfillment_at", 0},
-		{finished, "fulfillment_at", yesterday},
-	} {
-		if _, err := f.db.Exec(fmt.Sprintf("UPDATE orders SET %s=? WHERE id=?", change.field), change.value, change.id); err != nil {
+		{overdueActive, "status='keep',payment_status='unpaid',fulfillment_at=?,keep_until=?", []any{now.Add(-time.Hour).Unix(), now.Add(-30 * time.Minute).Unix()}},
+		{unscheduledActive, "status='keep',payment_status='unpaid',fulfillment_at=0", nil},
+		{completedYesterday, "status='completed',payment_status='paid',fulfillment_at=?,created_at=?", []any{yesterdayEnd, todayMidnight.Unix() - 3600}},
+		{completedOlder, "status='completed',payment_status='paid',fulfillment_at=?,created_at=?", []any{twoDaysAgoEnd, todayMidnight.Unix() - 2*86400}},
+		{cancelledOrder, "status='cancelled',payment_status='unpaid',fulfillment_at=?", []any{todayEnd}},
+	}
+	for _, update := range updates {
+		args := append(append([]any{}, update.args...), update.id)
+		if _, err := f.db.Exec(fmt.Sprintf("UPDATE orders SET %s WHERE id=?", update.fields), args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.db.Exec("UPDATE orders SET status='completed' WHERE id=?", finished); err != nil {
+
+	list := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
+	todayKey := "date:" + now.Format("2006-01-02")
+	tomorrowKey := "date:" + now.AddDate(0, 0, 1).Format("2006-01-02")
+	yesterdayKey := "date:" + now.AddDate(0, 0, -1).Format("2006-01-02")
+	twoDaysAgoKey := "date:" + now.AddDate(0, 0, -2).Format("2006-01-02")
+
+	// Urutan grup selaras dengan scheduleRankSQL: overdue -> tanpa jadwal -> hari ini & mendatang ASC -> riwayat lampau DESC.
+	// Pesanan dicatat hari ini untuk besok masuk grup besok (count 1, qty 2), BUKAN hari ini.
+	wantGroups := []orders.OrderGroup{
+		{Key: "overdue", Count: 1, Quantity: 3},
+		{Key: "unscheduled", Count: 1, Quantity: 1},
+		{Key: todayKey, Count: 1, Quantity: 1},
+		{Key: tomorrowKey, Count: 1, Quantity: 2},
+		{Key: yesterdayKey, Count: 1, Quantity: 4},
+		{Key: twoDaysAgoKey, Count: 1, Quantity: 1},
+	}
+	if len(list.Groups) != len(wantGroups) {
+		t.Fatalf("groups = %+v, want %+v", list.Groups, wantGroups)
+	}
+	for i, want := range wantGroups {
+		if list.Groups[i] != want {
+			t.Fatalf("group[%d] = %+v, want %+v (all %+v)", i, list.Groups[i], want, list.Groups)
+		}
+	}
+
+	// Urutan pesanan mengikuti prioritas jadwal: overdue, unscheduled, hari ini, besok, selesai (terbaru dahulu).
+	// Pesanan batal tidak muncul di daftar default.
+	wantIDs := []int{overdueActive, unscheduledActive, todayActive, recordedTodayForTomorrow, completedYesterday, completedOlder}
+	if len(list.Orders) != len(wantIDs) {
+		t.Fatalf("orders = %d, want %d", len(list.Orders), len(wantIDs))
+	}
+	for i, want := range wantIDs {
+		if list.Orders[i].ID != want {
+			t.Fatalf("order[%d] = %d, want %d (all %+v)", i, list.Orders[i].ID, want, list.Orders)
+		}
+	}
+
+	// Filter tanggal memakai fulfillment_at WIB: filter tanggal besok menemukan pesanan yang dicatat hari ini.
+	byTomorrow := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, 1).Format("2006-01-02"), "", ""))
+	if len(byTomorrow.Orders) != 1 || byTomorrow.Orders[0].ID != recordedTodayForTomorrow ||
+		len(byTomorrow.Groups) != 1 || byTomorrow.Groups[0].Key != tomorrowKey {
+		t.Fatalf("tomorrow date filter = orders %+v groups %+v", byTomorrow.Orders, byTomorrow.Groups)
+	}
+	// Filter tanggal hari ini tidak boleh menarik pesanan berjadwal besok (walau dicatat hari ini).
+	byToday := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.Format("2006-01-02"), "", ""))
+	for _, ord := range byToday.Orders {
+		if ord.ID == recordedTodayForTomorrow {
+			t.Fatalf("tomorrow-scheduled order leaked into today date filter: %+v", byToday.Orders)
+		}
+	}
+
+	// Reschedule memindahkan pesanan dari grup besok ke grup lusa tanpa mengubah created_at maupun keep_until.
+	detail := mvpOrderDetail(t, f, recordedTodayForTomorrow)
+	sendOrderAction(t, f, recordedTodayForTomorrow, "reschedule-day-after", orders.OrderAction{
+		Action: "edit_info", FulfillmentAt: &dayAfterEnd, ExpectedRevision: detail.Revision,
+	}, http.StatusOK)
+	afterResched := mvpOrderDetail(t, f, recordedTodayForTomorrow)
+	if afterResched.CreatedAt != origCreated || afterResched.KeepUntil != origKeepUntil {
+		t.Fatalf("reschedule altered created_at/keep_until: got %d/%d want %d/%d",
+			afterResched.CreatedAt, afterResched.KeepUntil, origCreated, origKeepUntil)
+	}
+	dayAfterKey := "date:" + now.AddDate(0, 0, 2).Format("2006-01-02")
+	reschedList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, 2).Format("2006-01-02"), "", ""))
+	if len(reschedList.Orders) != 1 || reschedList.Orders[0].ID != recordedTodayForTomorrow ||
+		len(reschedList.Groups) != 1 || reschedList.Groups[0].Key != dayAfterKey {
+		t.Fatalf("after reschedule = orders %+v groups %+v", reschedList.Orders, reschedList.Groups)
+	}
+
+	// Riwayat batal tetap bisa dibuka lewat filter eksplisit.
+	cancelledList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=cancelled", "", ""))
+	if len(cancelledList.Orders) != 1 || cancelledList.Orders[0].ID != cancelledOrder || len(cancelledList.Groups) != 1 || cancelledList.Groups[0].Count != 1 {
+		t.Fatalf("cancelled filter = %+v groups %+v", cancelledList.Orders, cancelledList.Groups)
+	}
+	// Pencarian bawaan juga tidak memunculkan pesanan batal.
+	search := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?q=Uji", "", ""))
+	for _, order := range search.Orders {
+		if order.Status == "cancelled" {
+			t.Fatalf("search leaked cancelled order: %+v", search.Orders)
+		}
+	}
+	// Filter overdue khusus (berdasarkan keep_until <= now) tetap bekerja.
+	overdue := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=overdue", "", ""))
+	if len(overdue.Orders) != 1 || overdue.Orders[0].ID != overdueActive {
+		t.Fatalf("overdue filter = %+v", overdue.Orders)
+	}
+	// Picking list tetap berdasarkan jadwal dan tidak terpengaruh.
+	prep := decodeInventoryResponse[orders.PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))
+	if prep.TotalOrders != 4 || prep.TotalPcs != 7 {
+		t.Fatalf("preparation totals = %d/%d, want 4/7", prep.TotalOrders, prep.TotalPcs)
+	}
+	// Cursor format lama (2-part created.id) ditolak dengan 400.
+	requireInventoryStatus(t, f.json(http.MethodGet, "/api/orders?before=1766590000.1", "", ""), http.StatusBadRequest)
+}
+
+func TestKeepOrderRecordedThursdayAfterCutoffForFridayEntersFridayGroup(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	variant := f.createMotif(model, `[{"size":"All Size","stock":10}]`).Variants[0]
+	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Mamah Uji", Phone: "081234567890"})
+
+	thursdayNight := time.Date(2026, 12, 24, 22, 0, 0, 0, orders.WIB)
+	fridaySchedule := time.Date(2026, 12, 25, 23, 59, 0, 0, orders.WIB).Unix()
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
+
+	// Kasus 1: jadwal eksplisit Jumat, dicatat Kamis malam.
+	inExplicit := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
+	inExplicit.FulfillmentAt = fridaySchedule
+	r1, err := repo.Create(t.Context(), inExplicit, database.Operation{Scope: "orders:create", Key: "thu-fri-explicit", Fingerprint: "fp1"}, thursdayNight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Kasus 2: jadwal kosong dicatat Kamis 22.00 WIB -> cutoff Keep Jumat 15.00 WIB -> fulfillment_at Jumat 15.00 WIB.
+	inDefault := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1})
+	inDefault.FulfillmentAt = 0
+	r2, err := repo.Create(t.Context(), inDefault, database.Operation{Scope: "orders:create", Key: "thu-fri-default", Fingerprint: "fp2"}, thursdayNight)
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	list := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
-	groups := map[string]orders.OrderGroup{}
-	for _, group := range list.Groups {
-		groups[group.Key] = group
+	page, err := repo.List(t.Context(), orders.OrderFilter{Now: thursdayNight.Unix()})
+	if err != nil {
+		t.Fatal(err)
 	}
-	todayKey := "date:" + now.Format("2006-01-02")
-	tomorrowKey := "date:" + now.AddDate(0, 0, 1).Format("2006-01-02")
-	for key, want := range map[string][2]int{
-		"overdue":     {1, 2},
-		todayKey:      {1, 1},
-		tomorrowKey:   {1, 3},
-		"unscheduled": {1, 1},
-	} {
-		group := groups[key]
-		if group.Count != want[0] || group.Quantity != int64(want[1]) {
-			t.Fatalf("group %q = %+v, want count %d qty %d (all: %+v)", key, group, want[0], want[1], list.Groups)
+	if len(page.Groups) != 1 || page.Groups[0] != (orders.OrderGroup{Key: "date:2026-12-25", Count: 2, Quantity: 3}) {
+		t.Fatalf("groups = %+v, want single Friday group date:2026-12-25 (2 orders, 3 pcs)", page.Groups)
+	}
+	if len(page.Orders) != 2 {
+		t.Fatalf("orders = %d, want 2", len(page.Orders))
+	}
+	for _, ord := range page.Orders {
+		if ord.CreatedAt != thursdayNight.Unix() {
+			t.Fatalf("order %d created_at = %d, want Thursday %d", ord.ID, ord.CreatedAt, thursdayNight.Unix())
+		}
+		if ord.KeepUntil != time.Date(2026, 12, 25, 15, 0, 0, 0, orders.WIB).Unix() {
+			t.Fatalf("order %d keep_until = %d, want Friday 15:00 WIB", ord.ID, ord.KeepUntil)
 		}
 	}
-	// Pesanan aktif terlambat tidak boleh dihitung lagi dalam grup tanggalnya.
-	if group := groups[todayKey]; group.Count != 1 || group.Quantity != 1 {
-		t.Fatalf("overdue order duplicated into today's group: %+v", group)
-	}
-
-	// Pergantian halaman tidak mengubah total grup.
-
-	first := list.Orders[0]
-	// Pesanan pertama terlambat. Pakai format cursor lama tanpa waktu server.
-	cursor := fmt.Sprintf("0.%d.%d", first.FulfillmentAt, -first.ID)
-	paged := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?before="+cursor, "", ""))
-	if len(paged.Orders) >= len(list.Orders) {
-		t.Fatalf("cursor did not narrow the page: %d -> %d", len(list.Orders), len(paged.Orders))
-	}
-	if len(paged.Groups) != len(list.Groups) {
-		t.Fatalf("group totals changed with pagination: %+v vs %+v", paged.Groups, list.Groups)
-	}
-	for i := range list.Groups {
-		if paged.Groups[i] != list.Groups[i] {
-			t.Fatalf("group %q totals differ between pages: %+v vs %+v", list.Groups[i].Key, list.Groups[i], paged.Groups[i])
-		}
-	}
-
-	filtered := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?status=active", "", ""))
-	for _, group := range filtered.Groups {
-		if group.Key == "date:"+now.AddDate(0, 0, -1).Format("2006-01-02") {
-			t.Fatal("completed order leaked into active groups")
-		}
-	}
-
-	preparation := decodeInventoryResponse[orders.PreparationPage](t, f.json(http.MethodGet, "/api/orders/preparation", "", ""))
-	var preparedCount, preparedPieces int
-	for _, group := range preparation.Groups {
-		preparedCount += group.Count
-		preparedPieces += int(group.Quantity)
-	}
-	if preparedCount != 4 || preparedPieces != 7 {
-		t.Fatalf("preparation totals = %d orders / %d pcs, want 4 / 7: %+v", preparedCount, preparedPieces, preparation.Groups)
+	// Urutan di grup Jumat: r2 (15:00) sebelum r1 (23:59).
+	if page.Orders[0].ID != r2.ID || page.Orders[1].ID != r1.ID {
+		t.Fatalf("friday order sequence = [%d,%d], want [%d,%d]", page.Orders[0].ID, page.Orders[1].ID, r2.ID, r1.ID)
 	}
 }
 

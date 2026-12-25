@@ -13,7 +13,7 @@ import (
 	"github.com/kianlabs/gostock/internal/orders"
 )
 
-func TestOrderGroupClassificationRefreshesAcrossWIBMidnight(t *testing.T) {
+func TestOrderGroupMovesToOverdueAcrossWIBMidnight(t *testing.T) {
 	f := newInventoryFixture(t)
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 	beforeMidnight := time.Date(2026, 12, 31, 23, 59, 0, 0, orders.WIB)
@@ -24,9 +24,9 @@ func TestOrderGroupClassificationRefreshesAcrossWIBMidnight(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := f.db.Exec(`INSERT INTO orders
-		(id,customer_id,customer_name,customer_phone,owner,channel,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at,revision)
-		VALUES(1,?,'Uji','6281234567890','Mama','btc','keep','unpaid','cash',70000,?,?,?,?,1)`,
-		customer.ID, beforeMidnight.Add(time.Hour).Unix(), beforeMidnight.Add(-time.Hour).Unix(),
+		(id,customer_id,customer_name,customer_phone,owner,channel,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at,revision)
+		VALUES(1,?,'Uji','6281234567890','Mama','btc','keep','unpaid','cash',70000,?,?,?,?,?,1)`,
+		customer.ID, beforeMidnight.Add(time.Hour).Unix(), beforeMidnight.Add(time.Hour).Unix(), beforeMidnight.Add(-time.Hour).Unix(),
 		beforeMidnight.Unix(), beforeMidnight.Unix())
 	if err != nil {
 		t.Fatal(err)
@@ -48,11 +48,16 @@ func TestOrderGroupClassificationRefreshesAcrossWIBMidnight(t *testing.T) {
 	if len(beforePage.Groups) != 1 || beforePage.Groups[0].Key != beforeKey {
 		t.Fatalf("before midnight groups = %+v, want %q", beforePage.Groups, beforeKey)
 	}
+	// UX-07: pesanan aktif yang melewati jadwal ambil/kirim masuk grup overdue.
 	if len(afterPage.Groups) != 1 || afterPage.Groups[0].Key != "overdue" {
 		t.Fatalf("after midnight groups = %+v, want overdue", afterPage.Groups)
 	}
 	if afterPage.Groups[0].Quantity != 2 {
-		t.Fatalf("refreshed group total = %d, want 2", afterPage.Groups[0].Quantity)
+		t.Fatalf("group total = %d, want 2", afterPage.Groups[0].Quantity)
+	}
+	overduePage, err := repo.List(context.Background(), orders.OrderFilter{Status: "overdue", Now: beforeMidnight.Add(2 * time.Hour).Unix()})
+	if err != nil || len(overduePage.Orders) != 1 {
+		t.Fatalf("overdue filter = %+v, %v", overduePage.Orders, err)
 	}
 }
 
@@ -93,7 +98,6 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 	beforeMidnight := time.Date(2026, 12, 31, 23, 59, 50, 0, orders.WIB)
 	afterMidnight := beforeMidnight.Add(20 * time.Second)
 	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 2})
-	input.KeepUntil = beforeMidnight.Add(time.Hour).Unix()
 	input.FulfillmentAt = time.Date(2026, 12, 31, 23, 59, 0, 0, orders.WIB).Unix()
 	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
 	op := database.Operation{Scope: "orders:create", Key: "retry-after-midnight", Fingerprint: "same-body"}

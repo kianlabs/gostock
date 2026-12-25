@@ -23,8 +23,8 @@ func TestBackupSchemaV8DropsPendingDeliveries(t *testing.T) {
 	}
 	statements := []string{
 		`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890')`,
-		`INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
-			VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,9999999999,100,9999999999,100)`,
+		`INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at)
+			VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,9999999999,9999999999,100,9999999999,100)`,
 		`INSERT INTO push_subscriptions(id,device_id,endpoint,p256dh,auth,created_at,updated_at)
 			VALUES (1,'11111111-1111-4111-8111-111111111111','https://fcm.googleapis.com/a','kunci','rahasia',100,100)`,
 		`INSERT INTO notification_outbox(id,order_id,event_type,payload,created_at)

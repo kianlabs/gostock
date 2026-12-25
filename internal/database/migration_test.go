@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"testing"
+	"time"
 )
 
 func TestMigrationFromV6PreservesExistingMotifNames(t *testing.T) {
@@ -156,8 +157,8 @@ func TestMigrationV8ToV9BackfillsPreparedPerItem(t *testing.T) {
 		t.Fatalf("migrasi v8 ke v9 gagal: %v", err)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
-		t.Fatalf("versi skema = %d, %v; seharusnya 9", version, err)
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 	want := map[string]int{"keep": 0, "prepared": 2, "completed": 2, "cancelled": 0}
 	for i, status := range statuses {
@@ -178,5 +179,263 @@ func TestMigrationV8ToV9BackfillsPreparedPerItem(t *testing.T) {
 	var orders, subtotal int
 	if err := db.QueryRow("SELECT COUNT(*),COALESCE(SUM(subtotal),0) FROM orders").Scan(&orders, &subtotal); err != nil || orders != 4 || subtotal != 560000 {
 		t.Fatalf("data pesanan berubah saat migrasi: %d pesanan subtotal %d, %v", orders, subtotal, err)
+	}
+}
+
+func TestMigrationKeepPendingPreservesExistingDeadline(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 9; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 9"); err != nil {
+		t.Fatal(err)
+	}
+	// Batas khusus lama (bukan 15.00) tidak boleh dihitung ulang diam-diam.
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,created_at,fulfillment_at,updated_at)
+		VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','paid','cash',70000,1234567890,1000,1234567890,1000)`); err != nil {
+		t.Fatal(err)
+	}
+	// Migrasi 010 sendiri tidak mengubah batas lama; normalisasi D03 ke cutoff
+	// 15.00 WIB dilakukan oleh migrasi maju 013.
+	if _, err := db.Exec(Migrations[9]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 10"); err != nil {
+		t.Fatal(err)
+	}
+	var keep, initial int64
+	var count int
+	if err := db.QueryRow("SELECT keep_until,keep_initial_until,keep_extension_count FROM orders WHERE id=1").Scan(&keep, &initial, &count); err != nil {
+		t.Fatal(err)
+	}
+	if keep != 1234567890 || initial != keep || count != 0 {
+		t.Fatalf("keep=%d initial=%d count=%d", keep, initial, count)
+	}
+	if _, err := db.Exec("UPDATE orders SET keep_extension_count=2 WHERE id=1"); err == nil {
+		t.Fatal("Pending kedua diterima skema")
+	}
+}
+
+func TestMigrationPaymentFoundationBackfillsHistoricalUnknown(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at) VALUES
+		(1,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','paid','transfer',100000,2000,2000,1000,2000,1500),
+		(2,1,'Bu Sari','6281234567890','Mama','btc',5000,'cancelled','refunded','cash',50000,2000,2000,1000,2000,1600),
+		(3,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','transfer',70000,2000,2000,1000,2000,1000)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var accounts int
+	if err := db.QueryRow("SELECT COUNT(*) FROM payment_accounts").Scan(&accounts); err != nil || accounts != 5 {
+		t.Fatalf("accounts = %d, %v", accounts, err)
+	}
+	rows, err := db.Query("SELECT order_id,kind,amount,account_label,method,is_historical FROM order_payments ORDER BY order_id,id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type entry struct {
+		orderID    int
+		kind       string
+		amount     int64
+		label      string
+		method     string
+		historical int
+	}
+	var got []entry
+	for rows.Next() {
+		var e entry
+		if err := rows.Scan(&e.orderID, &e.kind, &e.amount, &e.label, &e.method, &e.historical); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, e)
+	}
+	want := []entry{
+		{1, "payment", 100000, "Rekening tidak diketahui", "unknown", 1},
+		{2, "payment", 55000, "Kas tunai", "cash", 1},
+		{2, "refund", 55000, "Kas tunai", "cash", 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("historical entries = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("entry[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestMigrationSynergyFinanceBackfillsLedger(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 11; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 11"); err != nil {
+		t.Fatal(err)
+	}
+	// Histori transfer lama tetap tidak diketahui penerimanya di buku kas.
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at)
+		VALUES (1,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','paid','transfer',100000,2000,2000,1000,2000,1500);
+		INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,is_historical,created_at)
+		VALUES (1,'payment',100000,5,'Rekening tidak diketahui','unknown','Histori','historis',1,1500)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var direction, category, method, sourceKey string
+	var amount int64
+	var historical int
+	if err := db.QueryRow(`SELECT direction,category,amount,method,source_key,is_historical
+		FROM finance_entries`).Scan(&direction, &category, &amount, &method, &sourceKey, &historical); err != nil {
+		t.Fatal(err)
+	}
+	if direction != "in" || category != "customer_payment" || amount != 100000 ||
+		method != "unknown" || sourceKey != "order_payment:1" || historical != 1 {
+		t.Fatalf("finance backfill = %s %s %d %s %s %d", direction, category, amount, method, sourceKey, historical)
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
+	}
+}
+
+func TestMigrationRemediationD03AndD04(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 12"); err != nil {
+		t.Fatal(err)
+	}
+	wib := time.FixedZone("WIB", 7*60*60)
+	atWib := func(day, hour int) int64 {
+		return time.Date(2026, 12, day, hour, 0, 0, 0, wib).Unix()
+	}
+	d23_10 := atWib(23, 10)
+	d23_12 := atWib(23, 12)
+	d23_15 := atWib(23, 15)
+	d23_16 := atWib(23, 16)
+	d24_10 := atWib(24, 10)
+	d24_15 := atWib(24, 15)
+	d24_16 := atWib(24, 16)
+	if _, err := db.Exec(`INSERT INTO customers(id,name,phone) VALUES (1,'Bu Sari','6281234567890');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,keep_extended_at,keep_extension_count,created_at,fulfillment_at,updated_at) VALUES
+		-- Sebelum 15.00 WIB: dipindah ke hari yang sama 15.00 WIB (tidak diperpanjang)
+		(1,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,?,?,NULL,0,?,?,?),
+		-- Tepat 15.00 WIB: tetap besok 15.00 WIB
+		(2,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,?,?,NULL,0,?,?,?),
+		-- Setelah 15.00 WIB: dipindah ke besok 15.00 WIB
+		(3,1,'Bu Sari','6281234567890','Mama','btc',0,'prepared','unpaid','cash',70000,?,?,NULL,0,?,?,?),
+		-- Batas lama lebih pendek daripada cutoff: tidak boleh diperpanjang otomatis
+		(4,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,?,?,NULL,0,?,?,?),
+		-- Sudah memakai Pending 1x: tidak diubah
+		(5,1,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,?,?,?,?,?,?,?),
+		-- Selesai dengan full refund lama (status pembayaran sempat unpaid): diubah ke refunded
+		(6,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','unpaid','cash',70000,?,?,NULL,0,?,?,?),
+		-- Selesai tanpa refund penuh: tetap paid
+		(7,1,'Bu Sari','6281234567890','Mama','btc',0,'completed','paid','cash',70000,?,?,NULL,0,?,?,?);
+		INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,created_at) VALUES
+		(6,'payment',70000,1,'Kas tunai','cash','','p6',1000),
+		(6,'refund',70000,1,'Kas tunai','cash','Retur','r6',1100),
+		(7,'payment',70000,1,'Kas tunai','cash','','p7',1000);
+		INSERT INTO order_events(order_id,kind,detail,created_at) VALUES (1,'created','',1000);`,
+		d24_10, d24_10, d23_10, d24_10, d23_10,
+		d24_15, d24_15, d23_15, d24_15, d23_15,
+		d24_16, d24_16, d23_16, d24_16, d23_16,
+		d23_12, d23_12, d23_10, d23_12, d23_10,
+		d24_16, d23_15, d23_16, 1, d23_10, d24_16, d23_16,
+		d24_10, d24_10, d23_10, d24_10, d23_10,
+		d24_10, d24_10, d23_10, d24_10, d23_10,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrasi v12 ke v13 gagal: %v", err)
+	}
+	var events int
+	if err := db.QueryRow("SELECT COUNT(*) FROM order_events").Scan(&events); err != nil || events != 1 {
+		t.Fatalf("migrasi membuat histori fiktif: events=%d err=%v", events, err)
+	}
+	wantKeep := map[int]struct {
+		until, initial int64
+		payStatus      string
+		extCount       int
+	}{
+		1: {d23_15, d23_15, "unpaid", 0},
+		2: {d24_15, d24_15, "unpaid", 0},
+		3: {d24_15, d24_15, "unpaid", 0},
+		4: {d23_12, d23_12, "unpaid", 0},
+		5: {d24_16, d23_15, "unpaid", 1},
+		6: {d24_10, d24_10, "refunded", 0},
+		7: {d24_10, d24_10, "paid", 0},
+	}
+	for id, want := range wantKeep {
+		var until, initial int64
+		var payStatus string
+		var extCount int
+		if err := db.QueryRow("SELECT keep_until,keep_initial_until,payment_status,keep_extension_count FROM orders WHERE id=?", id).
+			Scan(&until, &initial, &payStatus, &extCount); err != nil {
+			t.Fatal(err)
+		}
+		if until != want.until || initial != want.initial || payStatus != want.payStatus || extCount != want.extCount {
+			t.Fatalf("order %d: got (%d,%d,%s,%d) want (%d,%d,%s,%d)",
+				id, until, initial, payStatus, extCount, want.until, want.initial, want.payStatus, want.extCount)
+		}
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 }

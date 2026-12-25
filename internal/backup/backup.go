@@ -144,6 +144,16 @@ func Verify(ctx context.Context, path string) error {
 	if err := verifySchema(ctx, db, version); err != nil {
 		return err
 	}
+	if version >= 14 {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM db_metadata WHERE singleton=1 AND length(instance_id)=32
+				AND created_at>0)<>1 OR
+			EXISTS(SELECT 1 FROM aborted_operations a JOIN inventory_requests i
+				ON i.scope=a.scope AND i.key=a.key)`).Scan(&invalid); err != nil || invalid {
+			return errors.New("snapshot operation finality check failed")
+		}
+	}
 	if version >= 5 {
 		var sessions bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_sessions)").Scan(&sessions); err != nil || sessions {
@@ -165,6 +175,173 @@ func Verify(ctx context.Context, path string) error {
 		var invalidPrepared bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_items WHERE prepared_quantity<0 OR prepared_quantity>quantity)").Scan(&invalidPrepared); err != nil || invalidPrepared {
 			return errors.New("snapshot prepared quantity check failed")
+		}
+	}
+	if version >= 11 {
+		var invalidPayment bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM orders o WHERE o.status<>'cancelled' AND
+			COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+			> o.subtotal+o.shipping_fee)`).Scan(&invalidPayment); err != nil || invalidPayment {
+			return errors.New("snapshot payment ledger check failed")
+		}
+	}
+	if version >= 12 {
+		// Rekonsiliasi logis finansial penuh (NEW11): tidak cukup integrity_check.
+		// Setiap mismatch relasi pembayaran/settlement/kredit/buku kas/koreksi
+		// wajib menggagalkan verifikasi snapshot.
+		checks := []struct {
+			name  string
+			query string
+		}{
+			{
+				"kredit toko tidak valid",
+				`SELECT EXISTS(SELECT 1 FROM store_credits WHERE remaining<0 OR remaining>amount)`,
+			},
+			{
+				"kredit tidak cocok dengan alokasi",
+				`SELECT EXISTS(
+					SELECT 1 FROM store_credits c
+					WHERE c.amount - COALESCE((SELECT SUM(a.amount) FROM credit_allocations a WHERE a.credit_id=c.id),0) <> c.remaining
+				)`,
+			},
+			{
+				"settlement header tidak seimbang",
+				`SELECT EXISTS(SELECT 1 FROM settlements WHERE gross_share-total_deduction<>total_due OR credit_applied+cash_paid<>total_due)`,
+			},
+			{
+				"settlement tidak cocok dengan item",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.gross_share <> COALESCE((SELECT SUM(i.share_total) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+					   OR s.total_deduction <> COALESCE((SELECT SUM(i.deduction_total) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+					   OR s.total_due <> COALESCE((SELECT SUM(i.due_amount) FROM settlement_items i WHERE i.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"settlement cash paid tidak cocok dengan pembayaran",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.cash_paid <> COALESCE((SELECT SUM(p.amount) FROM settlement_payments p WHERE p.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"settlement credit applied tidak cocok dengan alokasi kredit",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlements s
+					WHERE s.credit_applied <> COALESCE((SELECT SUM(a.amount) FROM credit_allocations a WHERE a.settlement_id=s.id),0)
+				)`,
+			},
+			{
+				"potongan sinergi melebihi harga share",
+				`SELECT EXISTS(SELECT 1 FROM synergy_items WHERE share_price IS NOT NULL AND deduction_per_pcs IS NOT NULL AND deduction_per_pcs>share_price)`,
+			},
+			{
+				"duplikasi source_key buku kas",
+				`SELECT EXISTS(SELECT 1 FROM finance_entries GROUP BY source_key HAVING COUNT(*)>1)`,
+			},
+			{
+				"order_payments tidak sinkron satu-ke-satu dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM order_payments p
+					WHERE (
+						SELECT COUNT(*) FROM finance_entries f
+						WHERE f.source_kind='order_payment' AND f.source_id=p.id
+					) <> 1
+					OR NOT EXISTS (
+						SELECT 1 FROM finance_entries f
+						WHERE f.source_kind='order_payment' AND f.source_id=p.id
+						  AND f.source_key='order_payment:' || p.id
+						  AND f.amount=p.amount AND f.account_id=p.account_id
+						  AND f.account_label=p.account_label AND f.method=p.method
+						  AND f.occurred_at=p.created_at AND f.is_historical=p.is_historical
+						  AND f.direction = CASE WHEN p.kind='payment' THEN 'in' ELSE 'out' END
+						  AND f.category = CASE WHEN p.kind='payment' THEN 'customer_payment' ELSE 'customer_refund' END
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='order_payment' AND NOT EXISTS (
+						SELECT 1 FROM order_payments p WHERE p.id=f.source_id
+					)
+				)`,
+			},
+			{
+				"settlement_payments tidak sinkron satu-ke-satu dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM settlement_payments sp
+					WHERE (
+						SELECT COUNT(*) FROM finance_entries f
+						WHERE f.source_kind='settlement_payment' AND f.source_id=sp.id
+					) <> 1
+					OR NOT EXISTS (
+						SELECT 1 FROM finance_entries f
+						WHERE f.source_kind='settlement_payment' AND f.source_id=sp.id
+						  AND f.source_key='settlement_payment:' || sp.id
+						  AND f.amount=sp.amount AND f.account_id=sp.account_id
+						  AND f.account_label=sp.account_label AND f.method=sp.method
+						  AND f.occurred_at=sp.created_at AND f.is_historical=0
+						  AND f.direction='out' AND f.category='settlement'
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='settlement_payment' AND NOT EXISTS (
+						SELECT 1 FROM settlement_payments sp WHERE sp.id=f.source_id
+					)
+				)`,
+			},
+			{
+				"store_refund tidak sinkron dengan buku kas",
+				`SELECT EXISTS(
+					SELECT 1 FROM synergy_items s
+					JOIN settlement_items si ON si.synergy_item_id=s.id
+					WHERE s.settlement_status='cash_refunded'
+					  AND si.due_amount <> COALESCE((
+						SELECT SUM(f.amount) FROM finance_entries f
+						WHERE f.source_kind='store_refund' AND f.source_id=s.id
+						  AND f.direction='in' AND f.category='store_refund'
+					  ),0)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries f
+					WHERE f.source_kind='store_refund' AND (
+						f.direction<>'in' OR f.category<>'store_refund'
+						OR f.source_key<>'store_refund:' || f.source_id || ':' || f.account_id
+						OR NOT EXISTS (
+							SELECT 1 FROM synergy_items s WHERE s.id=f.source_id AND s.settlement_status='cash_refunded'
+						)
+					)
+				) OR EXISTS(
+					SELECT 1 FROM finance_entries
+					WHERE source_kind='store_refund'
+					GROUP BY source_kind, source_id, account_id
+					HAVING COUNT(*) > 1
+				)`,
+			},
+			{
+				"relasi koreksi buku kas tidak valid",
+				`SELECT EXISTS(
+					SELECT 1 FROM finance_entries c
+					WHERE c.category='correction' AND NOT EXISTS (
+						SELECT 1 FROM finance_entries orig
+						WHERE orig.id=c.correction_of AND orig.source_kind='manual'
+						  AND orig.category<>'correction'
+						  AND orig.amount=c.amount AND orig.account_id=c.account_id
+						  AND orig.method=c.method AND orig.direction<>c.direction
+					)
+				)`,
+			},
+		}
+		for _, check := range checks {
+			var invalid bool
+			if err := db.QueryRowContext(ctx, check.query).Scan(&invalid); err != nil || invalid {
+				return fmt.Errorf("snapshot synergy finance check failed: %s", check.name)
+			}
+		}
+	}
+	if version >= 10 {
+		var invalidKeep bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE keep_initial_until<=0 OR keep_extension_count NOT BETWEEN 0 AND 1 OR (keep_extension_count=1 AND keep_extended_at IS NULL))").Scan(&invalidKeep); err != nil || invalidKeep {
+			return errors.New("snapshot keep pending check failed")
 		}
 	}
 	if version >= 8 {
@@ -276,8 +453,18 @@ func warnInvariantMismatch(ctx context.Context, db *sql.DB, version int) {
 	if err == nil && reservedMismatch > 0 {
 		log.Printf("verify-backup: peringatan %d varian reserved tidak cocok dengan pesanan aktif", reservedMismatch)
 	}
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
-		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`).Scan(&subtotalMismatch)
+	// Subtotal mencakup share Sinergi yang sudah diketahui dan belum
+	// batal/retur; skema lama belum punya tabelnya.
+	subtotalQuery := `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
+		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`
+	if version >= 12 {
+		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.subtotal <>
+			COALESCE((SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0) +
+			COALESCE((SELECT SUM(s.quantity*s.share_price) FROM synergy_items s
+				WHERE s.order_id=o.id AND s.share_price IS NOT NULL
+				AND s.fulfillment_status NOT IN ('cancelled','returned')), 0)`
+	}
+	err = db.QueryRowContext(ctx, subtotalQuery).Scan(&subtotalMismatch)
 	if err == nil && subtotalMismatch > 0 {
 		log.Printf("verify-backup: peringatan %d pesanan subtotal tidak cocok dengan item", subtotalMismatch)
 	}

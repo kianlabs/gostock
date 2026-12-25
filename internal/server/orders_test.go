@@ -136,6 +136,7 @@ func TestMVPOrderPaidCancellationReleasesOnlyAfterRefundAndNeverExpiresAutomatic
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
 	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 3})
 	input.PaymentStatus = "paid"
+	input.Payments = []orders.PaymentEntryInput{{AccountID: 2, Amount: 213000, Reference: "TRX-UJI-1"}}
 	input.ConfirmedTotal = new(int64(71000 * input.Items[0].Quantity))
 	order := createMVPOrder(t, f, input, "paid-order")
 	if _, err := f.db.Exec("UPDATE orders SET keep_until = ? WHERE id = ?", time.Now().Add(-time.Hour).Unix(), order.ID); err != nil {
@@ -147,11 +148,14 @@ func TestMVPOrderPaidCancellationReleasesOnlyAfterRefundAndNeverExpiresAutomatic
 		t.Fatalf("expired reservation missing from review: %+v", found)
 	}
 	assertMVPStock(t, f, model, 4, 3)
-	sendOrderAction(t, f, order.ID, "no-refund", orders.OrderAction{ExpectedRevision: 1, ConfirmedTotal: new(int64(213000)), Action: "cancel"}, http.StatusConflict)
+	sendOrderAction(t, f, order.ID, "no-refund", orders.OrderAction{ExpectedRevision: 1, ConfirmedTotal: new(int64(213000)), Action: "cancel"}, http.StatusBadRequest)
 	assertMVPStock(t, f, model, 4, 3)
-	sendOrderAction(t, f, order.ID, "refund", orders.OrderAction{ExpectedRevision: 1, ConfirmedTotal: new(int64(213000)), Action: "cancel", RefundConfirmed: true}, http.StatusOK)
-	sendOrderAction(t, f, order.ID, "refund", orders.OrderAction{ExpectedRevision: 1, ConfirmedTotal: new(int64(213000)), Action: "cancel", RefundConfirmed: true}, http.StatusOK)
-	sendOrderAction(t, f, order.ID, "refund-again", orders.OrderAction{ExpectedRevision: 2, ConfirmedTotal: new(int64(213000)), Action: "cancel", RefundConfirmed: true}, http.StatusConflict)
+	refundCancel := orders.OrderAction{ExpectedRevision: 1, ConfirmedTotal: new(int64(213000)), Action: "cancel",
+		Payments: []orders.PaymentEntryInput{{AccountID: 2, Amount: 213000, Reference: "REFUND-UJI-1"}}, RefundReason: "Pelanggan batal"}
+	sendOrderAction(t, f, order.ID, "refund", refundCancel, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "refund", refundCancel, http.StatusOK)
+	refundCancel.ExpectedRevision = 2
+	sendOrderAction(t, f, order.ID, "refund-again", refundCancel, http.StatusConflict)
 	assertMVPStock(t, f, model, 4, 0)
 	saved := mvpOrderDetail(t, f, order.ID)
 	if saved.Status != "cancelled" || saved.PaymentStatus != "refunded" {
@@ -292,14 +296,15 @@ func TestMVPOrderAddPaidItemsAndCompleteOnlyTheRecordedQuantity(t *testing.T) {
 	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Pelanggan Uji", Phone: "081234567890"})
 	input := mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1})
 	input.PaymentStatus = "paid"
+	input.Payments = []orders.PaymentEntryInput{{AccountID: 1, Amount: 71000}}
 	input.ConfirmedTotal = new(int64(71000 * input.Items[0].Quantity))
 	order := createMVPOrder(t, f, input, "with-append")
 	sendOrderAction(t, f, order.ID, "first-prepare", orders.OrderAction{ExpectedRevision: 1, Action: "prepare"}, http.StatusOK)
 	requireInventoryStatus(t, f.json(http.MethodPatch, model, `{"name":"Model diperbarui","price":82000}`, ""), http.StatusNoContent)
-	appendItems := orders.OrderAction{ExpectedRevision: 2, ConfirmedTotal: new(int64(235000)), Action: "add_items", Items: []orders.OrderSelection{{VariantID: variant.ID, Quantity: 2}}}
+	appendItems := orders.OrderAction{ExpectedRevision: 2, Action: "add_items", Items: []orders.OrderSelection{{VariantID: variant.ID, Quantity: 2}}}
 	sendOrderAction(t, f, order.ID, "unconfirmed-append", appendItems, http.StatusConflict)
 	assertMVPStock(t, f, model, 4, 1)
-	appendItems.PaidConfirmed = true
+	appendItems.ConfirmedTotal = new(int64(235000))
 	sendOrderAction(t, f, order.ID, "paid-append", appendItems, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "paid-append", appendItems, http.StatusOK)
 	assertMVPStock(t, f, model, 4, 3)
@@ -313,8 +318,16 @@ func TestMVPOrderAddPaidItemsAndCompleteOnlyTheRecordedQuantity(t *testing.T) {
 	if len(saved.Events) == 0 || saved.Events[0].Kind != "add_items" || saved.Events[0].Detail == "" {
 		t.Fatalf("add_items event detail kosong: %+v", saved.Events)
 	}
+	// Lunas 71rb + tambahan 164rb = sisa tagihan 164rb, belum bisa serah terima.
+	if saved.PaymentStatus != "unpaid" || saved.OutstandingAmount != 164000 || saved.AmountPaid != 71000 {
+		t.Fatalf("sisa tagihan tambahan salah: %+v", saved.Order)
+	}
 	sendOrderAction(t, f, order.ID, "second-prepare", orders.OrderAction{ExpectedRevision: 3, Action: "prepare"}, http.StatusOK)
-	sendOrderAction(t, f, order.ID, "settle-combined", orders.OrderAction{ExpectedRevision: 4, Action: "complete"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "settle-unpaid", orders.OrderAction{ExpectedRevision: 4, Action: "complete"}, http.StatusConflict)
+	sendOrderAction(t, f, order.ID, "pay-additional", orders.OrderAction{ExpectedRevision: 4, Action: "pay",
+		ConfirmedTotal: new(int64(235000)),
+		Payments:       []orders.PaymentEntryInput{{AccountID: 1, Amount: 64000}, {AccountID: 2, Amount: 100000, Reference: "TRX-TAMBAHAN"}}}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "settle-combined", orders.OrderAction{ExpectedRevision: 5, Action: "complete"}, http.StatusOK)
 	assertMVPStock(t, f, model, 1, 0)
 	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='serah_terima' AND physical_before=4 AND physical_after=1", 1)
 }
@@ -454,7 +467,7 @@ func TestOrderReduceItemAndPartialRemoval(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='kurangi_keep'", 2)
 	f.count("SELECT COUNT(*) FROM order_events WHERE kind='reduce_item'", 2)
 
-	sendOrderAction(t, f, order.ID, "pay-before-reduce", orders.OrderAction{ExpectedRevision: 4, ConfirmedTotal: new(int64(142000)), Action: "pay", PaymentMethod: "transfer"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "pay-before-reduce", orders.OrderAction{ExpectedRevision: 4, ConfirmedTotal: new(int64(142000)), Action: "pay", Payments: []orders.PaymentEntryInput{{AccountID: 2, Amount: 142000}}}, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "reduce-paid", orders.OrderAction{
 		Action: "reduce_item", ItemID: detail.Items[0].ID, RemoveQuantity: 1, ExpectedRevision: mvpOrderDetail(t, f, order.ID).Revision,
 	}, http.StatusConflict)
@@ -495,7 +508,7 @@ func TestOrderEditInfoAndConcurrency(t *testing.T) {
 		t.Fatalf("unexpected edited order: %+v", detail)
 	}
 
-	sendOrderAction(t, f, order.ID, "edit-pay", orders.OrderAction{ExpectedRevision: 3, ConfirmedTotal: new(int64(86000)), Action: "pay", PaymentMethod: "transfer"}, http.StatusOK)
+	sendOrderAction(t, f, order.ID, "edit-pay", orders.OrderAction{ExpectedRevision: 3, ConfirmedTotal: new(int64(86000)), Action: "pay", Payments: []orders.PaymentEntryInput{{AccountID: 3, Amount: 86000}}}, http.StatusOK)
 	detail = mvpOrderDetail(t, f, order.ID)
 	newFee := 20000
 	sendOrderAction(t, f, order.ID, "edit-paid-fee", orders.OrderAction{
@@ -660,6 +673,7 @@ func TestOrderConfirmedTotalsRollback(t *testing.T) {
 	c := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 	input := mvpOrderInput(c.ID, orders.OrderSelection{VariantID: v.ID, Quantity: 1})
 	input.PaymentStatus = "paid"
+	input.PaymentMethod = "cash"
 	input.Channel, input.Address, input.ShippingFee = "direct", "Uji", 10000
 	for _, amount := range []*int64{nil, new(int64(71000))} {
 		input.ConfirmedTotal = amount
@@ -669,7 +683,7 @@ func TestOrderConfirmedTotalsRollback(t *testing.T) {
 	input.ConfirmedTotal = new(int64(81000))
 	id := createMVPOrder(t, f, input, "create").ID
 	for _, action := range []orders.OrderAction{
-		{Action: "add_items", ExpectedRevision: 1, PaidConfirmed: true, Items: input.Items},
+		{Action: "add_items", ExpectedRevision: 1, Items: input.Items},
 		{Action: "cancel", ExpectedRevision: 1, RefundConfirmed: true},
 	} {
 		sendOrderAction(t, f, id, "missing", action, 409)

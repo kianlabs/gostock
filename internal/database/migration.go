@@ -33,6 +33,24 @@ var notificationsSchema string
 //go:embed migrations/009_prepared_per_item.sql
 var preparedPerItemSchema string
 
+//go:embed migrations/010_keep_pending.sql
+var keepPendingSchema string
+
+//go:embed migrations/011_payment_foundation.sql
+var paymentFoundationSchema string
+
+//go:embed migrations/012_synergy_finance.sql
+var synergyFinanceSchema string
+
+//go:embed migrations/013_remediation_d03_d04.sql
+var remediationD03D04Schema string
+
+//go:embed migrations/014_operation_finality.sql
+var operationFinalitySchema string
+
+//go:embed migrations/015_refund_only_closure.sql
+var refundOnlyClosureSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -43,6 +61,12 @@ var Migrations = [...]string{
 	motifSequenceSchema,
 	notificationsSchema,
 	preparedPerItemSchema,
+	keepPendingSchema,
+	paymentFoundationSchema,
+	synergyFinanceSchema,
+	remediationD03D04Schema,
+	operationFinalitySchema,
+	refundOnlyClosureSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

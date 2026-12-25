@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Order } from "./src/api/orders.ts";
 import type { Customer } from "./src/api/customers.ts";
-import { buildOrderInput, freshOrderInput, fulfillmentExpired, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
-import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, orderGroupKey, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
+import { buildOrderInput, freshOrderInput, fulfillmentDateTimestamp, fulfillmentExpired, fulfillmentInRange, infoDraft, initialOrderForm, orderFormError, reviewedInfo, scheduleChange, wibTimestamp } from "./src/components/orders/order-form-data.ts";
+import { addWibDays, chooseSchedule, chooseScheduleForDay, fulfillmentForDate, fulfillmentLabel, isOtherSchedule, keepCutoff, orderGroupKey, orderStoreGroups, pendingDeadline, preparationGroupKey, scheduleDateLabel, wibDateValue } from "./src/components/orders/order-schedule.ts";
 
-const order = (status: Order["status"], fulfillment_at: number) => ({ status, fulfillment_at }) as Order;
+const order = (status: Order["status"], fulfillment_at: number, created_at = fulfillment_at) =>
+  ({ status, fulfillment_at, created_at }) as Order;
 const legacyOrder = {
   channel: "courier", delivery_address: "A", shipping_fee: 5000, notes: "Awal",
-  fulfillment_at: 0, payment_status: "unpaid",
+  fulfillment_at: 0, payment_status: "unpaid", amount_paid: 0, amount_refunded: 0,
 } as const;
 
 test("WIB calendar days and manual schedule values do not depend on the browser timezone", () => {
@@ -21,12 +23,22 @@ test("WIB calendar days and manual schedule values do not depend on the browser 
   assert.match(label, /21 Desember/);
 });
 
-test("active overdue orders are grouped separately and never as their calendar date", () => {
-  const now = Date.UTC(2026, 11, 21, 6) / 1000;
-  assert.equal(orderGroupKey(order("keep", now - 1), now), "overdue");
-  assert.equal(orderGroupKey(order("prepared", 0), now), "unscheduled");
-  assert.equal(orderGroupKey(order("keep", now + 60), now), "date:2026-12-21");
-  assert.equal(orderGroupKey(order("completed", now - 86400), now), "date:2026-12-20");
+test("order list groups by WIB fulfillment_at (UX-07): Thursday Keep for Friday enters Friday group", () => {
+  const thursdayNight = Date.parse("2026-12-24T22:00:00+07:00") / 1000;
+  const fridaySchedule = Date.parse("2026-12-25T23:59:00+07:00") / 1000;
+  const pastSchedule = Date.parse("2026-12-24T15:00:00+07:00") / 1000;
+  // Pesanan dicatat Kamis untuk jadwal Jumat wajib masuk grup Jumat.
+  assert.equal(orderGroupKey(order("keep", fridaySchedule, thursdayNight), thursdayNight), "date:2026-12-25");
+  // Pesanan aktif lewat jadwal masuk grup overdue; selesai tetap pada tanggal jadwalnya.
+  assert.equal(orderGroupKey(order("keep", pastSchedule, thursdayNight), thursdayNight), "overdue");
+  assert.equal(orderGroupKey(order("completed", pastSchedule, thursdayNight), thursdayNight), "date:2026-12-24");
+  // Pesanan tanpa jadwal masuk grup unscheduled.
+  assert.equal(orderGroupKey(order("keep", 0, thursdayNight), thursdayNight), "unscheduled");
+  // Batas tengah malam WIB tetap presisi.
+  const beforeMid = Date.UTC(2026, 11, 20, 16, 59, 59) / 1000;
+  const afterMid = Date.UTC(2026, 11, 20, 17, 0, 0) / 1000;
+  assert.equal(orderGroupKey(order("keep", beforeMid, beforeMid), beforeMid - 10), "date:2026-12-20");
+  assert.equal(orderGroupKey(order("keep", afterMid, beforeMid), beforeMid - 10), "date:2026-12-21");
 });
 
 test("preparation groups use the warehouse pickup date", () => {
@@ -94,4 +106,73 @@ test("legacy unscheduled order shows no epoch in the edit draft", () => {
   assert.equal(scheduleChange(0, ""), undefined);
   assert.equal(scheduleChange(0, "2027-01-01T00:00"), Date.UTC(2026, 11, 31, 17) / 1000);
   assert.equal(reviewedInfo(legacyOrder, legacyOrder, infoDraft(legacyOrder)).fulfillment, "");
+});
+
+test("keep cutoff 15.00 WIB and one pending day", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  assert.equal(keepCutoff(wib("2026-12-21T14:59:59")), wib("2026-12-21T15:00:00"));
+  assert.equal(keepCutoff(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
+  assert.equal(pendingDeadline(wib("2026-12-21T15:00:00")), wib("2026-12-22T15:00:00"));
+  assert.equal(pendingDeadline(wib("2026-12-22T15:00:00")), wib("2026-12-23T15:00:00"));
+});
+
+test("REV07-SCH01: Sinergi Quick Entry aligns calendar date to 23:59 WIB after 15:00 without changing Keep cutoff", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  const after1500 = wib("2026-12-25T15:05:00");
+  const lateNight = wib("2026-12-25T23:58:00");
+
+  // Tanggal hari ini pada entry Sinergi harus sama dengan pesanan biasa (23:59 WIB),
+  // sehingga tetap bisa dipilih dan masuk grup Hari ini setelah pukul 15.00 WIB.
+  const todayTs = fulfillmentDateTimestamp("2026-12-25");
+  assert.equal(todayTs, wibTimestamp(fulfillmentForDate("2026-12-25")));
+  assert.equal(todayTs, wib("2026-12-25T23:59:00"));
+  assert.equal(fulfillmentExpired(todayTs!, after1500), false);
+  assert.equal(fulfillmentInRange(todayTs!, after1500), true);
+  assert.equal(fulfillmentInRange(todayTs!, lateNight), true);
+  assert.equal(orderGroupKey(order("keep", todayTs!, after1500), after1500), "date:2026-12-25");
+
+  // Keep cutoff tetap 15.00 WIB hari berikutnya setelah pukul 15.00 WIB.
+  assert.equal(keepCutoff(after1500), wib("2026-12-26T15:00:00"));
+
+  // Input kosong tetap opsional (undefined) dan tanggal tak valid ditolak (null).
+  assert.equal(fulfillmentDateTimestamp(""), undefined);
+  assert.equal(fulfillmentDateTimestamp("   "), undefined);
+  assert.equal(fulfillmentDateTimestamp("2026-02-30"), null);
+
+  // Guard sumber QuickEntry: tidak boleh mengunci tanggal ke T15:00.
+  const quickEntry = readFileSync(new URL("./src/components/synergy/quick-entry.tsx", import.meta.url), "utf8");
+  assert.ok(!quickEntry.includes("T15:00"), "quick-entry.tsx must not hardcode T15:00 for calendar fulfillment dates");
+  assert.ok(quickEntry.includes("fulfillmentDateTimestamp(fulfillmentDate)"));
+});
+
+test("REV07-SCH02: frontend group keys align with backend across active, completed, overdue, unscheduled, today, future", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  const now = wib("2026-12-25T16:00:00");
+  assert.equal(orderGroupKey(order("keep", wib("2026-12-25T15:00:00")), now), "overdue");
+  assert.equal(orderGroupKey(order("prepared", wib("2026-12-24T23:59:00")), now), "overdue");
+  assert.equal(orderGroupKey(order("keep", 0), now), "unscheduled");
+  assert.equal(orderGroupKey(order("completed", 0), now), "unscheduled");
+  assert.equal(orderGroupKey(order("keep", wib("2026-12-25T23:59:00")), now), "date:2026-12-25");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-25T23:59:00")), now), "date:2026-12-25");
+  assert.equal(orderGroupKey(order("prepared", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-26T23:59:00")), now), "date:2026-12-26");
+  assert.equal(orderGroupKey(order("completed", wib("2026-12-24T23:59:00")), now), "date:2026-12-24");
+});
+
+test("orderStoreGroups lists own stock, single partner store, and places mixed orders under each store", () => {
+  assert.deepEqual(orderStoreGroups({ quantity: 2, synergy_quantity: 0 }), [
+    { key: "own", label: "Stok sendiri", rank: 0 },
+  ]);
+  assert.deepEqual(orderStoreGroups({ quantity: 1, synergy_quantity: 1, store_names: ["DCHIC"] }), [
+    { key: "store:dchic", label: "DCHIC", rank: 1 },
+  ]);
+  assert.deepEqual(orderStoreGroups({ quantity: 3, synergy_quantity: 2, store_names: ["DCHIC", "Javaz"] }), [
+    { key: "own", label: "Stok sendiri", rank: 0 },
+    { key: "store:dchic", label: "DCHIC", rank: 1 },
+    { key: "store:javaz", label: "Javaz", rank: 1 },
+  ]);
+  assert.deepEqual(orderStoreGroups({ quantity: 2, synergy_quantity: 2, store_names: ["DCHIC", "Javaz"] }), [
+    { key: "store:dchic", label: "DCHIC", rank: 1 },
+    { key: "store:javaz", label: "Javaz", rank: 1 },
+  ]);
 });

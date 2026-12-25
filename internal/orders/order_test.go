@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestCreateAndEditDeliveryRules(t *testing.T) {
 			if (err == nil) != tc.editOK {
 				t.Fatalf("edit: %v", err)
 			}
-			if err != nil && edited != original {
+			if err != nil && !reflect.DeepEqual(edited, original) {
 				t.Fatal("invalid edit changed order")
 			}
 			if tc.editOK && (edited.Address != input.Address || edited.ShippingFee != int64(input.ShippingFee) || edited.Notes != input.Notes || edited.FulfillmentAt != original.FulfillmentAt) {

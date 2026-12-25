@@ -9,6 +9,8 @@ export interface DashboardSummary {
   active: number;
   unpaid: number;
   unpaid_amount: number;
+  refund_due: number;
+  refund_due_amount: number;
   prepared: number;
   expiring: number;
 }

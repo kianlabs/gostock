@@ -1,16 +1,22 @@
 import { CheckCircle2 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
-import { CustomersScreen } from "@/components/customers/customers-screen";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
-import { OrderDetailScreen } from "@/components/orders/order-detail";
 import { OrdersScreen } from "@/components/orders/orders-screen";
-import { PreparationScreen } from "@/components/orders/preparation-screen";
-import { QuickOrder } from "@/components/orders/quick-order";
+// Layar sekunder dan alur tulis dimuat terpisah agar bundle awal
+// (Beranda/Stok/Pesanan harian) tetap ringan di iPhone Safari & Galaxy A5.
+const CustomersScreen = lazy(() => import("@/components/customers/customers-screen").then((m) => ({ default: m.CustomersScreen })));
+const OrderDetailScreen = lazy(() => import("@/components/orders/order-detail").then((m) => ({ default: m.OrderDetailScreen })));
+const PreparationScreen = lazy(() => import("@/components/orders/preparation-screen").then((m) => ({ default: m.PreparationScreen })));
+const QuickOrder = lazy(() => import("@/components/orders/quick-order").then((m) => ({ default: m.QuickOrder })));
+const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-accounts-screen").then((m) => ({ default: m.PaymentAccountsScreen })));
+const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
+const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));
+const WhatsAppShareScreen = lazy(() => import("@/components/share/whatsapp-share-screen").then((m) => ({ default: m.WhatsAppShareScreen })));
 
 function watchHash(notify: () => void) {
   let hash = location.hash;
@@ -153,6 +159,10 @@ export default function WorkspaceApp() {
       }
       break;
     case "siapkan": screen = <PreparationScreen params={params} />; break;
+    case "rekening": screen = <PaymentAccountsScreen />; break;
+    case "sinergi": screen = <SynergyScreen params={params} />; break;
+    case "kas": screen = <FinanceScreen />; break;
+    case "bagikan": screen = <WhatsAppShareScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
   }
 
@@ -162,7 +172,9 @@ export default function WorkspaceApp() {
         onAnimationEnd={(event) => {
           if (entering && event.target === event.currentTarget && event.animationName === "app-login") setEntering(false);
         }}>
-        {screen}
+        <Suspense fallback={<p role="status" className="p-6 text-sm text-muted-foreground">Memuat halaman…</p>}>
+          {screen}
+        </Suspense>
       </div>
       <ToastHost />
     </>

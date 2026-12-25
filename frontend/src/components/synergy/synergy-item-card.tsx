@@ -1,0 +1,249 @@
+import { useState } from "react";
+import { ordersKey } from "@/api/orders";
+import {
+  fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
+  type SynergyItem, type SynergyItemAction,
+} from "@/api/synergy";
+import { formatRupiah } from "@/components/catalog/catalog-format";
+import { Field, fieldClass } from "@/components/layout/mvp-ui";
+import { PaymentEntries } from "@/components/orders/payment-entries";
+import { paymentDraftError, parseRupiahAmount, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
+import { Button } from "@/components/ui/button";
+import { emitToast } from "@/lib/toast";
+import {
+  UNCERTAIN_MESSAGE, useReportUncertainLock, useUncertainMutation, type UncertainLockReporter,
+} from "@/lib/use-uncertain-mutation";
+import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
+import { useDraftGuard } from "@/lib/use-draft-guard";
+
+const paymentLabels = { paid: "Lunas", unpaid: "Belum lunas", refunded: "Dikembalikan" } as const;
+
+export function SynergyItemCard({ item, selectable, selected, onSelect, disabled, onLockedChange, onDirtyChange, hideCustomerLink }: {
+  item: SynergyItem;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?: (selected: boolean) => void;
+  disabled?: boolean;
+  onLockedChange?: UncertainLockReporter;
+  onDirtyChange?: UncertainLockReporter;
+  hideCustomerLink?: boolean;
+}) {
+  const [panel, setPanel] = useState<"price" | "cancel" | "return">();
+  const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
+  const [deduction, setDeduction] = useState(item.deduction_per_pcs === undefined ? "" : String(item.deduction_per_pcs));
+  const [reason, setReason] = useState("");
+  const [returnMethod, setReturnMethod] = useState<"cash" | "credit">("credit");
+  const [refundRows, setRefundRows] = useState<PaymentEntryDraft[]>(() => [
+    {
+      account_id: 0,
+      amount: (item.cancel_refund_required ?? 0) > 0 ? String(item.cancel_refund_required) : "",
+      reference: `RETUR-${item.id}`,
+    },
+  ]);
+  const [storeRows, setStoreRows] = useState<PaymentEntryDraft[]>([
+    { account_id: 1, amount: item.settlement_due ? String(item.settlement_due) : "", reference: `TOKO-${item.id}` },
+  ]);
+
+  const mutation = useUncertainMutation({
+    mutationFn: ({ payload, key }: { payload: SynergyItemAction; key: string }) =>
+      synergyItemAction(item.id, payload, key),
+    persist: () => ({
+      scope: `synergy:item:${item.id}`,
+      kindLabel: "Tindakan barang Sinergi",
+    }),
+    invalidate: [synergyKey, ordersKey, ["partner-stores"], ["finance"]],
+    onSuccess: () => {
+      setPanel(undefined);
+      emitToast({ title: "Barang Sinergi diperbarui", detail: `${item.store_name} · ${item.item_name}` });
+    },
+    onRecoveredCommit: () => {
+      setPanel(undefined);
+    },
+  });
+  useDraftGuard(mutation.locked, UNCERTAIN_MESSAGE);
+  // Laporkan kunci kartu ini saja; prop disabled adalah kunci gabungan
+  // dari induk dan tidak boleh ikut dilaporkan balik.
+  useReportUncertainLock(`item-${item.id}`, mutation.locked, onLockedChange);
+  useReportUncertainLock(`item-${item.id}`, panel !== undefined && !mutation.locked, onDirtyChange);
+  const busy = mutation.locked || !!disabled;
+  const act = (action: SynergyItemAction) => mutation.send(action);
+  const editable = item.settlement_status === "unsettled"
+    && item.fulfillment_status !== "cancelled" && item.fulfillment_status !== "returned";
+  // Gunakan perhitungan otoritatif backend (kelebihan bayar aktual setelah
+  // barang keluar dari tagihan), bukan asumsi harga penuh / status paid (NEW06).
+  const refundTarget = item.cancel_refund_required ?? 0;
+  const refundError = refundTarget > 0
+    ? paymentDraftError(refundRows, refundTarget, { requireReference: true }) : undefined;
+  const zeroDue = item.settlement_status === "settled" && (item.settlement_due ?? 0) === 0;
+  const storeError = item.settlement_status === "settled" && !zeroDue && returnMethod === "cash"
+    ? paymentDraftError(storeRows, item.settlement_due ?? 0, { requireReference: true }) : undefined;
+
+  return <article className="grid gap-2 rounded-motif bg-card p-3">
+    <div className="flex items-start gap-2">
+      {selectable && <label className="-mt-2 -ml-2 grid size-11 shrink-0 cursor-pointer place-items-center">
+        <input type="checkbox" className="size-5" checked={!!selected} disabled={busy}
+          aria-label={`Pilih ${item.item_name} untuk potongan massal`}
+          onChange={(event) => onSelect?.(event.currentTarget.checked)} />
+      </label>}
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold wrap-anywhere">{item.item_name}
+          {item.variant_label && <span className="font-normal text-muted-foreground"> · {item.variant_label}</span>}
+        </p>
+        <p className="text-sm text-muted-foreground wrap-anywhere">
+          {item.store_name} · {item.quantity} pcs
+        </p>
+        {item.customer_name && !hideCustomerLink && (
+          <a className="app-control inline-flex min-h-11 items-center text-sm text-info underline" href={`#/pesanan/${item.order_id}`}>
+            Pesanan {item.customer_name}
+          </a>
+        )}
+      </div>
+      <div className="shrink-0 text-right text-sm tabular-nums">
+        {item.share_total !== undefined
+          ? <p className="font-semibold">{formatRupiah(item.share_total)}</p>
+          : <p className="font-semibold text-keep">Harga belum diisi</p>}
+        {item.settlement_due !== undefined
+          ? <p className="text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
+          : <p className="text-xs text-keep">Potongan belum lengkap</p>}
+      </div>
+    </div>
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+      <div><dt className="text-muted-foreground">Pemenuhan</dt><dd>{fulfillmentLabels[item.fulfillment_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Fisik</dt><dd>{physicalLabels[item.physical_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Pembayaran</dt><dd>{paymentLabels[item.payment_status]}</dd></div>
+      <div><dt className="text-muted-foreground">Setoran</dt><dd>{settlementLabels[item.settlement_status]}</dd></div>
+    </dl>
+    {(item.share_price !== undefined || item.deduction_per_pcs !== undefined) && (
+      <p className="text-xs text-muted-foreground tabular-nums">
+        Share {item.share_price !== undefined ? `${formatRupiah(item.share_price)}/pcs` : "belum diisi"}
+        {" · "}Potongan {item.deduction_per_pcs !== undefined ? `${formatRupiah(item.deduction_per_pcs)}/pcs` : "belum diisi"}
+      </p>
+    )}
+    <UncertainFeedback error={mutation.error} busy={mutation.busy} retryOnly={mutation.retryOnly} onRetry={mutation.retry} />
+    <div className="flex flex-wrap gap-2">
+      {(item.fulfillment_status === "keep" || item.fulfillment_status === "reserved") && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "pickup" })}>Sudah diambil</Button>
+      )}
+      {item.physical_status === "awaiting_return_pickup" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "return_pickup" })}>Ambil untuk dikembalikan</Button>
+      )}
+      {item.physical_status === "picked_up_for_return" && (
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => act({ action: "return_to_store" })}>Sudah dikembalikan ke toko</Button>
+      )}
+      {editable && (
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => setPanel(panel === "price" ? undefined : "price")}>Harga & potongan</Button>
+      )}
+      {(item.fulfillment_status === "keep" || item.fulfillment_status === "reserved" || item.fulfillment_status === "picked_up") && (
+        <Button type="button" variant="ghost" className="h-11 rounded-full px-4 text-destructive" disabled={busy}
+          onClick={() => setPanel(panel === "cancel" ? undefined : "cancel")}>Batalkan barang</Button>
+      )}
+      {(item.fulfillment_status === "delivered" || item.fulfillment_status === "return_pending") && (
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4" disabled={busy}
+          onClick={() => setPanel(panel === "return" ? undefined : "return")}>Retur barang</Button>
+      )}
+    </div>
+
+    {panel === "price" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Harga share / pcs (Rp)">
+          <input className={fieldClass} disabled={busy} inputMode="numeric" value={price}
+            onChange={(event) => setPrice(event.currentTarget.value)} />
+        </Field>
+        <Field label="Potongan / pcs (Rp)">
+          <input className={fieldClass} disabled={busy} inputMode="numeric" value={deduction}
+            placeholder="Kosong = belum tahu"
+            onChange={(event) => setDeduction(event.currentTarget.value)} />
+        </Field>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Harga wajib sebelum totalan/pembayaran. Potongan wajib sebelum settlement.
+        Setoran = (share − potongan) × pcs.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" className="h-11 rounded-full px-4" disabled={busy || parseRupiahAmount(price) === undefined}
+          onClick={() => act({ action: "set_price", share_price: parseRupiahAmount(price) })}>Simpan harga</Button>
+        <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
+          disabled={busy || (deduction.trim() !== "" && deduction.trim() !== "0" && parseRupiahAmount(deduction) === undefined)}
+          onClick={() => deduction.trim() === ""
+            ? act({ action: "set_deduction", clear_deduction: true })
+            : act({ action: "set_deduction", deduction_per_pcs: deduction.trim() === "0" ? 0 : parseRupiahAmount(deduction) })}>
+          Simpan potongan
+        </Button>
+      </div>
+    </div>}
+
+    {panel === "cancel" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <Field label="Alasan batal">
+        <input className={fieldClass} disabled={busy} maxLength={300} value={reason}
+          onChange={(event) => setReason(event.currentTarget.value)} />
+      </Field>
+      {item.physical_status === "set_aside" && (
+        <p className="text-sm text-keep">Barang sudah disisihkan: tetap diambil lalu dikembalikan ke toko asal.</p>
+      )}
+      {item.physical_status === "picked_up" && (
+        <p className="text-sm text-keep">Barang sudah diambil: kembalikan ke toko asal.</p>
+      )}
+      {refundTarget > 0 && <>
+        <p className="text-sm">Kelebihan bayar pelanggan <strong>{formatRupiah(refundTarget)}</strong> wajib direfund pada transaksi yang sama.</p>
+        <PaymentEntries label="Sumber refund ke pelanggan" target={refundTarget} rows={refundRows}
+          onChange={setRefundRows} requireReference disabled={busy} />
+        {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
+      </>}
+      <Button type="button" variant="destructive" className="h-11 rounded-full px-4"
+        disabled={busy || !!refundError}
+        onClick={() => act({
+          action: "cancel", reason,
+          payments: refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+        })}>Konfirmasi batal</Button>
+    </div>}
+
+    {panel === "return" && <div className="grid gap-2 rounded-search bg-secondary p-3">
+      <Field label="Alasan retur">
+        <input className={fieldClass} disabled={busy} maxLength={300} value={reason}
+          onChange={(event) => setReason(event.currentTarget.value)} />
+      </Field>
+      {zeroDue && (
+        <p className="text-sm text-muted-foreground">
+          Setoran barang ini Rp0, jadi retur selesai tanpa uang kembali dan tanpa kredit.
+        </p>
+      )}
+      {item.settlement_status === "settled" && !zeroDue && <>
+        <Field label="Pengembalian dari toko">
+          <select className={fieldClass} disabled={busy} value={returnMethod}
+            onChange={(event) => setReturnMethod(event.currentTarget.value as "cash" | "credit")}>
+            <option value="credit">Kredit untuk settlement berikutnya</option>
+            <option value="cash">Toko kembalikan uang sekarang</option>
+          </select>
+        </Field>
+        <p className="text-sm text-muted-foreground">
+          Nilai setoran barang ini {formatRupiah(item.settlement_due ?? 0)}.
+          Kredit bukan pemasukan kas; uang kembali masuk buku kas.
+        </p>
+        {returnMethod === "cash" && <>
+          <PaymentEntries label="Uang kembali dari toko masuk ke" target={item.settlement_due ?? 0}
+            rows={storeRows} onChange={setStoreRows} requireReference disabled={busy} />
+          {storeError && <p role="alert" className="text-sm text-destructive">{storeError}</p>}
+        </>}
+      </>}
+      {refundTarget > 0 && <>
+        <p className="text-sm">Refund ke pelanggan sebesar <strong>{formatRupiah(refundTarget)}</strong> dicatat bersamaan.</p>
+        <PaymentEntries label="Sumber refund ke pelanggan" target={refundTarget} rows={refundRows}
+          onChange={setRefundRows} requireReference disabled={busy} />
+        {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
+      </>}
+      <Button type="button" className="h-11 rounded-full px-4"
+        disabled={busy || !!refundError || !!storeError}
+        onClick={() => act({
+          action: "return_confirm", reason,
+          return_method: item.settlement_status === "settled" && !zeroDue ? returnMethod : undefined,
+          payments: refundTarget > 0 ? toPaymentEntries(refundRows) : undefined,
+          store_payments: item.settlement_status === "settled" && !zeroDue && returnMethod === "cash"
+            ? toPaymentEntries(storeRows) : undefined,
+        })}>Konfirmasi retur terkonfirmasi</Button>
+    </div>}
+  </article>;
+}

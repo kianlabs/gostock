@@ -1,4 +1,4 @@
-import { ChevronRight, KeyRound, LockKeyhole, LogOut, UserRound, X } from "lucide-react";
+import { ChevronRight, KeyRound, Landmark, LockKeyhole, LogOut, UserRound, X } from "lucide-react";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { AuthError, endAdminSession } from "@/api/auth";
 import { Button } from "@/components/ui/button";
@@ -77,6 +77,9 @@ export function AdminMenu() {
         </Button>
       </header>
       <div className="grid gap-3.5">
+        <AdminAction label="Rekening pembayaran" icon={Landmark} disabled={busy || closing} onClick={() => {
+          void confirmDiscardDraft().then((approved) => { if (approved) dismiss(() => { window.location.hash = "/rekening"; }); });
+        }} />
         <AdminAction label="Ganti PIN" icon={KeyRound} disabled={busy || closing} onClick={() => {
           void confirmDiscardDraft().then((approved) => { if (approved) dismiss(() => context.openPINChange()); });
         }} />
