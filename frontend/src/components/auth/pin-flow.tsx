@@ -60,9 +60,18 @@ function usePINLockout(initialDelay = 0, onExpired?: () => void) {
 
 function LockedScreen({ seconds, onBack }: { seconds: number; onBack?: () => void }) {
   const duration = seconds >= 60 ? `${Math.ceil(seconds / 60)} menit` : `${seconds} detik`;
-  return <PinFrame title="Akses terkunci" subtitle="Terlalu banyak percobaan. Coba lagi nanti." icon="warning" onBack={onBack}>
-    <p role="status" className="mt-[clamp(48px,15svh,140px)] px-4 text-sm text-muted-foreground">Coba lagi setelah {duration}.</p>
-  </PinFrame>;
+  return (
+    <PinFrame
+      title="Akses terkunci"
+      subtitle="Terlalu banyak percobaan PIN. Coba lagi nanti."
+      emphasis="heading"
+      onBack={onBack}
+    >
+      <p role="status" className="mt-10 text-sm font-medium text-destructive">
+        Coba lagi setelah {duration}.
+      </p>
+    </PinFrame>
+  );
 }
 
 export function LoginScreen({ initialDelay, notice, onAuthenticated, onLockoutExpired }: {
@@ -88,11 +97,19 @@ export function LoginScreen({ initialDelay, notice, onAuthenticated, onLockoutEx
   }
 
   if (lockout.seconds > 0) return <LockedScreen seconds={lockout.seconds} />;
-  return <PinFrame title="Masukkan PIN" subtitle="Buka akses ke GoStock" icon={pin.entry.busy ? "checking" : "lock"}>
-    <PINKeypad length={pin.entry.length} busy={pin.entry.busy} disabled={pin.entry.busy}
-      error={pin.entry.error} notice={pin.entry.length ? undefined : notice} onDelete={pin.backspace}
-      onDigit={(digit) => pin.add(digit, (value) => { void submit(value); })} />
-  </PinFrame>;
+  return (
+    <PinFrame title="Masukkan PIN Anda">
+      <PINKeypad
+        length={pin.entry.length}
+        busy={pin.entry.busy}
+        disabled={pin.entry.busy}
+        error={pin.entry.error}
+        notice={pin.entry.length ? undefined : notice}
+        onDelete={pin.backspace}
+        onDigit={(digit) => pin.add(digit, (value) => { void submit(value); })}
+      />
+    </PinFrame>
+  );
 }
 
 const changeTitles = ["Masukkan PIN saat ini", "Masukkan PIN baru", "Konfirmasi PIN baru"] as const;
@@ -171,8 +188,20 @@ export function PINChange({ onClose, onChanged, onExpired }: {
   }
 
   if (lockout.seconds > 0) return <LockedScreen seconds={lockout.seconds} onBack={onClose} />;
-  return <PinFrame title={changeTitles[step]} subtitle={`Ganti PIN · Langkah ${step + 1} dari 3`} onBack={pin.entry.busy ? undefined : back}>
-    <PINKeypad length={pin.entry.length} busy={pin.entry.busy} disabled={pin.entry.busy}
-      error={pin.entry.error} onDelete={pin.backspace} onDigit={(digit) => pin.add(digit, (value) => { void advance(value); })} />
-  </PinFrame>;
+  return (
+    <PinFrame
+      title={changeTitles[step]}
+      subtitle={`Ganti PIN · Langkah ${step + 1} dari 3`}
+      onBack={pin.entry.busy ? undefined : back}
+    >
+      <PINKeypad
+        length={pin.entry.length}
+        busy={pin.entry.busy}
+        disabled={pin.entry.busy}
+        error={pin.entry.error}
+        onDelete={pin.backspace}
+        onDigit={(digit) => pin.add(digit, (value) => { void advance(value); })}
+      />
+    </PinFrame>
+  );
 }

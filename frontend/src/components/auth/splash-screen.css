@@ -1,0 +1,139 @@
+.obsidian-splash {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 100svh;
+  min-height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--background);
+  background-image: url("../../assets/splash-satin-light.webp");
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  padding-top: max(28px, env(safe-area-inset-top));
+  padding-bottom: max(40px, calc(env(safe-area-inset-bottom) + 28px));
+  padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
+  text-align: center;
+}
+
+.dark .obsidian-splash {
+  background-image: url("../../assets/splash-satin-dark.webp");
+}
+
+/* Lapisan kontras lembut agar tipografi selalu terbaca jelas (WCAG AA/AAA)
+   di atas lipatan kain satin tanpa menutupi tekstur fotografis. */
+.obsidian-splash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 85% 65% at 50% 46%,
+    rgba(247, 246, 243, 0.22) 0%,
+    rgba(247, 246, 243, 0.14) 55%,
+    rgba(247, 246, 243, 0.42) 100%
+  );
+}
+
+.dark .obsidian-splash::before {
+  background: radial-gradient(
+    ellipse 85% 65% at 50% 46%,
+    rgba(16, 16, 16, 0.24) 0%,
+    rgba(16, 16, 16, 0.16) 55%,
+    rgba(16, 16, 16, 0.56) 100%
+  );
+}
+
+.obsidian-splash-spacer {
+  flex: 0.92;
+  min-height: 24px;
+}
+
+.obsidian-splash-brand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.obsidian-splash-wordmark {
+  font-size: clamp(38px, 10.6vw, 46px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  color: var(--foreground);
+}
+
+.obsidian-splash-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.dark .obsidian-splash-label {
+  color: rgba(245, 245, 247, 0.72);
+}
+
+.obsidian-splash-footer {
+  position: relative;
+  z-index: 1;
+  flex: 1.08;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 300px;
+  gap: 14px;
+}
+
+.obsidian-splash-tagline {
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: -0.005em;
+  color: var(--muted-foreground);
+  text-wrap: balance;
+}
+
+.dark .obsidian-splash-tagline {
+  color: rgba(245, 245, 247, 0.8);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .obsidian-splash {
+    animation: obsidian-splash-fade 180ms ease-out both;
+  }
+
+  .obsidian-splash-brand {
+    animation: obsidian-brand-rise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .obsidian-splash-tagline {
+    animation: obsidian-splash-fade 260ms ease-out 40ms both;
+  }
+}
+
+@keyframes obsidian-splash-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes obsidian-brand-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

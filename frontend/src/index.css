@@ -50,52 +50,52 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --background: #f7f6f3;
+  --foreground: #171719;
+  --card: #ffffff;
+  --card-foreground: #171719;
+  --popover: #ffffff;
+  --popover-foreground: #171719;
+  --primary: #202124;
+  --primary-foreground: #ffffff;
+  --secondary: #efede9;
+  --secondary-foreground: #171719;
+  --muted: #efede9;
+  --muted-foreground: #626268;
+  --accent: #efede9;
+  --accent-foreground: #171719;
+  --destructive: #a32d32;
+  --border: #dddad5;
+  --input: #dddad5;
+  --ring: #315f99;
   --radius: 0.625rem;
-  --ready: #1a7f4b;
-  --keep: #9a6206;
-  --info: #175cd3;
+  --ready: #286b46;
+  --keep: #80531b;
+  --info: #315f99;
 }
 
 .dark {
-  --background: #101113;
-  --foreground: #f7f7f5;
-  --card: #1c1e21;
-  --card-foreground: #f7f7f5;
-  --popover: #1c1e21;
-  --popover-foreground: #f7f7f5;
-  --primary: #f7f7f5;
-  --primary-foreground: #101113;
-  --secondary: #292c30;
-  --secondary-foreground: #f7f7f5;
-  --muted: #292c30;
-  --muted-foreground: #b0b4ba;
-  --accent: #2a2d33;
-  --accent-foreground: #f7f7f5;
-  --destructive: #ff9994;
-  --border: #34373b;
-  --input: #34373b;
-  --ring: #98c3ff;
-  --ready: #8edab0;
-  --keep: #f4c27d;
-  --info: #98c3ff;
+  --background: #101010;
+  --foreground: #f5f5f7;
+  --card: #1c1c1e;
+  --card-foreground: #f5f5f7;
+  --popover: #1c1c1e;
+  --popover-foreground: #f5f5f7;
+  --primary: #f5f5f7;
+  --primary-foreground: #101010;
+  --secondary: #29292c;
+  --secondary-foreground: #f5f5f7;
+  --muted: #29292c;
+  --muted-foreground: #a1a1aa;
+  --accent: #29292c;
+  --accent-foreground: #f5f5f7;
+  --destructive: #ff9a96;
+  --border: #343438;
+  --input: #343438;
+  --ring: #a9c7f5;
+  --ready: #8dc4a1;
+  --keep: #d4b17d;
+  --info: #a9c7f5;
 }
 
 @layer base {
@@ -107,6 +107,9 @@
   }
   html {
     @apply font-sans;
+    color-scheme: light;
+  }
+  html.dark {
     color-scheme: dark;
   }
 }
