@@ -219,7 +219,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           </Button>
         ) : undefined}
       >
-        <span className="inline-flex items-baseline gap-1.5">
+        <span className="inline-flex items-baseline">
           <span>Barang sendiri (</span><QuantityValue value={catalogNumber.format(ownQuantity)} scale="group" /><span>)</span>
         </span>
       </SectionLabel>
@@ -267,7 +267,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           </Button>
         ) : undefined}
       >
-        <span className="inline-flex items-baseline gap-1.5">
+        <span className="inline-flex items-baseline">
           <span>Barang Sinergi (</span><QuantityValue value={catalogNumber.format(order.synergy_quantity)} scale="group" /><span>)</span>
         </span>
       </SectionLabel>
