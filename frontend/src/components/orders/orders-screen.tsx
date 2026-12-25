@@ -9,6 +9,7 @@ import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
+import { InsetGroup, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, RefetchErrorBanner } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
@@ -16,8 +17,8 @@ import { useOrderTime } from "./use-order-time";
 import { useWibDay } from "./use-wib-day";
 
 export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }) {
-  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-24 w-16" : "h-[72px] w-12"}`}>
-    {url ? <img src={url} alt="" loading="lazy" className="size-full object-contain" /> : <Shirt aria-hidden="true" className="size-5" />}
+  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-20 w-16" : "h-[60px] w-12"}`}>
+    {url ? <img src={url} alt="" loading="lazy" className="size-full object-cover" /> : <Shirt aria-hidden="true" className="size-5" />}
   </span>;
 }
 
@@ -30,18 +31,28 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
     : overdue ? (order.keep_extension_count > 0 ? "Pending lewat batas" : "Keep lewat batas")
     : isPending ? "Pending"
     : statuses[order.status];
-  const statusClass = refundOnly || overdue ? "text-destructive" : order.status === "keep" ? "text-keep"
-    : order.status === "prepared" ? "text-info" : order.status === "completed" ? "text-ready" : "text-muted-foreground";
+  const statusTone: SemanticTone = refundOnly || overdue ? "destructive"
+    : order.status === "keep" ? "keep"
+    : order.status === "prepared" ? "info"
+    : order.status === "completed" ? "ready"
+    : "muted";
   const storeGroups = orderStoreGroups(order);
-  return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+  const paymentTone: SemanticTone = refundOnly ? "destructive"
+    : order.payment_status === "paid" ? "ready"
+    : order.payment_status === "refunded" ? "muted"
+    : "keep";
+  const paymentTextClass = paymentTone === "destructive" ? "text-destructive"
+    : paymentTone === "ready" ? "text-ready"
+    : paymentTone === "keep" ? "text-keep"
+    : "text-muted-foreground";
+  return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
-      <div className="flex flex-wrap items-start justify-between gap-x-2">
-        <p className="font-semibold wrap-anywhere">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
-        <p className="text-sm font-semibold tabular-nums wrap-anywhere">{refundOnly ? formatRupiah(order.refund_due ?? 0) : formatRupiah(order.subtotal + order.shipping_fee)}</p>
+      <div className="flex items-baseline justify-between gap-x-2">
+        <p className="truncate text-[15px] font-semibold text-foreground">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
+        <p className="shrink-0 text-[15px] font-semibold text-foreground tabular-nums">{refundOnly ? formatRupiah(order.refund_due ?? 0) : formatRupiah(order.subtotal + order.shipping_fee)}</p>
       </div>
-      {showCustomer && <p className="text-xs text-muted-foreground">+{order.customer_phone}</p>}
-      <p className="text-sm text-muted-foreground">
+      <p className="mt-0.5 text-[13px] text-muted-foreground">
         {order.synergy_quantity > 0
           ? `Total ${catalogNumber.format(order.quantity)} pcs (Sendiri ${catalogNumber.format(order.quantity - order.synergy_quantity)} · Sinergi ${catalogNumber.format(order.synergy_quantity)})`
           : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
@@ -51,22 +62,23 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
           Gabungan: {storeGroups.map((group) => group.label).join(" + ")}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-xs">
-        <span className={`font-medium ${statusClass}`}>{statusLabel}</span>
-        {!refundOnly && isActive && (
-          <span className={overdue ? "text-destructive" : "text-muted-foreground"}>
-            {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
-          </span>
-        )}
-        <span className={refundOnly ? "text-destructive" : order.payment_status === "paid" ? "text-ready" : order.payment_status === "refunded" ? "text-muted-foreground" : "text-keep"}>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+        <StatusDot tone={statusTone}>{statusLabel}</StatusDot>
+        <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+        <span className={`font-medium ${paymentTextClass}`}>
           {refundOnly ? `Sisa kewajiban refund ${formatRupiah(order.refund_due ?? 0)}`
             : `${payments[order.payment_status]}${order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}`}
         </span>
         {isActive && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
-          <span className="text-keep">Belum disiapkan {order.quantity - order.prepared_quantity} pcs</span>
+          <span className="text-keep">· Sisa {order.quantity - order.prepared_quantity} pcs belum siap</span>
         )}
-        <span className="ml-auto text-muted-foreground">{orderNumber(order.id)} · Dicatat {orderDate.format(order.created_at * 1000)}</span>
+        <span className="ml-auto text-muted-foreground tabular-nums">{orderNumber(order.id)}</span>
       </div>
+      {!refundOnly && isActive && (
+        <p className={`mt-1 text-[11px] tabular-nums ${overdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+          {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
+        </p>
+      )}
     </div>
   </a>;
 }
@@ -151,44 +163,56 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     updateHash({ q: "", status: "", payment: "", channel: "", date: "" });
   }
 
-  return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="pt-[max(28px,env(safe-area-inset-top,0px))]">
-    <header className="mb-5 flex items-center justify-between">
-      <h1 className="text-[32px] font-semibold tracking-tight">Pesanan</h1>
-      <Button className="h-11 rounded-motif px-3 font-semibold" nativeButton={false} render={<a href="#/pesanan/catat" />}>
-        <Plus aria-hidden="true" /> Catat
+  return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
+    <header className="mb-4 flex items-center justify-between gap-2">
+      <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Pesanan</h1>
+      <Button className="h-10 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pesanan/catat" />}>
+        <Plus aria-hidden="true" className="size-4" /> Catat
       </Button>
     </header>
-    <dl className="mb-5 grid grid-cols-2 divide-x px-3 text-sm tabular-nums [&>div+div]:pl-4">
-      <div>
-        <dt className="text-muted-foreground">Keep aktif</dt>
-        <dd className="text-2xl font-semibold tracking-tight text-keep wrap-anywhere">{summary.data ? summary.data.active : summary.isError ? "—" : <span className="inline-block h-5 w-10 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">Belum bayar</dt>
-        <dd className="text-2xl font-semibold tracking-tight text-keep wrap-anywhere">{summary.data ? formatRupiah(summary.data.unpaid_amount) : summary.isError ? "—" : <span className="inline-block h-5 w-24 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}</dd>
-      </div>
-    </dl>
-    {!!summary.data?.refund_due && <a href="#/pesanan?payment=refund_due" className="app-control mb-4 flex items-center justify-between gap-2 rounded-search bg-card p-3 text-sm text-destructive">
-      <span>Perlu refund / pembatalan ({summary.data.refund_due})</span>
-      <strong className="tabular-nums">{formatRupiah(summary.data.refund_due_amount)}</strong>
-    </a>}
+    <InsetGroup className="mb-4">
+      <dl className="grid grid-cols-2 divide-x divide-border/70 tabular-nums">
+        <div className="px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Keep aktif</dt>
+          <dd className="mt-0.5 text-xl font-semibold tracking-tight text-keep wrap-anywhere">
+            {summary.data ? summary.data.active : summary.isError ? "—" : <span className="inline-block h-5 w-10 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}
+          </dd>
+        </div>
+        <div className="px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Belum bayar</dt>
+          <dd className="mt-0.5 text-xl font-semibold tracking-tight text-keep wrap-anywhere">
+            {summary.data ? formatRupiah(summary.data.unpaid_amount) : summary.isError ? "—" : <span className="inline-block h-5 w-24 animate-pulse rounded bg-secondary align-middle motion-reduce:animate-none" />}
+          </dd>
+        </div>
+      </dl>
+      {!!summary.data?.refund_due && (
+        <a href="#/pesanan?payment=refund_due" className="app-control flex items-center justify-between gap-2 px-4 py-3 text-[13.5px] text-destructive">
+          <span className="flex items-center gap-2 font-medium">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-destructive" />
+            Perlu refund / pembatalan ({summary.data.refund_due})
+          </span>
+          <strong className="shrink-0 tabular-nums">{formatRupiah(summary.data.refund_due_amount)}</strong>
+        </a>
+      )}
+    </InsetGroup>
     {summary.isError && <CatalogState status={{ kind: "error", message: "Ringkasan gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />}
     <CatalogSearch label="Cari nama, WA, atau #pesanan" search={{ value: search, onChange: setSearch }} />
-    <div className="my-3 flex flex-wrap gap-1" role="group" aria-label="Status pesanan">
+    <div className="my-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Status pesanan">
       {[["", "Tanpa batal"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"], ["cancelled", "Batal"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
-          className="h-11 rounded-full bg-card px-3 text-xs aria-pressed:bg-[#41464D]" onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
-      <Button variant="secondary" className="h-11 rounded-full border-border px-3 text-xs" onClick={() => setFilter(true)}>
-        Filter <ChevronDown aria-hidden="true" />
+          className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
+      <Button variant="secondary" className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50" onClick={() => setFilter(true)}>
+        Filter <ChevronDown aria-hidden="true" className="size-3.5" />
       </Button>
     </div>
     {(payment || channel || date || status === "cancelled" || status === "active") &&
-      <p className="mb-3 text-sm text-muted-foreground">{[
+      <p className="mb-3 px-1 text-xs font-medium text-muted-foreground">{[
         payment && paymentFilters[payment as keyof typeof paymentFilters], channel && deliveries[channel as Order["channel"]], date,
         status === "cancelled" && statuses.cancelled, status === "active" && "Keep dan siap",
       ].filter(Boolean).join(" · ")}</p>}
-    {status === "expiring" && <p className="mb-3 text-sm text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
-    {status === "overdue" && <p className="mb-3 text-sm text-destructive">Keep yang sudah lewat batas</p>}
+    {status === "expiring" && <p className="mb-3 px-1 text-xs font-medium text-keep">Keep jatuh tempo dalam dua jam atau sudah terlewat</p>}
+    {status === "overdue" && <p className="mb-3 px-1 text-xs font-medium text-destructive">Keep yang sudah lewat batas</p>}
     <OrderResults result={result} filtered={hasFilters || !!customer} />
     {filter && <InventorySheet title="Filter pesanan" onClose={() => setFilter(false)}>
       <div className="mt-3 grid gap-3">
@@ -244,7 +268,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const today = wibDateValue(reference);
   const tomorrow = addWibDays(today, 1);
   const yesterday = addWibDays(today, -1);
-  return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2">
+  return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2.5">
       {groups.map((item) => {
         const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
         const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
@@ -258,18 +282,18 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
         const entries = byKey.get(item.key) ?? [];
         return <li key={item.key}>
           <button type="button" aria-expanded={open}
-            className="app-control flex w-full items-center gap-2 rounded-search bg-card px-3 py-3 text-left"
+            className="app-control flex min-h-[58px] w-full items-center gap-3 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
             onClick={() => setOpened((current) => ({ ...current, [item.key]: !open }))}>
-            <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
             <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-baseline gap-x-2 font-semibold">{label}
+              <span className="flex flex-wrap items-baseline gap-x-2 text-[15px] font-semibold text-foreground">{label}
                 {badge && <span className={`text-xs font-medium ${badgeClass}`}>{badge}</span>}
               </span>
               <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs</span>
             </span>
+            <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
           </button>
           <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
-            <div className="grid gap-1.5 pt-1.5">
+            <div className="grid gap-2 pt-2">
               {entries.length ? (() => {
                 const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number }>();
                 for (const order of entries) {
@@ -282,30 +306,32 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
                 }
                 const sortedStores = [...storeBuckets.values()].sort((a, b) =>
                   a.rank - b.rank || a.label.localeCompare(b.label, "id-ID"));
-                return <ul className="ml-3 grid gap-1.5 border-l border-border pl-2.5">
+                return <ul className="ml-2.5 grid gap-2 border-l border-border/70 pl-2.5">
                   {sortedStores.map((store) => {
                     const storeStateKey = `${item.key}::${store.key}`;
                     const storeOpen = !!openedStores[storeStateKey];
                     return <li key={store.key}>
-                      <button type="button" aria-expanded={storeOpen}
-                        className="app-control flex w-full items-center gap-2 rounded-search bg-secondary/70 px-3 py-2.5 text-left"
-                        onClick={() => setOpenedStores((current) => ({ ...current, [storeStateKey]: !storeOpen }))}>
-                        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${storeOpen ? "" : "-rotate-90"}`} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold wrap-anywhere">{store.label}</span>
-                          <span className="block text-xs text-muted-foreground tabular-nums">{store.orders.length} pesanan · {store.quantity} pcs</span>
-                        </span>
-                      </button>
-                      <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
-                        <div className="grid divide-y pl-1">
-                          {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)}
+                      <InsetGroup>
+                        <button type="button" aria-expanded={storeOpen}
+                          className="app-control flex min-h-[52px] w-full items-center gap-2.5 px-4 py-2.5 text-left"
+                          onClick={() => setOpenedStores((current) => ({ ...current, [storeStateKey]: !storeOpen }))}>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[14px] font-semibold text-foreground wrap-anywhere">{store.label}</span>
+                            <span className="block text-xs text-muted-foreground tabular-nums">{store.orders.length} pesanan · {store.quantity} pcs</span>
+                          </span>
+                          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${storeOpen ? "" : "-rotate-90"}`} />
+                        </button>
+                        <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
+                          <div className="grid divide-y divide-border/70">
+                            {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)}
+                          </div>
                         </div>
-                      </div>
+                      </InsetGroup>
                     </li>;
                   })}
                 </ul>;
               })()
-                : <p className="px-3 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
+                : <p className="px-4 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
             </div>
           </div>
         </li>;
