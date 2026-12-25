@@ -5,10 +5,10 @@ import {
   createSettlement, fetchSettlementPreview, fetchSettlements, partnerStoresKey, synergyKey,
   type PartnerStore,
 } from "@/api/synergy";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
-import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SectionLabel } from "@/components/layout/inset-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { orderDate } from "@/api/orders";
 import { PaymentEntries } from "@/components/orders/payment-entries";
@@ -112,9 +112,13 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
                   {settlement.credit_applied > 0 && <> · Kredit {formatRupiah(settlement.credit_applied)}</>}
                 </p>
                 {(settlement.items ?? []).map((item) => (
-                  <p key={item.id} className="text-xs text-muted-foreground">
-                    {item.item_name} · {item.quantity} pcs · setoran {formatRupiah(item.due_amount)}
-                  </p>
+                  <div key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 pt-0.5 text-xs">
+                    <span className="font-medium text-foreground wrap-anywhere">{item.item_name}</span>
+                    <span className="inline-flex items-baseline gap-2.5 tabular-nums">
+                      <QuantityValue value={catalogNumber.format(item.quantity)} scale="order" />
+                      <span className="text-muted-foreground">setoran {formatRupiah(item.due_amount)}</span>
+                    </span>
+                  </div>
                 ))}
                 {(settlement.payments ?? []).map((payment) => (
                   <p key={payment.id} className="text-xs text-muted-foreground">

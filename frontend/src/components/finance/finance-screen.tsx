@@ -173,7 +173,7 @@ export function FinanceScreen() {
           <InsetGroup ariaLabel="Ringkasan buku kas">
             <div className="px-4 py-4 tabular-nums">
               <p className="text-xs font-medium text-muted-foreground">Selisih kas tercatat</p>
-              <p className="mt-1 text-[28px] leading-[1.15] font-semibold tracking-[-0.025em] text-foreground">
+              <p className="mt-1 text-[30px] leading-[1.12] font-semibold tracking-[-0.03em] text-foreground">
                 {formatRupiah(data.difference)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -183,11 +183,11 @@ export function FinanceScreen() {
             <dl className="grid grid-cols-2 divide-x divide-border/70 tabular-nums">
               <div className="px-4 py-3">
                 <dt className="text-xs text-muted-foreground">Uang masuk</dt>
-                <dd className="mt-0.5 text-[15px] font-semibold text-ready wrap-anywhere">+{formatRupiah(data.total_in)}</dd>
+                <dd className="mt-1 text-[18px] leading-tight font-semibold text-ready wrap-anywhere">+{formatRupiah(data.total_in)}</dd>
               </div>
               <div className="px-4 py-3">
                 <dt className="text-xs text-muted-foreground">Uang keluar</dt>
-                <dd className="mt-0.5 text-[15px] font-semibold text-destructive wrap-anywhere">-{formatRupiah(data.total_out)}</dd>
+                <dd className="mt-1 text-[18px] leading-tight font-semibold text-destructive wrap-anywhere">-{formatRupiah(data.total_out)}</dd>
               </div>
             </dl>
             <div className="grid gap-1.5 px-4 py-3 text-[13px] tabular-nums">
@@ -295,8 +295,8 @@ export function FinanceScreen() {
               : <InsetGroup as="ul" ariaLabel="Riwayat kas">
                 {entries.map((entry) => <li key={entry.id} className="grid gap-1 px-4 py-3.5 text-sm">
                   <p className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-medium text-foreground">{financeCategoryLabels[entry.category]}</span>
-                    <span className={`font-semibold tabular-nums ${entry.direction === "in" ? "text-ready" : "text-destructive"}`}>
+                    <span className="text-[15px] font-semibold text-foreground">{financeCategoryLabels[entry.category]}</span>
+                    <span className={`text-[15.5px] font-semibold tabular-nums ${entry.direction === "in" ? "text-ready" : "text-destructive"}`}>
                       {entry.direction === "in" ? "+" : "-"}{formatRupiah(entry.amount)}
                     </span>
                   </p>

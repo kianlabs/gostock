@@ -49,7 +49,7 @@ export function PaymentAccountsScreen() {
       : accounts.isError ? <CatalogState status={{ kind: "error", message: "Rekening gagal dimuat.", onRetry: () => { void accounts.refetch(); } }} />
       : <InsetGroup as="ul" ariaLabel="Daftar rekening pembayaran">
         {accounts.data.accounts.map((account) => (
-          <li key={account.id} className={`grid gap-2 px-4 py-3.5 ${account.active ? "" : "opacity-60"}`}>
+          <li key={account.id} className="grid gap-2 px-4 py-3.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{account.label}</p>

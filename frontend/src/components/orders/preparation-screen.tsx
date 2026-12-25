@@ -4,10 +4,11 @@ import { ChevronDown } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { deliveries, fetchPreparation, orderNumber, ordersKey, type Delivery, type PreparationRow } from "@/api/orders";
 import { fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey } from "@/api/synergy";
+import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
-import { SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
+import { QuantityValue, SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
 import { actionClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { Button } from "@/components/ui/button";
@@ -141,16 +142,26 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
   };
   const renderItem = (order: PreparationRow, item: PreparationRow["items"][number]) => {
     const done = isItemPrepared(item);
-    return <li key={item.id} className={`flex items-center gap-2 py-2 ${done ? "opacity-60" : ""}`}>
+    return <li key={item.id} className="flex items-center gap-3 py-3">
       <ItemPreparedCheckbox checked={done} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
         label={`${done ? "Batalkan siap" : "Tandai siap"} ${orderItemName(item)} ukuran ${item.size}`}
         onToggle={() => toggleItem(order, item)} />
       <OrderThumbnail url={item.photo_url} />
-      <p className="min-w-0 flex-1 text-sm wrap-anywhere">
-        <span className="flex flex-wrap items-center gap-2">{orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}</span>
-        <span className="block text-muted-foreground">Ukuran {item.size}{done ? " · Sudah disiapkan" : ""}</span>
-      </p>
-      <strong className="text-info">{item.quantity} pcs</strong>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-foreground wrap-anywhere">
+          {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
+        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+          <span className="font-medium text-foreground">Ukuran {item.size}</span>
+          {done && <StatusDot tone="ready">Sudah disiapkan</StatusDot>}
+        </div>
+      </div>
+      <QuantityValue
+        value={catalogNumber.format(item.quantity)}
+        scale="prep"
+        tone={done ? "ready" : "foreground"}
+        className="shrink-0 pl-1"
+      />
     </li>;
   };
   const renderOrders = (subset: PreparationRow[]) => groupBy === "motifs" ? <PickingByMotif orders={subset} /> : <ul className="app-list-enter grid gap-3">
@@ -268,7 +279,12 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
         <div className="grid gap-4">
           {dateSections.map((section) => <section key={section.key} className="grid gap-1.5">
             <SectionLabel
-              action={<span className="text-xs font-normal text-muted-foreground tabular-nums">{section.count} pesanan · {section.quantity} pcs</span>}
+              action={
+                <span className="inline-flex items-baseline gap-2">
+                  <span className="text-xs font-normal text-muted-foreground tabular-nums">{section.count} pesanan</span>
+                  <QuantityValue value={catalogNumber.format(section.quantity)} scale="group" />
+                </span>
+              }
             >
               {section.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(section.key.slice(5))}
             </SectionLabel>
@@ -298,14 +314,15 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
               const open = !!openedStores[group.storeId];
               return <section key={group.storeId} className="grid gap-2">
                 <button type="button" aria-expanded={open}
-                  className="app-control flex min-h-[56px] w-full items-center justify-between gap-2 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
+                  className="app-control flex min-h-[60px] w-full items-center gap-3 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
                   onClick={() => setOpenedStores((current) => ({ ...current, [group.storeId]: !open }))}>
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-semibold text-foreground wrap-anywhere">{group.storeName}</span>
-                    <span className="block text-xs text-muted-foreground tabular-nums">
-                      {group.items.length} barang · {group.totalPcs} pcs
+                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                      {group.items.length} barang perlu diambil
                     </span>
                   </span>
+                  <QuantityValue value={catalogNumber.format(group.totalPcs)} scale="group" className="shrink-0" />
                   <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
                 </button>
                 <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>

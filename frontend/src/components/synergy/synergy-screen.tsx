@@ -4,11 +4,11 @@ import {
   bulkDeduction, fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey,
   updatePartnerStore, type SynergyItem, type SynergyView,
 } from "@/api/synergy";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
-import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { InsetGroup, QuantityValue, SectionLabel, StatusDot } from "@/components/layout/inset-ui";
+import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { getSectionReturnHash } from "@/lib/navigation";
@@ -201,8 +201,9 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     {tab === "entry" && <QuickEntry key={entryOrderId ?? "new"} existingOrderId={entryOrderId} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
 
     {view && <div className="grid gap-3">
-      <Field label="Filter toko asal">
-        <select className={fieldClass} value={storeFilter} disabled={navigationLocked}
+      <div className="flex items-center gap-2.5">
+        <label htmlFor="synergy-store-filter" className="shrink-0 text-xs font-medium text-muted-foreground">Toko asal</label>
+        <select id="synergy-store-filter" className={fieldClass} value={storeFilter} disabled={navigationLocked}
           onChange={(event) => {
             const nextStore = Number(event.currentTarget.value);
             if (nextStore === storeFilter) return;
@@ -218,60 +219,80 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             <option key={store.id} value={store.id}>{store.name}{store.archived ? " (arsip)" : ""}</option>
           ))}
         </select>
-      </Field>
-      {view === "pickup" && <p className="text-sm text-muted-foreground">
-        Checklist ambil dikelompokkan per toko asal, termasuk barang batal yang tetap harus diambil untuk dikembalikan.
+      </div>
+      {view === "pickup" && <p className="px-1 text-xs text-muted-foreground">
+        Checklist ambil per toko asal, termasuk barang batal yang harus dikembalikan.
       </p>}
-      {view === "pending" && <p className="text-sm text-muted-foreground">
-        Barang pada pesanan yang memakai Pending satu kali atau sudah lewat batas Keep 15.00 WIB.
+      {view === "pending" && <p className="px-1 text-xs text-muted-foreground">
+        Barang pesanan Pending 1× atau lewat batas Keep 15.00 WIB.
       </p>}
       {items.isPending ? <CatalogState status={{ kind: "loading" }} />
         : items.isError && allItems.length === 0 ? <CatalogState status={{ kind: "error", message: "Barang Sinergi gagal dimuat.", onRetry: () => { void items.refetch(); } }} />
         : allItems.length === 0
-          ? <p className="rounded-motif bg-card p-4 text-sm text-muted-foreground">Tidak ada barang pada tampilan ini.</p>
+          ? <p className="rounded-motif border border-border/80 bg-card p-4 text-sm text-muted-foreground dark:border-border/50">Tidak ada barang pada tampilan ini.</p>
           : <>
-            {view === "active" && <div className={`grid gap-2.5 ${panelClass}`}>
-              <p className="text-sm font-semibold">Potongan massal</p>
-              <p className="text-xs text-muted-foreground">Centang barang, isi potongan per pcs, lalu terapkan. Bawaan umum Rp10.000/pcs.</p>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-40 flex-1">
-                  <Field label="Potongan / pcs (Rp)">
-                    <input className={fieldClass} inputMode="numeric" value={bulkValue} disabled={navigationLocked}
-                      onChange={(event) => setBulkValue(event.currentTarget.value)} />
-                  </Field>
+            {view === "active" && <details
+              open={selectedEligible.length > 0 || bulk.locked || !!bulk.error}
+              className="rounded-[14px] border border-border/80 bg-card px-4 py-1 dark:border-border/50"
+            >
+              <summary className="app-control flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-foreground">
+                <span>Potongan massal</span>
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                  {selectedEligible.length > 0 ? `${selectedEligible.length} dipilih` : "Opsional"}
+                </span>
+              </summary>
+              <div className="grid gap-2.5 border-t border-border/70 pt-3 pb-3">
+                <p className="text-xs text-muted-foreground">Centang barang di bawah, isi potongan per pcs, lalu terapkan. Bawaan umum Rp10.000/pcs.</p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-40 flex-1">
+                    <Field label="Potongan / pcs (Rp)">
+                      <input className={fieldClass} inputMode="numeric" value={bulkValue} disabled={navigationLocked}
+                        onChange={(event) => setBulkValue(event.currentTarget.value)} />
+                    </Field>
+                  </div>
+                  <Button type="button" className="h-11 rounded-full px-4 text-xs font-semibold"
+                    disabled={selectedEligible.length === 0 || navigationLocked
+                      || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
+                    onClick={() => bulk.send({
+                      itemIds: selectedEligible,
+                      deduction: bulkValue.trim() === "0" ? 0 : parseRupiahAmount(bulkValue)!,
+                    })}>
+                    Terapkan ke {selectedEligible.length} barang
+                  </Button>
                 </div>
-                <Button type="button" className="h-11 rounded-full px-4 text-xs font-semibold"
-                  disabled={selectedEligible.length === 0 || navigationLocked
-                    || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
-                  onClick={() => bulk.send({
-                    itemIds: selectedEligible,
-                    deduction: bulkValue.trim() === "0" ? 0 : parseRupiahAmount(bulkValue)!,
-                  })}>
-                  Terapkan ke {selectedEligible.length} barang
-                </Button>
+                <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
               </div>
-              <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
-            </div>}
+            </details>}
             <p className="px-1 text-xs text-muted-foreground tabular-nums">
               Menampilkan {allItems.length} dari {itemsTotal} barang
               {allItems.length < itemsTotal && ` · sisa ${itemsTotal - allItems.length}`}
             </p>
-            {grouped.map((group) => <section key={group.storeId} className="grid gap-2">
-              <SectionLabel action={<span className="text-xs font-normal text-muted-foreground tabular-nums">{group.items.length} baris</span>}>
-                {group.storeName}
-              </SectionLabel>
-              {group.items.map((item) => <SynergyItemCard key={item.id} item={item}
-                disabled={navigationLocked}
-                onLockedChange={reportLock}
-                onDirtyChange={reportDirty}
-                selectable={view === "active" && isBulkEligible(item)}
-                selected={eligibleIds.has(item.id) && selected.has(item.id)}
-                onSelect={(checked) => setSelected((current) => {
-                  const next = new Set(current);
-                  if (checked && isBulkEligible(item)) next.add(item.id); else next.delete(item.id);
-                  return next;
-                })} />)}
-            </section>)}
+            {grouped.map((group) => {
+              const groupPcs = group.items.reduce((sum, item) => sum + item.quantity, 0);
+              return <section key={group.storeId} className="grid gap-2">
+                <SectionLabel
+                  action={
+                    <span className="inline-flex items-baseline gap-2">
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">{group.items.length} baris</span>
+                      <QuantityValue value={catalogNumber.format(groupPcs)} scale="group" />
+                    </span>
+                  }
+                >
+                  {group.storeName}
+                </SectionLabel>
+                {group.items.map((item) => <SynergyItemCard key={item.id} item={item}
+                  disabled={navigationLocked}
+                  onLockedChange={reportLock}
+                  onDirtyChange={reportDirty}
+                  selectable={view === "active" && isBulkEligible(item)}
+                  selected={eligibleIds.has(item.id) && selected.has(item.id)}
+                  onSelect={(checked) => setSelected((current) => {
+                    const next = new Set(current);
+                    if (checked && isBulkEligible(item)) next.add(item.id); else next.delete(item.id);
+                    return next;
+                  })} />)}
+              </section>;
+            })}
             {items.hasNextPage && (
               <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
                 disabled={items.isFetchingNextPage || navigationLocked}
@@ -301,9 +322,12 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             </p>
           : <>
             <InsetGroup as="ul" ariaLabel="Daftar toko Sinergi">
-              {stores.data.stores.map((store) => <li key={store.id} className={`grid gap-1.5 px-4 py-3.5 ${store.archived ? "opacity-60" : ""}`}>
+              {stores.data.stores.map((store) => <li key={store.id} className="grid gap-1.5 px-4 py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{store.name}{store.archived ? " · Arsip" : ""}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{store.name}</p>
+                    {store.archived && <StatusDot tone="muted">Arsip</StatusDot>}
+                  </div>
                   <div className="flex gap-1.5">
                     <Button type="button" variant={rekapStoreId === store.id ? "default" : "secondary"} className="h-11 rounded-full px-3.5 text-xs font-medium"
                       disabled={navigationLocked}

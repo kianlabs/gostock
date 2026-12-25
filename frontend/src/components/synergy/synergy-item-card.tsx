@@ -4,9 +4,9 @@ import {
   fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
   type SynergyItem, type SynergyItemAction,
 } from "@/api/synergy";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { Field, fieldClass } from "@/components/layout/mvp-ui";
-import { StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
+import { QuantityValue, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { PaymentEntries } from "@/components/orders/payment-entries";
 import { paymentDraftError, parseRupiahAmount, toPaymentEntries, type PaymentEntryDraft } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
@@ -92,26 +92,28 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
           onChange={(event) => onSelect?.(event.currentTarget.checked)} />
       </label>}
       <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{item.item_name}
-          {item.variant_label && <span className="font-normal text-muted-foreground"> · {item.variant_label}</span>}
-        </p>
+        <p className="text-[15.5px] font-semibold text-foreground wrap-anywhere">{item.item_name}</p>
         <p className="mt-0.5 text-[13px] text-muted-foreground wrap-anywhere">
-          {item.store_name} · {item.quantity} pcs
+          <span className="font-medium text-foreground">{item.store_name}</span>
+          {item.variant_label && <> · {item.variant_label}</>}
         </p>
-        {item.customer_name && !hideCustomerLink && (
-          <a className="app-control mt-0.5 inline-flex min-h-11 items-center text-xs font-medium text-info underline" href={`#/pesanan/${item.order_id}`}>
-            Pesanan {item.customer_name}
-          </a>
-        )}
       </div>
       <div className="shrink-0 text-right tabular-nums">
         {item.share_total !== undefined
-          ? <p className="text-[15px] font-semibold text-foreground">{formatRupiah(item.share_total)}</p>
+          ? <p className="text-[15.5px] font-semibold text-foreground">{formatRupiah(item.share_total)}</p>
           : <p className="text-xs font-semibold text-keep">Harga belum diisi</p>}
         {item.settlement_due !== undefined
-          ? <p className="text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
-          : <p className="text-xs text-keep">Potongan belum lengkap</p>}
+          ? <p className="mt-0.5 text-xs text-muted-foreground">Setoran {formatRupiah(item.settlement_due)}</p>
+          : <p className="mt-0.5 text-xs text-keep">Potongan belum lengkap</p>}
       </div>
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <QuantityValue value={catalogNumber.format(item.quantity)} scale="synergy" />
+      {item.customer_name && !hideCustomerLink && (
+        <a className="app-control inline-flex min-h-11 items-center text-[13px] font-medium text-info underline" href={`#/pesanan/${item.order_id}`}>
+          {item.customer_name}
+        </a>
+      )}
     </div>
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 pt-2 text-xs">
       <StatusDot tone={fulfillmentTone}>{fulfillmentLabels[item.fulfillment_status]}</StatusDot>

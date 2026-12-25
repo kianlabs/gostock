@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, Download, Share2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { fetchProducts, productsQueryKey } from "@/api/products";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { getSectionReturnHash } from "@/lib/navigation";
@@ -231,10 +232,11 @@ export function WhatsAppShareScreen() {
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-semibold text-foreground wrap-anywhere">{group.productName}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-                        {group.items.length} motif · <span className="text-ready">{group.ready} ready</span>
-                        {chosenInModel > 0 && <span className="ml-2 font-medium text-info">{chosenInModel} dipilih</span>}
+                        {group.items.length} motif
+                        {chosenInModel > 0 && <span className="ml-2 font-medium text-info">· {chosenInModel} dipilih</span>}
                       </span>
                     </span>
+                    <QuantityValue value={catalogNumber.format(group.ready)} scale="group" tone="ready" className="shrink-0" />
                     <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
                   </button>
                   <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
@@ -253,11 +255,14 @@ export function WhatsAppShareScreen() {
                                 {checked && <Check className="size-4" />}
                               </span>
                             </span>
-                            <span className="mt-2 block truncate text-[13.5px] font-semibold text-foreground">{item.motifName}</span>
+                            <span className="mt-2 block truncate text-[14px] font-semibold text-foreground">{item.motifName}</span>
                             <span className="block text-xs font-medium text-muted-foreground tabular-nums">
                               {prices.length === 1 ? formatRupiah(prices[0]) : `${formatRupiah(Math.min(...prices))}–${formatRupiah(Math.max(...prices))}`}
                             </span>
-                            <span className="mt-0.5 block text-xs font-medium text-ready">{item.ready} ready · {item.sizes.map((size) => size.size).join(", ")}</span>
+                            <span className="mt-1 flex flex-wrap items-baseline justify-between gap-1">
+                              <QuantityValue value={catalogNumber.format(item.ready)} scale="order" tone="ready" />
+                              <span className="text-xs font-medium text-muted-foreground">{item.sizes.map((size) => size.size).join(", ")}</span>
+                            </span>
                           </button>
                         </li>;
                       })}
