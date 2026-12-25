@@ -312,7 +312,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
             </p>
             {synergyGroups.map((group) => {
               const open = !!openedStores[group.storeId];
-              return <section key={group.storeId} className="grid gap-2">
+              return <section key={group.storeId} className="grid">
                 <button type="button" aria-expanded={open}
                   className="app-control flex min-h-[60px] w-full items-center gap-3 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
                   onClick={() => setOpenedStores((current) => ({ ...current, [group.storeId]: !open }))}>
@@ -326,13 +326,15 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
                   <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
                 </button>
                 <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
-                  <ul className="ml-2.5 grid gap-2.5 border-l border-border/70 pl-2.5">
-                    {group.items.map((item) => (
-                      <li key={item.id}>
-                        <SynergyItemCard item={item} disabled={synergyLocked} onLockedChange={reportLock} />
-                      </li>
-                    ))}
-                  </ul>
+                  <div>
+                    <ul className="ml-2.5 grid gap-2.5 border-l border-border/70 pt-2 pl-2.5">
+                      {group.items.map((item) => (
+                        <li key={item.id}>
+                          <SynergyItemCard item={item} disabled={synergyLocked} onLockedChange={reportLock} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
               </section>;
             })}

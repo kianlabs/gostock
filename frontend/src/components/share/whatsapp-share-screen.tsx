@@ -240,33 +240,35 @@ export function WhatsAppShareScreen() {
                     <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
                   </button>
                   <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
-                    <ul className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3" aria-label={`Foto ${group.productName}`}>
-                      {group.items.map((item) => {
-                        const checked = selectedIds.has(item.motifId);
-                        const prices = [...new Set(item.sizes.map((size) => size.price))];
-                        return <li key={item.motifId} className="min-w-0">
-                          <button type="button" aria-pressed={checked} onClick={() => toggle(item)}
-                            aria-label={`${checked ? "Batalkan" : "Pilih"} ${item.productName} ${item.motifName}`}
-                            className={`app-control block w-full min-w-0 rounded-[14px] border bg-card p-2 text-left ${checked ? "border-primary" : "border-border/80 dark:border-border/50"}`}>
-                            <span className="relative block">
-                              <CatalogPhoto photo={{ src: item.thumbnailUrl ?? item.photoUrl, alt: "" }}
-                                placeholder="Foto motif" className="rounded-photo" />
-                              <span aria-hidden="true" className={`absolute top-2 right-2 grid size-9 place-items-center rounded-full border ${checked ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card/90 text-muted-foreground"}`}>
-                                {checked && <Check className="size-4" />}
+                    <div>
+                      <ul className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3" aria-label={`Foto ${group.productName}`}>
+                        {group.items.map((item) => {
+                          const checked = selectedIds.has(item.motifId);
+                          const prices = [...new Set(item.sizes.map((size) => size.price))];
+                          return <li key={item.motifId} className="min-w-0">
+                            <button type="button" aria-pressed={checked} onClick={() => toggle(item)}
+                              aria-label={`${checked ? "Batalkan" : "Pilih"} ${item.productName} ${item.motifName}`}
+                              className={`app-control block w-full min-w-0 rounded-[14px] border bg-card p-2 text-left ${checked ? "border-primary" : "border-border/80 dark:border-border/50"}`}>
+                              <span className="relative block">
+                                <CatalogPhoto photo={{ src: item.thumbnailUrl ?? item.photoUrl, alt: "" }}
+                                  placeholder="Foto motif" className="rounded-photo" />
+                                <span aria-hidden="true" className={`absolute top-2 right-2 grid size-9 place-items-center rounded-full border ${checked ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card/90 text-muted-foreground"}`}>
+                                  {checked && <Check className="size-4" />}
+                                </span>
                               </span>
-                            </span>
-                            <span className="mt-2 block truncate text-[14px] font-semibold text-foreground">{item.motifName}</span>
-                            <span className="block text-xs font-medium text-muted-foreground tabular-nums">
-                              {prices.length === 1 ? formatRupiah(prices[0]) : `${formatRupiah(Math.min(...prices))}–${formatRupiah(Math.max(...prices))}`}
-                            </span>
-                            <span className="mt-1 flex flex-wrap items-baseline justify-between gap-1">
-                              <QuantityValue value={catalogNumber.format(item.ready)} scale="order" tone="ready" />
-                              <span className="text-xs font-medium text-muted-foreground">{item.sizes.map((size) => size.size).join(", ")}</span>
-                            </span>
-                          </button>
-                        </li>;
-                      })}
-                    </ul>
+                              <span className="mt-2 block truncate text-[14px] font-semibold text-foreground">{item.motifName}</span>
+                              <span className="block text-xs font-medium text-muted-foreground tabular-nums">
+                                {prices.length === 1 ? formatRupiah(prices[0]) : `${formatRupiah(Math.min(...prices))}–${formatRupiah(Math.max(...prices))}`}
+                              </span>
+                              <span className="mt-1 flex flex-wrap items-baseline justify-between gap-1">
+                                <QuantityValue value={catalogNumber.format(item.ready)} scale="order" tone="ready" />
+                                <span className="text-xs font-medium text-muted-foreground">{item.sizes.map((size) => size.size).join(", ")}</span>
+                              </span>
+                            </button>
+                          </li>;
+                        })}
+                      </ul>
+                    </div>
                   </div>
                 </li>;
               })}

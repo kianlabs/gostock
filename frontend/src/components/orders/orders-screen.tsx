@@ -1,4 +1,3 @@
-import { useMovingList } from "@/lib/motion";
 import { useDeferredValue, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus, Shirt } from "lucide-react";
@@ -241,7 +240,6 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
 let restoredOrderTree: { opened: Record<string, boolean>; openedStores: Record<string, boolean> } | undefined;
 
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
-  const list = useMovingList();
   const [opened, setOpened] = useState<Record<string, boolean>>(() => (showCustomer ? restoredOrderTree?.opened ?? {} : {}));
   const [openedStores, setOpenedStores] = useState<Record<string, boolean>>(() => {
     if (!showCustomer) return {};
@@ -281,7 +279,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
   const today = wibDateValue(reference);
   const tomorrow = addWibDays(today, 1);
   const yesterday = addWibDays(today, -1);
-  return <>{refetchBanner}<ul ref={list} className="app-list-enter grid gap-2.5">
+  return <>{refetchBanner}<ul className="app-list-enter grid gap-2.5">
       {groups.map((item) => {
         const date = item.key.startsWith("date:") ? item.key.slice(5) : "";
         const label = item.key === "overdue" ? "Lewat jadwal" : item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(date);
@@ -307,7 +305,8 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
             <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
           </button>
           <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
-            <div className="grid gap-2 pt-2">
+            <div>
+              <div className="grid gap-2 pt-2">
               {entries.length ? (() => {
                 const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number; exactQty: boolean }>();
                 for (const order of entries) {
@@ -329,7 +328,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
                     const storeStateKey = `${item.key}::${store.key}`;
                     const storeOpen = !!openedStores[storeStateKey];
                     return <li key={store.key}>
-                      <InsetGroup>
+                      <div className="overflow-hidden rounded-motif border border-border/80 bg-card dark:border-border/50">
                         <button type="button" aria-expanded={storeOpen}
                           className="app-control flex min-h-[54px] w-full items-center gap-2.5 px-4 py-2.5 text-left"
                           onClick={() => setOpenedStores((current) => ({ ...current, [storeStateKey]: !storeOpen }))}>
@@ -343,16 +342,19 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
                           <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${storeOpen ? "" : "-rotate-90"}`} />
                         </button>
                         <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
-                          <div className="grid divide-y divide-border/70">
-                            {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} onOpen={rememberTree} />)}
+                          <div>
+                            <div className="grid divide-y divide-border/70 border-t border-border/70">
+                              {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} onOpen={rememberTree} />)}
+                            </div>
                           </div>
                         </div>
-                      </InsetGroup>
+                      </div>
                     </li>;
                   })}
                 </ul>;
               })()
                 : <p className="px-4 py-3 text-sm text-muted-foreground">Pesanan kelompok ini ada pada halaman berikutnya.</p>}
+              </div>
             </div>
           </div>
         </li>;
