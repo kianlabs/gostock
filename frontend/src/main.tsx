@@ -6,10 +6,12 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { installOverlayBackListener } from "@/lib/use-overlay-back";
 import { guardDraftNavigation } from "@/lib/use-draft-guard";
 import { ConfirmDialogProvider } from "@/lib/confirm-dialog";
+import { applyThemeToDocument, getTheme } from "@/lib/theme";
 import { registerServiceWorker } from "@/api/notifications";
 import WorkspaceApp from "./workspace-app";
 import "./index.css";
 
+applyThemeToDocument(getTheme());
 installOverlayBackListener();
 guardDraftNavigation();
 // Registrasi tidak meminta izin notifikasi; izin hanya dari lonceng di
