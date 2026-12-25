@@ -22,7 +22,7 @@ export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }
   </span>;
 }
 
-export function OrderCard({ order, now, showCustomer = true }: { order: Order; now: number; showCustomer?: boolean }) {
+export function OrderCard({ order, now, showCustomer = true, onOpen }: { order: Order; now: number; showCustomer?: boolean; onOpen?: () => void }) {
   const refundOnly = isRefundOnly(order);
   const isActive = order.status === "keep" || order.status === "prepared";
   const overdue = !refundOnly && isActive && order.keep_until <= now;
@@ -45,7 +45,7 @@ export function OrderCard({ order, now, showCustomer = true }: { order: Order; n
     : paymentTone === "ready" ? "text-ready"
     : paymentTone === "keep" ? "text-keep"
     : "text-muted-foreground";
-  return <a href={`#/pesanan/${order.id}`} className="app-control flex items-start gap-3 px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+  return <a href={`#/pesanan/${order.id}`} onClick={onOpen} className="app-control flex items-start gap-3 px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
       <div className="flex items-baseline justify-between gap-x-2">
@@ -236,10 +236,21 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
   </AppLayout>;
 }
 
+let restoredOrderTree: { opened: Record<string, boolean>; openedStores: Record<string, boolean> } | undefined;
+
 function OrderResults({ result, showCustomer = true, filtered = false }: { result: ReturnType<typeof useOrderList>; showCustomer?: boolean; filtered?: boolean }) {
   const list = useMovingList();
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
-  const [openedStores, setOpenedStores] = useState<Record<string, boolean>>({});
+  const [opened, setOpened] = useState<Record<string, boolean>>(() => (showCustomer ? restoredOrderTree?.opened ?? {} : {}));
+  const [openedStores, setOpenedStores] = useState<Record<string, boolean>>(() => {
+    if (!showCustomer) return {};
+    const initial = restoredOrderTree?.openedStores ?? {};
+    restoredOrderTree = undefined;
+    return initial;
+  });
+  function rememberTree() {
+    if (!showCustomer) return;
+    restoredOrderTree = { opened: { ...opened }, openedStores: { ...openedStores } };
+  }
   const serverNow = result.data?.pages[0]?.server_now;
   const now = useOrderTime(serverNow);
   if (result.isPending) return <CatalogState status={{ kind: "loading" }} />;
@@ -323,7 +334,7 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
                         </button>
                         <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
                           <div className="grid divide-y divide-border/70">
-                            {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} />)}
+                            {store.orders.map((order) => <OrderCard key={order.id} order={order} now={now} showCustomer={showCustomer} onOpen={rememberTree} />)}
                           </div>
                         </div>
                       </InsetGroup>

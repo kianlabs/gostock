@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { transitionPage } from "@/lib/motion";
+import { recordOrderNavigation } from "@/lib/navigation";
 import { subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
@@ -23,8 +24,10 @@ function watchHash(notify: () => void) {
   let hash = location.hash;
   function change() {
     if (hash === location.hash) return;
+    const prevHash = hash;
     const path = hash.split("?")[0];
     hash = location.hash;
+    recordOrderNavigation(prevHash, hash);
     const next = hash.split("?")[0];
     const from = path.split("/");
     const to = next.split("/");

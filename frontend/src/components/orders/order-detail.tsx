@@ -13,6 +13,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { getOrderReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { fulfillmentLabel, pendingDeadline } from "./order-schedule";
 import { fulfillmentExpired, fulfillmentInRange, infoDraft, maxOrderTotal, parseShippingFee, reviewedInfo, scheduleChange } from "./order-form-data";
@@ -60,8 +61,9 @@ export function OrderDetailScreen({ id }: { id: number }) {
   const order = useQuery({ queryKey: [...ordersKey, id], queryFn: ({ signal }) => fetchOrder(id, signal) });
   const now = useOrderTime(order.data?.server_now);
   const badge = order.data ? orderHeaderStatus(order.data, now) : undefined;
+  const backHash = getOrderReturnHash();
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back="#/pesanan"
+    <ScreenHeader title={`Pesanan ${orderNumber(id)}`} back={backHash}
       subtitle={order.data ? orderDate.format(order.data.created_at * 1000) + " WIB" : undefined}
       action={order.data && badge && (
         <span key={badge.label} className="app-count shrink-0 pr-1">
