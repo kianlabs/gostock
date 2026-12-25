@@ -154,8 +154,8 @@
       border-color 100ms, color 100ms, opacity 100ms;
   }
 
-  .pin-key.app-button { transition: scale var(--release) var(--spring); }
-  .app-stepper, .pin-key, .app-bottom ul { --pressed: .9; }
+  .pin-key.app-button { transition: transform 90ms ease-out, background-color 100ms ease-out; }
+  .app-stepper, .app-bottom ul { --pressed: .9; }
   :is(.app-button, .app-control):active:not(:disabled, [aria-disabled="true"]) {
     scale: var(--pressed, .97);
     transition-duration: var(--press);

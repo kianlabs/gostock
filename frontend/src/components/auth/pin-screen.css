@@ -1,51 +1,308 @@
 .pin-screen {
   --pin-height: 100svh;
-  --pin-key-size: clamp(46px, calc(var(--pin-height) * .0837), 74px);
-  min-height: var(--pin-height);
-  padding-top: max(env(safe-area-inset-top), clamp(56px, calc(var(--pin-height) * .103), 91px));
-  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  --pin-height: 100dvh;
+  --pin-key-height: clamp(54px, calc(var(--pin-height) * 0.076), 64px);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100svh;
+  min-height: 100dvh;
+  width: 100%;
+  background-color: var(--background);
+  color: var(--foreground);
+  padding-top: max(calc(env(safe-area-inset-top) + 20px), clamp(44px, calc(var(--pin-height) * 0.135), 116px));
+  padding-bottom: max(28px, calc(env(safe-area-inset-bottom) + 20px));
+  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+  text-align: center;
+}
+
+.pin-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 344px;
+}
+
+.pin-back {
+  position: absolute;
+  top: max(16px, calc(env(safe-area-inset-top) + 12px));
+  left: max(16px, env(safe-area-inset-left));
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--foreground);
 }
 
 .pin-wordmark {
-  font-size: 35px;
-  letter-spacing: 0;
-  line-height: 47px;
-}
-
-.pin-icon {
-  margin-top: clamp(14px, calc(var(--pin-height) * .0227), 20px);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+  color: var(--foreground);
 }
 
 .pin-title {
-  margin-top: clamp(16px, calc(var(--pin-height) * .034), 30px);
-  font-size: clamp(24px, 7.8vw, 30px);
-  line-height: 40px;
+  margin-top: 20px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--muted-foreground);
 }
 
-.pin-subtitle { margin-top: 9px; line-height: 22px; }
-.pin-back { top: max(16px, calc(env(safe-area-inset-top) + 12px), 5.8svh); left: max(24px, env(safe-area-inset-left)); }
+.pin-title-strong {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+
+.pin-subtitle {
+  margin-top: 6px;
+  max-width: 280px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
 
 .pin-interaction {
-  margin-top: clamp(25px, calc(var(--pin-height) * .0645), 57px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: clamp(22px, calc(var(--pin-height) * 0.038), 32px);
 }
 
-.pin-message { min-height: 20px; margin-top: 19px; }
-.pin-keys { grid-template-columns: repeat(3, var(--pin-key-size)); gap: 8px clamp(14px, 5.83vw, 24px); margin-top: clamp(20px, calc(var(--pin-height) * .0464), 41px); }
-.pin-key { width: var(--pin-key-size); height: var(--pin-key-size); font-size: clamp(23px, calc(var(--pin-key-size) * .392), 29px); transition: none; }
-.pin-bottom { position: absolute; bottom: max(24px, env(safe-area-inset-bottom), 10svh); inset-inline: max(24px, 8.7%, env(safe-area-inset-left)); }
+/* Wadah pill matte enam indikator PIN sesuai referensi Obsidian */
+.pin-dots-tray {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  height: 52px;
+  padding-inline: 32px;
+  border-radius: 14px;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+}
+
+.dark .pin-dots-tray {
+  border-color: rgba(255, 255, 255, 0.04);
+}
+
+.pin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background-color: rgba(98, 98, 104, 0.28);
+  transition: background-color 120ms ease-out, transform 140ms ease-out, opacity 120ms ease-out;
+}
+
+.dark .pin-dot {
+  background-color: rgba(161, 161, 170, 0.32);
+}
+
+.pin-dot[data-filled="true"] {
+  background-color: var(--foreground);
+}
+
+.pin-dots-tray[data-state="error"] .pin-dot {
+  background-color: color-mix(in srgb, var(--destructive) 32%, transparent);
+}
+
+.pin-dots-tray[data-state="error"] .pin-dot[data-filled="true"] {
+  background-color: var(--destructive);
+}
+
+.pin-dots-tray[data-state="success"] .pin-dot[data-filled="true"] {
+  background-color: var(--ready);
+}
+
+/* Ruang pesan tinggi tetap agar error/loading tidak menyebabkan layout shift */
+.pin-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  width: 100%;
+  margin-top: 14px;
+  padding-inline: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.pin-keypad-wrap {
+  width: 100%;
+  max-width: 316px;
+  margin-top: clamp(20px, calc(var(--pin-height) * 0.048), 44px);
+  transition: opacity 150ms ease-out;
+}
+
+.pin-keypad-wrap[data-busy="true"] {
+  opacity: 0.52;
+}
+
+.pin-keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.pin-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  height: var(--pin-key-height);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: clamp(26px, 7.2vw, 29px);
+  font-weight: 400;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: transform 90ms ease-out, background-color 100ms ease-out, border-color 100ms ease-out;
+}
+
+.dark .pin-key {
+  border-color: rgba(255, 255, 255, 0.03);
+}
+
+.pin-key:hover:not(:disabled) {
+  background-color: var(--secondary);
+}
+
+.pin-key:active:not(:disabled) {
+  background-color: var(--secondary);
+  transform: scale(0.97);
+}
+
+.pin-key:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.pin-key:disabled {
+  cursor: default;
+}
+
+/* Tombol hapus di kanan bawah mengikuti referensi: bersih tanpa kotak berat */
+.pin-key-backspace {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+
+.dark .pin-key-backspace {
+  border-color: transparent;
+}
+
+.pin-key-backspace:hover:not(:disabled) {
+  background-color: var(--card);
+  color: var(--foreground);
+}
+
+.pin-key-backspace:active:not(:disabled) {
+  background-color: var(--secondary);
+  color: var(--foreground);
+  transform: scale(0.96);
+}
+
+.pin-bottom {
+  width: 100%;
+  max-width: 316px;
+  margin-top: clamp(32px, calc(var(--pin-height) * 0.08), 72px);
+}
 
 @media (prefers-reduced-motion: no-preference) {
-  .pin-error-dots { animation: pin-feedback-shake 340ms ease-in-out; }
+  .pin-screen-enter {
+    animation: pin-crossfade 180ms ease-out both;
+  }
+
+  .pin-dot[data-filled="true"] {
+    animation: pin-dot-pop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .pin-dots-tray[data-state="error"] {
+    animation: pin-feedback-shake 230ms ease-in-out both;
+  }
+
+  .pin-dots-tray[data-state="busy"] .pin-dot {
+    animation: pin-busy-pulse 820ms ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-key,
+  .pin-dot,
+  .pin-keypad-wrap {
+    transition: none;
+  }
+
+  .pin-key:active:not(:disabled),
+  .pin-key-backspace:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@keyframes pin-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pin-dot-pop {
+  0% { transform: scale(0.76); }
+  65% { transform: scale(1.12); }
+  100% { transform: scale(1); }
 }
 
 @keyframes pin-feedback-shake {
-  0% { transform: translateX(-6px); }
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-6px); }
   50% { transform: translateX(5px); }
-  100% { transform: translateX(0); }
+  78% { transform: translateX(-3px); }
 }
 
-@media (max-height: 620px) {
-  .pin-screen { padding-top: max(32px, env(safe-area-inset-top)); }
-  .pin-icon { width: 48px; height: 48px; }
-  .pin-keys { margin-top: 16px; }
+@keyframes pin-busy-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
+
+@media (max-height: 680px) {
+  .pin-screen {
+    padding-top: max(20px, env(safe-area-inset-top));
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+
+  .pin-title {
+    margin-top: 14px;
+  }
+
+  .pin-interaction {
+    margin-top: 18px;
+  }
+
+  .pin-keypad-wrap {
+    margin-top: 18px;
+  }
+
+  .pin-keys {
+    gap: 10px;
+  }
 }
