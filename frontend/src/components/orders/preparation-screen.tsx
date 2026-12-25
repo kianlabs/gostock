@@ -1,20 +1,30 @@
 import { orderItemName } from "@/api/orders";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
 import { deliveries, fetchPreparation, orderNumber, ordersKey, type Delivery, type PreparationRow } from "@/api/orders";
+import { fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey } from "@/api/synergy";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
 import { actionClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
+import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { Button } from "@/components/ui/button";
+import { UNCERTAIN_MESSAGE, updateUncertainLocks, type UncertainLockReporter } from "@/lib/use-uncertain-mutation";
+import { useDraftGuard } from "@/lib/use-draft-guard";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
 import { fulfillmentLabel, preparationGroupKey, scheduleDateLabel } from "./order-schedule";
-import { isItemPrepared, isNewItem, preparedPcs, splitPreparedItems, unpreparedPcs } from "./order-preparation";
+import {
+  groupSynergyPickupByStore, isItemPrepared, isNewItem, ownStockPreparationOrders,
+  preparedPcs, splitPreparedItems, unpreparedPcs,
+} from "./order-preparation";
 import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useWibDay } from "./use-wib-day";
+
+type PrepSource = "own" | "synergy";
 
 function readPrepParams() {
   const query = window.location.hash.split("?")[1] ?? "";
@@ -24,30 +34,42 @@ function readPrepParams() {
 export function PreparationScreen({ params }: { params?: URLSearchParams }) {
   const paramKey = params?.toString() ?? "";
   const [prevParamKey, setPrevParamKey] = useState(paramKey);
+  const [source, setSource] = useState<PrepSource>(() => ((params ?? readPrepParams()).get("sumber") === "sinergi" ? "synergy" : "own"));
   const [groupBy, setGroupBy] = useState<"orders" | "motifs">(() => ((params ?? readPrepParams()).get("group") === "motifs" ? "motifs" : "orders"));
   const [channel, setChannel] = useState<Delivery | "">(() => {
     const raw = (params ?? readPrepParams()).get("channel");
     return raw === "btc" || raw === "courier" || raw === "direct" ? raw : "";
   });
   const [hidePrepared, setHidePrepared] = useState(() => (params ?? readPrepParams()).get("pending") === "1");
+  const [openedStores, setOpenedStores] = useState<Record<number, boolean>>({});
+  const [childLocks, setChildLocks] = useState<ReadonlySet<string>>(new Set());
+  const reportLock = useCallback<UncertainLockReporter>((key, locked) => {
+    setChildLocks((current) => updateUncertainLocks(current, key, locked));
+  }, []);
+  const synergyLocked = childLocks.size > 0;
+  useDraftGuard(synergyLocked, UNCERTAIN_MESSAGE);
 
-  if (paramKey !== prevParamKey) {
+  if (paramKey !== prevParamKey && !synergyLocked) {
     setPrevParamKey(paramKey);
     const incoming = new URLSearchParams(paramKey);
+    const nextSource: PrepSource = incoming.get("sumber") === "sinergi" ? "synergy" : "own";
     const nextGroup = incoming.get("group") === "motifs" ? "motifs" : "orders";
     const rawChannel = incoming.get("channel");
     const nextChannel: Delivery | "" = rawChannel === "btc" || rawChannel === "courier" || rawChannel === "direct" ? rawChannel : "";
     const nextHide = incoming.get("pending") === "1";
+    setSource(nextSource);
     setGroupBy(nextGroup);
     setChannel(nextChannel);
     setHidePrepared(nextHide);
   }
 
-  function updateHash(next: Partial<{ group: "orders" | "motifs"; channel: Delivery | ""; pending: boolean }>) {
+  function updateHash(next: Partial<{ source: PrepSource; group: "orders" | "motifs"; channel: Delivery | ""; pending: boolean }>) {
+    const s = next.source ?? source;
     const g = next.group ?? groupBy;
     const c = next.channel ?? channel;
     const p = next.pending ?? hidePrepared;
     replaceHashParams("/siapkan", {
+      sumber: s === "synergy" ? "sinergi" : "",
       group: g === "motifs" ? "motifs" : "",
       channel: c,
       pending: p ? "1" : "",
@@ -61,16 +83,36 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     initialPageParam: "",
     getNextPageParam: (page) => page.next || undefined,
   });
+  const stores = useQuery({
+    queryKey: [...partnerStoresKey, "all"],
+    queryFn: ({ signal }) => fetchPartnerStores(true, signal),
+  });
+  const synergyPickup = useInfiniteQuery({
+    queryKey: [...synergyKey, "items", "pickup", 0],
+    queryFn: ({ signal, pageParam }) => fetchSynergyItems("pickup", 0, signal, pageParam),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor || undefined,
+    enabled: !synergyLocked,
+  });
+
   const mutation = useOrderWrite();
   const [target, setTarget] = useState<number>();
-  const summary = result.data?.pages[0];
-  const allGroups = result.data?.pages.flatMap((page) => page.orders) ?? [];
-  const groups = hidePrepared ? allGroups.filter((order) => order.status === "keep") : allGroups;
-  const loadedPcs = groups.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0);
-  const totalOrders = summary?.total_orders ?? 0;
-  const totalPcs = summary?.total_pcs ?? 0;
-  const readyOrders = summary?.prepared_orders ?? 0;
-  const readyPcs = summary?.prepared_pcs ?? 0;
+  const allLoaded = useMemo(() => result.data?.pages.flatMap((page) => page.orders) ?? [], [result.data]);
+  const ownAll = useMemo(() => ownStockPreparationOrders(allLoaded, false), [allLoaded]);
+  const groups = useMemo(() => ownStockPreparationOrders(allLoaded, hidePrepared), [allLoaded, hidePrepared]);
+
+  const ownTotalPcs = useMemo(() => ownAll.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0), [ownAll]);
+  const ownReadyPcs = useMemo(() => ownAll.reduce((sum, order) => sum + preparedPcs(order.items), 0), [ownAll]);
+  const ownReadyOrders = useMemo(() => ownAll.filter((order) => unpreparedPcs(order.items) === 0).length, [ownAll]);
+  const loadedPcs = useMemo(() => groups.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0), [groups]);
+
+  const synergyItems = useMemo(() => synergyPickup.data?.pages.flatMap((page) => page.items) ?? [], [synergyPickup.data]);
+  const synergyTotal = synergyPickup.data?.pages[0]?.total ?? synergyItems.length;
+  const synergyGroups = useMemo(() => {
+    const names = new Map((stores.data?.stores ?? []).map((store) => [store.id, store.name]));
+    return groupSynergyPickupByStore(synergyItems, names);
+  }, [synergyItems, stores.data]);
+
   const byDate = new Map<string, PreparationRow[]>();
   for (const order of groups) {
     const key = preparationGroupKey(order);
@@ -79,17 +121,15 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     byDate.set(key, entries);
   }
   for (const entries of byDate.values()) {
-    entries.sort((a, b) => Number(a.status === "prepared") - Number(b.status === "prepared"));
+    entries.sort((a, b) => Number(unpreparedPcs(a.items) === 0) - Number(unpreparedPcs(b.items) === 0));
   }
-  const dateTotals = [...(summary?.groups ?? [])];
-  const known = new Set(dateTotals.map((item) => item.key));
-  const partialKeys = new Set<string>();
-  for (const [key, entries] of byDate) {
-    if (!known.has(key)) {
-      dateTotals.push({ key, count: entries.length, quantity: entries.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0) });
-      partialKeys.add(key);
-    }
-  }
+  const dateSections = [...byDate.entries()].map(([key, entries]) => ({
+    key,
+    count: entries.length,
+    quantity: entries.reduce((sum, order) => sum + order.items.reduce((pieces, item) => pieces + item.quantity, 0), 0),
+    entries,
+  }));
+
   const toggleItem = (order: PreparationRow, item: PreparationRow["items"][number]) => {
     setTarget(order.id);
     mutation.send(`/api/orders/${order.id}/actions`, {
@@ -116,87 +156,165 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       const { pending, done } = splitPreparedItems(order.items);
       const remaining = unpreparedPcs(order.items);
       const ready = preparedPcs(order.items);
+      const ownDone = remaining === 0;
       return <li key={order.id} className={panelClass}>
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="font-semibold">{order.customer_name} · {orderNumber(order.id)}</h3>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${order.status === "prepared" ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
-          {order.status === "prepared" ? "Siap" : "Belum siap"}
-        </span>
-      </div>
-      <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {fulfillmentLabel(order.fulfillment_at)}</p>
-      {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
-      {remaining > 0
-        ? <p className="mt-1 text-sm font-semibold text-keep">Belum disiapkan {remaining} pcs{ready > 0 && <span className="text-ready"> · sudah disiapkan {ready} pcs</span>}</p>
-        : order.status === "prepared"
-          ? <p className="mt-1 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>
-          : <p className="mt-1 text-sm font-semibold text-info">{order.items.length === 0 ? "Menunggu barang Sinergi" : "Barang sendiri sudah disiapkan · menunggu barang Sinergi"}</p>}
-      {pending.length > 0 && <ul className="my-2 divide-y divide-border">{pending.map((item) => renderItem(order, item))}</ul>}
-      {done.length > 0 && (pending.length > 0
-        ? <details className="my-2">
-            <summary className="app-control flex min-h-11 cursor-pointer items-center rounded-search text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              Sudah disiapkan sebelumnya ({preparedPcs(done)} pcs)
-            </summary>
-            <ul className="divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>
-          </details>
-        : <ul className="my-2 divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>)}
-      <div className="flex flex-wrap justify-between gap-1">
-        {order.status === "keep" ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
-          onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
-          {mutation.busy && target === order.id ? "Menyimpan…" : ready > 0 ? "Tandai semua siap" : "Tandai siap"}
-        </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Sudah disiapkan</p>}
-        <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
-      </div>
-    </li>;
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="font-semibold">{order.customer_name} · {orderNumber(order.id)}</h3>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${ownDone ? "bg-ready/15 text-ready" : "bg-keep/15 text-keep"}`}>
+            {ownDone ? "Stok sendiri siap" : "Belum siap"}
+          </span>
+        </div>
+        <p className="text-sm text-muted-foreground">{deliveries[order.channel]} · {fulfillmentLabel(order.fulfillment_at)}</p>
+        {order.delivery_address && <p className="text-sm text-muted-foreground wrap-anywhere">{order.delivery_address}</p>}
+        {remaining > 0
+          ? <p className="mt-1 text-sm font-semibold text-keep">Belum disiapkan {remaining} pcs{ready > 0 && <span className="text-ready"> · sudah disiapkan {ready} pcs</span>}</p>
+          : order.status === "prepared"
+            ? <p className="mt-1 text-sm font-semibold text-ready">Semua barang sudah disiapkan</p>
+            : <p className="mt-1 text-sm font-semibold text-info">Barang sendiri sudah siap · barang Sinergi ada di tab Toko Sinergi</p>}
+        {pending.length > 0 && <ul className="my-2 divide-y divide-border">{pending.map((item) => renderItem(order, item))}</ul>}
+        {done.length > 0 && (pending.length > 0
+          ? <details className="my-2">
+              <summary className="app-control flex min-h-11 cursor-pointer items-center rounded-search text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                Sudah disiapkan sebelumnya ({preparedPcs(done)} pcs)
+              </summary>
+              <ul className="divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>
+            </details>
+          : <ul className="my-2 divide-y divide-border">{done.map((item) => renderItem(order, item))}</ul>)}
+        <div className="flex flex-wrap justify-between gap-1">
+          {!ownDone ? <Button className={actionClass} disabled={mutation.busy || mutation.retryOnly || mutation.conflict}
+            onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
+            {mutation.busy && target === order.id ? "Menyimpan…" : ready > 0 ? "Tandai semua siap" : "Tandai siap"}
+          </Button> : <p className="flex min-h-11 items-center text-sm text-ready">Stok sendiri siap</p>}
+          <Button variant="ghost" className={actionClass} nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
+        </div>
+      </li>;
     })}
   </ul>;
+
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title="Siapkan barang" subtitle="Daftar ambil gudang" back="#/beranda" />
-    <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Cara penerimaan">
-      {([["", "Semua"], ["btc", "Ambil BTC"], ["courier", "Ekspedisi"], ["direct", "Diantar"]] as const).map(([value, label]) =>
-        <Button key={value} className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
-          aria-pressed={channel === value} onClick={() => { setChannel(value); updateHash({ channel: value }); }}>{label}</Button>)}
-      <Button className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-[#41464D]" variant="secondary"
-        aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
+    <ScreenHeader title="Siapkan barang" subtitle="Dipisah antara stok gudang sendiri dan toko Sinergi" back="#/beranda" />
+    <div role="tablist" aria-label="Sumber barang disiapkan" className="mb-4 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
+      <Button type="button" role="tab" aria-selected={source === "own"} disabled={synergyLocked}
+        variant={source === "own" ? "default" : "ghost"}
+        className="h-11 rounded-photo px-2 text-sm font-semibold"
+        onClick={() => { setSource("own"); updateHash({ source: "own" }); }}>
+        Stok sendiri{ownAll.length > 0 ? ` (${ownAll.length})` : ""}
+      </Button>
+      <Button type="button" role="tab" aria-selected={source === "synergy"} disabled={synergyLocked}
+        variant={source === "synergy" ? "default" : "ghost"}
+        className="h-11 rounded-photo px-2 text-sm font-semibold"
+        onClick={() => { setSource("synergy"); updateHash({ source: "synergy" }); }}>
+        Toko Sinergi{synergyTotal > 0 ? ` (${synergyTotal})` : ""}
+      </Button>
     </div>
-    {totalOrders > 0 && <div className="my-5 grid gap-1 px-3 text-xs tabular-nums">
-      <p className="flex flex-wrap justify-between gap-1">
-        <span>{totalOrders} pesanan · {totalPcs} pcs · {allGroups.length} dimuat · {loadedPcs} pcs dimuat</span>
-        <span className="text-ready">{readyOrders}/{totalOrders} pesanan · {readyPcs}/{totalPcs} pcs siap</span>
+
+    {synergyLocked && (
+      <p role="status" className="mb-3 rounded-search bg-secondary p-3 text-sm">
+        Sedang menunggu hasil kiriman Sinergi. Perpindahan tab dikunci sebentar sampai hasilnya terkonfirmasi.
       </p>
-      <progress aria-label="Barang siap dari seluruh pesanan terfilter" value={readyPcs} max={totalPcs} className="h-1.5 w-full accent-ready" />
-    </div>}
-    <div role="group" aria-label="Kelompokkan daftar ambil" className="mb-3 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
-      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => { setGroupBy("motifs"); updateHash({ group: "motifs" }); }}>Model &amp; motif</Button>
-      <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "orders" ? "secondary" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => { setGroupBy("orders"); updateHash({ group: "orders" }); }}>Pesanan pelanggan</Button>
-    </div>
-    <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
-    {mutation.retryOnly && target && <Button className={actionClass} onClick={mutation.retry}>Coba lagi · {orderNumber(target)}</Button>}
-    {mutation.conflict && target && <div role="alert" className="my-2 grid gap-2 text-sm text-keep">
-      <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum melanjutkan.</p>
-      <Button className={actionClass} disabled={result.isError || result.isFetching} onClick={mutation.reset}>Tinjau ulang</Button>
-    </div>}
-    {result.isError && result.data && <RefetchErrorBanner message="Daftar persiapan gagal diperbarui." onRetry={() => { void result.refetch(); }} />}
-    {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError && !result.data ? <CatalogState status={{
-      kind: "error", message: "Daftar persiapan gagal dimuat.", onRetry: () => { void result.refetch(); },
-    }} /> : !groups.length ? <CatalogState status={{
-      kind: "empty",
-      message: result.hasNextPage
-        ? "Halaman ini tidak memuat pesanan yang belum siap. Muat lagi untuk melihat halaman berikutnya."
-        : hidePrepared && totalOrders === 0
-          ? "Semua pesanan sudah disiapkan."
-          : "Belum ada barang yang perlu disiapkan.",
-      action: !channel && !hidePrepared ? { label: "Lihat pesanan", onClick: () => { window.location.hash = "/pesanan"; } } : undefined,
-    }} /> :
-      <div className="grid gap-4">
-        {dateTotals.map((item) => <section key={item.key} className="grid gap-2">
-          <h2 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold">
-            <span>{item.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(item.key.slice(5))}</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs{partialKeys.has(item.key) ? " (dimuat)" : ""}</span>
-          </h2>
-          {renderOrders(byDate.get(item.key) ?? [])}
-        </section>)}
+    )}
+
+    {source === "own" ? <>
+      <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Cara penerimaan">
+        {([["", "Semua"], ["btc", "Ambil BTC"], ["courier", "Ekspedisi"], ["direct", "Diantar"]] as const).map(([value, label]) =>
+          <Button key={value} className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-secondary" variant="secondary"
+            aria-pressed={channel === value} onClick={() => { setChannel(value); updateHash({ channel: value }); }}>{label}</Button>)}
+        <Button className="h-11 rounded-photo bg-card px-3 text-xs aria-pressed:bg-secondary" variant="secondary"
+          aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
+      </div>
+      {ownAll.length > 0 && <div className="my-4 grid gap-1 px-3 text-xs tabular-nums">
+        <p className="flex flex-wrap justify-between gap-1">
+          <span>Stok sendiri: {groups.length} pesanan · {loadedPcs} pcs</span>
+          <span className="text-ready">{ownReadyOrders}/{ownAll.length} pesanan · {ownReadyPcs}/{ownTotalPcs} pcs siap</span>
+        </p>
+        <progress aria-label="Barang stok sendiri siap" value={ownReadyPcs} max={Math.max(1, ownTotalPcs)} className="h-1.5 w-full accent-ready" />
       </div>}
-    {result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
-      onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}
+      <div role="group" aria-label="Kelompokkan daftar ambil" className="mb-3 grid grid-cols-2 gap-1 rounded-search bg-card p-1">
+        <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "motifs" ? "secondary" : "ghost"} aria-pressed={groupBy === "motifs"} onClick={() => { setGroupBy("motifs"); updateHash({ group: "motifs" }); }}>Model &amp; motif</Button>
+        <Button className="h-11 whitespace-normal rounded-photo px-2" variant={groupBy === "orders" ? "secondary" : "ghost"} aria-pressed={groupBy === "orders"} onClick={() => { setGroupBy("orders"); updateHash({ group: "orders" }); }}>Pesanan pelanggan</Button>
+      </div>
+      <StockMutationError error={mutation.error} uncertain={mutation.retryOnly} />
+      {mutation.retryOnly && target && <Button className={actionClass} onClick={mutation.retry}>Coba lagi · {orderNumber(target)}</Button>}
+      {mutation.conflict && target && <div role="alert" className="my-2 grid gap-2 text-sm text-keep">
+        <p>Periksa kembali barang pesanan {orderNumber(target)} sebelum melanjutkan.</p>
+        <Button className={actionClass} disabled={result.isError || result.isFetching} onClick={mutation.reset}>Tinjau ulang</Button>
+      </div>}
+      {result.isError && result.data && <RefetchErrorBanner message="Daftar persiapan gagal diperbarui." onRetry={() => { void result.refetch(); }} />}
+      {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError && !result.data ? <CatalogState status={{
+        kind: "error", message: "Daftar persiapan gagal dimuat.", onRetry: () => { void result.refetch(); },
+      }} /> : !groups.length ? <CatalogState status={{
+        kind: "empty",
+        message: result.hasNextPage
+          ? "Halaman ini tidak memuat barang stok sendiri yang belum siap. Muat lagi untuk melihat halaman berikutnya."
+          : hidePrepared && ownAll.length > 0
+            ? "Semua barang stok sendiri sudah disiapkan."
+            : synergyTotal > 0
+              ? `Tidak ada barang stok sendiri yang perlu disiapkan. Ada ${synergyTotal} barang di tab Toko Sinergi.`
+              : "Belum ada barang stok sendiri yang perlu disiapkan.",
+        action: synergyTotal > 0
+          ? { label: "Lihat Toko Sinergi", onClick: () => { setSource("synergy"); updateHash({ source: "synergy" }); } }
+          : !channel && !hidePrepared
+            ? { label: "Lihat pesanan", onClick: () => { window.location.hash = "/pesanan"; } }
+            : undefined,
+      }} /> :
+        <div className="grid gap-4">
+          {dateSections.map((section) => <section key={section.key} className="grid gap-2">
+            <h2 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold">
+              <span>{section.key === "unscheduled" ? "Belum dijadwalkan" : scheduleDateLabel(section.key.slice(5))}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{section.count} pesanan · {section.quantity} pcs</span>
+            </h2>
+            {renderOrders(section.entries)}
+          </section>)}
+        </div>}
+      {result.hasNextPage && <Button className={`mt-3 w-full ${actionClass}`} variant="secondary" disabled={result.isFetchingNextPage}
+        onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}
+    </> : <>
+      {synergyPickup.isError && synergyPickup.data && (
+        <RefetchErrorBanner message="Daftar ambil Toko Sinergi gagal diperbarui." onRetry={() => { void synergyPickup.refetch(); }} />
+      )}
+      {synergyPickup.isPending ? <CatalogState status={{ kind: "loading" }} />
+        : synergyPickup.isError && !synergyPickup.data ? <CatalogState status={{
+            kind: "error", message: "Daftar ambil Toko Sinergi gagal dimuat.", onRetry: () => { void synergyPickup.refetch(); },
+          }} />
+        : synergyGroups.length === 0 ? <CatalogState status={{
+            kind: "empty",
+            message: "Belum ada barang Toko Sinergi yang perlu diambil.",
+            action: { label: "Buka Sinergi Toko", onClick: () => { window.location.hash = "/sinergi"; } },
+          }} />
+        : <div className="grid gap-3">
+            <p className="px-1 text-xs text-muted-foreground tabular-nums">
+              {synergyGroups.length} toko · {synergyTotal} barang perlu diambil — ketuk nama toko untuk membuka daftar.
+            </p>
+            {synergyGroups.map((group) => {
+              const open = !!openedStores[group.storeId];
+              return <section key={group.storeId} className="grid gap-2">
+                <button type="button" aria-expanded={open}
+                  className="app-control flex min-h-[56px] w-full items-center justify-between gap-2 rounded-motif bg-card px-4 py-3 text-left"
+                  onClick={() => setOpenedStores((current) => ({ ...current, [group.storeId]: !open }))}>
+                  <span className="min-w-0">
+                    <span className="block font-semibold wrap-anywhere">{group.storeName}</span>
+                    <span className="block text-xs text-muted-foreground tabular-nums">
+                      {group.items.length} barang · {group.totalPcs} pcs
+                    </span>
+                  </span>
+                  <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
+                </button>
+                <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
+                  <ul className="grid gap-3 pl-2">
+                    {group.items.map((item) => (
+                      <li key={item.id}>
+                        <SynergyItemCard item={item} disabled={synergyLocked} onLockedChange={reportLock} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>;
+            })}
+            {synergyPickup.hasNextPage && (
+              <Button className={`w-full ${actionClass}`} variant="secondary" disabled={synergyPickup.isFetchingNextPage}
+                onClick={() => { void synergyPickup.fetchNextPage(); }}>Muat lagi</Button>
+            )}
+          </div>}
+    </>}
   </AppLayout>;
 }
