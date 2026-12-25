@@ -5,7 +5,8 @@ import { customerKey, fetchCustomer, fetchCustomers } from "@/api/customers";
 import { orderDate, orderNumber } from "@/api/orders";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { actionClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { InsetGroup, StatusDot } from "@/components/layout/inset-ui";
+import { actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { CustomerOrders } from "@/components/orders/orders-screen";
 import { emitToast } from "@/lib/toast";
@@ -31,18 +32,29 @@ export function CustomersScreen({ id, mode, params }: { id?: number; mode?: "new
       : !customer ? <CatalogState status={{ kind: "loading" }} />
       : mode === "edit" ? <CustomerForm fixedSubmit key={id} customer={customer} onSaved={(saved) => { emitToast({ title: "Pelanggan diperbarui", detail: saved.name }); window.location.hash = `/pelanggan/${id}`; }} />
       : <div className="grid gap-4">
-        <section className={panelClass}>
-          <h2 className="text-xl font-semibold">{customer.name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">+{customer.phone}</p>
-          <Button variant="secondary" className={`mt-3 ${actionClass}`} nativeButton={false}
-            render={<a href={`https://wa.me/${customer.phone}`} target="_blank" rel="noopener noreferrer" />}>
-            <MessageCircle aria-hidden="true" /> WhatsApp
-          </Button>
-        </section>
-        {(customer.address || customer.notes) && <dl className={`grid gap-3 ${panelClass}`}>
-          {customer.address && <div><dt className="text-sm text-muted-foreground">Alamat</dt><dd className="whitespace-pre-wrap wrap-anywhere">{customer.address}</dd></div>}
-          {customer.notes && <div><dt className="text-sm text-muted-foreground">Catatan</dt><dd className="whitespace-pre-wrap wrap-anywhere">{customer.notes}</dd></div>}
-        </dl>}
+        <InsetGroup className="p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold text-foreground">
+                {[...customer.name][0]?.toLocaleUpperCase("id-ID") ?? "?"}
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate text-[17px] font-semibold text-foreground">{customer.name}</h2>
+                <p className="text-[13px] text-muted-foreground">+{customer.phone}</p>
+              </div>
+            </div>
+            <Button variant="secondary" className="h-10 shrink-0 rounded-full px-3.5 text-xs font-medium" nativeButton={false}
+              render={<a href={`https://wa.me/${customer.phone}`} target="_blank" rel="noopener noreferrer" />}>
+              <MessageCircle aria-hidden="true" className="size-3.5" /> WhatsApp
+            </Button>
+          </div>
+        </InsetGroup>
+        {(customer.address || customer.notes) && <InsetGroup>
+          <dl className="divide-y divide-border/70 text-[13.5px]">
+            {customer.address && <div className="px-4 py-3"><dt className="text-xs text-muted-foreground">Alamat</dt><dd className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-foreground">{customer.address}</dd></div>}
+            {customer.notes && <div className="px-4 py-3"><dt className="text-xs text-muted-foreground">Catatan</dt><dd className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-foreground">{customer.notes}</dd></div>}
+          </dl>
+        </InsetGroup>}
         <CustomerOrders id={customer.id} />
       </div>}
   </AppLayout>;
@@ -73,33 +85,33 @@ function CustomerList({ params }: { params?: URLSearchParams }) {
     getNextPageParam: (page) => page.next || undefined,
   });
   const customers = result.data?.pages.flatMap((page) => page.customers) ?? [];
-  return <AppLayout navigation={{ activeTab: "menu" }} mainClassName="px-4 pt-[max(28px,env(safe-area-inset-top,0px))]">
-    <header className="mb-5 flex items-center justify-between gap-2">
-      <h1 className="text-[clamp(24px,7.8vw,32px)] font-semibold tracking-tight">Pelanggan</h1>
-      <Button className="h-11 rounded-photo px-3" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
-        <Plus aria-hidden="true" /> Pelanggan
+  return <AppLayout navigation={{ activeTab: "menu" }} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
+    <header className="mb-4 flex items-center justify-between gap-2">
+      <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Pelanggan</h1>
+      <Button className="h-10 rounded-full px-3.5 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
+        <Plus aria-hidden="true" className="size-4" /> Pelanggan
       </Button>
     </header>
     <CatalogSearch label="Cari nama atau nomor WA" search={{ value: search, onChange: setSearch }} />
-    <div className="mt-5 grid gap-2">
+    <div className="mt-4 grid gap-2.5">
       {result.isPending ? <CatalogState status={{ kind: "loading" }} /> : result.isError ? <CatalogState status={{ kind: "error", message: "Pelanggan gagal dimuat.", onRetry: () => { void result.refetch(); } }} />
-        : customers.length ? <ul className="app-list-enter divide-y divide-border">
+        : customers.length ? <InsetGroup as="ul" ariaLabel="Daftar pelanggan" className="app-list-enter">
           {customers.map((customer) => <li key={customer.id}>
-            <a className="app-control flex min-h-[100px] items-center gap-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
-              <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary font-semibold">{[...customer.name][0].toLocaleUpperCase("id-ID")}</span>
-              <span className="grid min-w-0 flex-1 gap-0.5 text-sm text-muted-foreground">
-                <span className="flex flex-wrap items-center gap-x-4">
-                  <strong className="text-base font-semibold text-foreground wrap-anywhere">{customer.name}</strong>
-                  {customer.overdue ? <span className="text-xs text-destructive">Keep jatuh tempo</span> :
-                    customer.active_count > 0 && <span className="text-xs text-keep">{customer.active_count} keep aktif</span>}
+            <a className="app-control flex min-h-[76px] items-center gap-3 px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" href={`#/pelanggan/${customer.id}`}>
+              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold text-foreground">{[...customer.name][0]?.toLocaleUpperCase("id-ID") ?? "?"}</span>
+              <span className="grid min-w-0 flex-1 gap-0.5 text-[13px] text-muted-foreground">
+                <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <strong className="text-[15px] font-semibold text-foreground wrap-anywhere">{customer.name}</strong>
+                  {customer.overdue ? <StatusDot tone="destructive">Keep jatuh tempo</StatusDot> :
+                    customer.active_count > 0 && <StatusDot tone="keep">{customer.active_count} keep aktif</StatusDot>}
                 </span>
-                <span className="wrap-anywhere">+{customer.phone} · {customer.order_count} pesanan</span>
-                {customer.last_order_id > 0 && <span>Terakhir · {orderNumber(customer.last_order_id)} · {orderDate.format(customer.last_order_at * 1000)} WIB</span>}
+                <span className="tabular-nums wrap-anywhere">+{customer.phone} · {customer.order_count} pesanan</span>
+                {customer.last_order_id > 0 && <span className="text-xs tabular-nums">Terakhir · {orderNumber(customer.last_order_id)} · {orderDate.format(customer.last_order_at * 1000)} WIB</span>}
               </span>
-              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             </a>
           </li>)}
-        </ul> : <CatalogState status={{ kind: "empty", message: term ? "Pelanggan tidak ditemukan." : "Belum ada pelanggan.",
+        </InsetGroup> : <CatalogState status={{ kind: "empty", message: term ? "Pelanggan tidak ditemukan." : "Belum ada pelanggan.",
           action: term ? undefined : { label: "Tambah kontak", onClick: () => { window.location.hash = "/pelanggan/tambah"; } }, }} />}
       {result.hasNextPage && <Button variant="secondary" className={actionClass} disabled={result.isFetchingNextPage}
         onClick={() => { void result.fetchNextPage(); }}>Muat lagi</Button>}

@@ -8,6 +8,7 @@ import {
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
+import { InsetGroup, StatusDot } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
@@ -34,35 +35,37 @@ export function PaymentAccountsScreen() {
   });
   useDraftGuard(toggle.locked, UNCERTAIN_MESSAGE);
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title="Rekening pembayaran" back="#/pesanan"
+    <ScreenHeader title="Rekening pembayaran" back="#/menu"
       subtitle="Kas dan rekening penerima, tanpa nomor rekening"
-      action={<Button className="h-11 rounded-motif px-3 font-semibold" onClick={() => setAdding(true)}>
-        <Plus aria-hidden="true" /> Tambah
+      action={<Button className="h-10 rounded-full px-3.5 text-[13.5px] font-semibold" onClick={() => setAdding(true)}>
+        <Plus aria-hidden="true" className="size-4" /> Tambah
       </Button>} />
-    <p className="mb-4 text-sm text-muted-foreground">
+    <p className="mb-4 px-1 text-[13px] text-muted-foreground">
       Rekening Mamah dapat ditambahkan di sini. Bank dan pemilik boleh dikosongkan bila belum diketahui.
       Penerima nonaktif tidak bisa dipakai transaksi baru, historinya tetap tersimpan.
     </p>
     {accounts.isPending ? <CatalogState status={{ kind: "loading" }} />
       : accounts.isError ? <CatalogState status={{ kind: "error", message: "Rekening gagal dimuat.", onRetry: () => { void accounts.refetch(); } }} />
-      : <ul className="grid divide-y rounded-motif bg-card px-3">
+      : <InsetGroup as="ul" ariaLabel="Daftar rekening pembayaran">
         {accounts.data.accounts.map((account) => (
-          <li key={account.id} className={`grid gap-2 py-3 ${account.active ? "" : "opacity-60"}`}>
+          <li key={account.id} className={`grid gap-2 px-4 py-3.5 ${account.active ? "" : "opacity-60"}`}>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="font-semibold wrap-anywhere">{account.label}</p>
-                <p className="text-xs text-muted-foreground">
-                  {account.kind === "cash" ? "Kas tunai" : account.kind === "unknown" ? "Histori lama saja" : "Rekening bank"}
-                  {account.bank_name ? ` · ${account.bank_name}` : ""}
-                  {account.holder_name ? ` · ${account.holder_name}` : ""}
-                  {" · "}{account.active ? "Aktif" : "Nonaktif"}
+                <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{account.label}</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                  <span>
+                    {account.kind === "cash" ? "Kas tunai" : account.kind === "unknown" ? "Histori lama saja" : "Rekening bank"}
+                    {account.bank_name ? ` · ${account.bank_name}` : ""}
+                    {account.holder_name ? ` · ${account.holder_name}` : ""}
+                  </span>
+                  <StatusDot tone={account.active ? "ready" : "muted"}>{account.active ? "Aktif" : "Nonaktif"}</StatusDot>
                 </p>
               </div>
               {account.kind !== "unknown" && (
-                <div className="flex gap-1">
-                  <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs" disabled={toggle.locked} onClick={() => setEditing(account)}>Edit</Button>
+                <div className="flex gap-1.5">
+                  <Button type="button" variant="secondary" className="h-9 rounded-full px-3 text-xs font-medium" disabled={toggle.locked} onClick={() => setEditing(account)}>Edit</Button>
                   {!account.is_system && (
-                    <Button type="button" variant="secondary" className="min-h-11 rounded-full px-3 text-xs"
+                    <Button type="button" variant="secondary" className="h-9 rounded-full px-3 text-xs font-medium"
                       disabled={toggle.locked} onClick={() => toggle.send({ id: account.id, active: !account.active })}>
                       {account.active ? "Nonaktifkan" : "Aktifkan"}
                     </Button>
@@ -72,7 +75,7 @@ export function PaymentAccountsScreen() {
             </div>
           </li>
         ))}
-      </ul>}
+      </InsetGroup>}
     <div className="mt-3">
       <UncertainFeedback error={toggle.error} busy={toggle.busy}
         retryOnly={toggle.retryOnly} onRetry={toggle.retry} />
