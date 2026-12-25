@@ -159,20 +159,24 @@ test("REV07-SCH02: frontend group keys align with backend across active, complet
   assert.equal(orderGroupKey(order("completed", wib("2026-12-24T23:59:00")), now), "date:2026-12-24");
 });
 
-test("orderStoreGroups lists own stock, single partner store, and places mixed orders under each store", () => {
+test("orderStoreGroups lists own stock, single partner store, and store-specific mixed quantities without double counting", () => {
   assert.deepEqual(orderStoreGroups({ quantity: 2, synergy_quantity: 0 }), [
-    { key: "own", label: "Stok sendiri", rank: 0 },
+    { key: "own", label: "Stok sendiri", rank: 0, quantity: 2 },
   ]);
   assert.deepEqual(orderStoreGroups({ quantity: 1, synergy_quantity: 1, store_names: ["DCHIC"] }), [
-    { key: "store:dchic", label: "DCHIC", rank: 1 },
+    { key: "store:dchic", label: "DCHIC", rank: 1, quantity: 1 },
+  ]);
+  assert.deepEqual(orderStoreGroups({ quantity: 3, synergy_quantity: 1, store_names: ["DCHIC"] }), [
+    { key: "own", label: "Stok sendiri", rank: 0, quantity: 2 },
+    { key: "store:dchic", label: "DCHIC", rank: 1, quantity: 1 },
   ]);
   assert.deepEqual(orderStoreGroups({ quantity: 3, synergy_quantity: 2, store_names: ["DCHIC", "Javaz"] }), [
-    { key: "own", label: "Stok sendiri", rank: 0 },
-    { key: "store:dchic", label: "DCHIC", rank: 1 },
-    { key: "store:javaz", label: "Javaz", rank: 1 },
+    { key: "own", label: "Stok sendiri", rank: 0, quantity: 1 },
+    { key: "store:dchic", label: "DCHIC", rank: 1, quantity: undefined },
+    { key: "store:javaz", label: "Javaz", rank: 1, quantity: undefined },
   ]);
   assert.deepEqual(orderStoreGroups({ quantity: 2, synergy_quantity: 2, store_names: ["DCHIC", "Javaz"] }), [
-    { key: "store:dchic", label: "DCHIC", rank: 1 },
-    { key: "store:javaz", label: "Javaz", rank: 1 },
+    { key: "store:dchic", label: "DCHIC", rank: 1, quantity: undefined },
+    { key: "store:javaz", label: "Javaz", rank: 1, quantity: undefined },
   ]);
 });

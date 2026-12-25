@@ -5,12 +5,12 @@ import { MessageCircle, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError, StockQuantity } from "@/components/inventory/stock-controls";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, SectionLabel, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SectionLabel, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { getOrderReturnHash } from "@/lib/navigation";
@@ -97,7 +97,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
   });
   const renderItem = (item: OrderItem) => {
     const done = isItemPrepared(item);
-    return <li className={`px-4 py-3.5 ${done ? "opacity-60" : ""}`} key={item.id}>
+    return <li className="px-4 py-3.5" key={item.id}>
       <div className="flex items-start gap-3">
         <ItemPreparedCheckbox checked={done}
           disabled={!active || itemMutation.busy || itemMutation.retryOnly || itemMutation.conflict}
@@ -105,12 +105,20 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           onToggle={() => toggleItem(item)} />
         <OrderThumbnail url={item.photo_url} />
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold wrap-anywhere">
-            {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{item.size} · {item.quantity} pcs × {formatRupiah(item.unit_price)}{done ? " · Sudah disiapkan" : ""}</p>
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-semibold tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
+          <div className="flex items-start justify-between gap-2">
+            <p className="flex min-w-0 flex-wrap items-center gap-2 text-[15px] font-semibold text-foreground wrap-anywhere">
+              {orderItemName(item)}{isNewItem(item, order.created_at) && <NewItemBadge />}
+            </p>
+            <QuantityValue value={catalogNumber.format(item.quantity)} scale="item" className="shrink-0" />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+            <span className="font-medium text-foreground">Ukuran {item.size}</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatRupiah(item.unit_price)}/pcs</span>
+            {done && <StatusDot tone="ready">Sudah disiapkan</StatusDot>}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[14.5px] font-semibold text-foreground tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
             {active && (
               <Button type="button" variant="secondary" className="h-11 rounded-full px-3.5 text-xs"
                 aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
@@ -211,7 +219,9 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           </Button>
         ) : undefined}
       >
-        Barang sendiri ({ownQuantity} pcs)
+        <span className="inline-flex items-baseline gap-1.5">
+          <span>Barang sendiri (</span><QuantityValue value={catalogNumber.format(ownQuantity)} scale="group" /><span>)</span>
+        </span>
       </SectionLabel>
       {active && order.items.length > 0 && (
         ownRemainingPcs > 0
@@ -257,7 +267,9 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           </Button>
         ) : undefined}
       >
-        Barang Sinergi ({order.synergy_quantity} pcs)
+        <span className="inline-flex items-baseline gap-1.5">
+          <span>Barang Sinergi (</span><QuantityValue value={catalogNumber.format(order.synergy_quantity)} scale="group" /><span>)</span>
+        </span>
       </SectionLabel>
       {order.synergy_items.length === 0 ? (
         <InsetGroup>

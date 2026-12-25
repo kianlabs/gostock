@@ -9,7 +9,7 @@ import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, StatusDot, type SemanticTone } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, RefetchErrorBanner } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { replaceHashParams } from "@/lib/utils";
@@ -49,33 +49,35 @@ export function OrderCard({ order, now, showCustomer = true, onOpen }: { order: 
     <OrderThumbnail url={order.photo_url} />
     <div className="min-w-0 flex-1">
       <div className="flex items-baseline justify-between gap-x-2">
-        <p className="truncate text-[15px] font-semibold text-foreground">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
-        <p className="shrink-0 text-[15px] font-semibold text-foreground tabular-nums">{refundOnly ? formatRupiah(order.refund_due ?? 0) : formatRupiah(order.subtotal + order.shipping_fee)}</p>
+        <p className="truncate text-[15.5px] font-semibold text-foreground">{showCustomer ? order.customer_name : `Pesanan ${orderNumber(order.id)}`}</p>
+        <p className="shrink-0 text-[15.5px] font-semibold text-foreground tabular-nums">{refundOnly ? formatRupiah(order.refund_due ?? 0) : formatRupiah(order.subtotal + order.shipping_fee)}</p>
       </div>
-      <p className="mt-0.5 text-[13px] text-muted-foreground">
-        {order.synergy_quantity > 0
-          ? `Total ${catalogNumber.format(order.quantity)} pcs (Sendiri ${catalogNumber.format(order.quantity - order.synergy_quantity)} · Sinergi ${catalogNumber.format(order.synergy_quantity)})`
-          : `${catalogNumber.format(order.quantity)} pcs`} · {deliveries[order.channel]}
-      </p>
-      {storeGroups.length > 1 && (
-        <p className="mt-0.5 text-xs text-info wrap-anywhere">
-          Gabungan: {storeGroups.map((group) => group.label).join(" + ")}
+      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <QuantityValue value={catalogNumber.format(order.quantity)} scale="order" />
+          <span className="text-[13px] text-muted-foreground">{deliveries[order.channel]}</span>
+        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">{orderNumber(order.id)}</span>
+      </div>
+      {order.synergy_quantity > 0 && (
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums wrap-anywhere">
+          Sendiri {catalogNumber.format(order.quantity - order.synergy_quantity)} · Sinergi {catalogNumber.format(order.synergy_quantity)}
+          {storeGroups.length > 1 && <span className="text-info"> · {storeGroups.map((group) => group.label).join(" + ")}</span>}
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
         <StatusDot tone={statusTone}>{statusLabel}</StatusDot>
         <span aria-hidden="true" className="text-muted-foreground/50">·</span>
         <span className={`font-medium ${paymentTextClass}`}>
-          {refundOnly ? `Sisa kewajiban refund ${formatRupiah(order.refund_due ?? 0)}`
+          {refundOnly ? `Wajib refund ${formatRupiah(order.refund_due ?? 0)}`
             : `${payments[order.payment_status]}${order.outstanding_amount > 0 && order.amount_paid > 0 ? ` · Sisa ${formatRupiah(order.outstanding_amount)}` : ""}`}
         </span>
         {isActive && order.prepared_quantity > 0 && order.prepared_quantity < order.quantity && (
-          <span className="text-keep">· Sisa {order.quantity - order.prepared_quantity} pcs belum siap</span>
+          <span className="text-keep tabular-nums">· {order.quantity - order.prepared_quantity} pcs belum siap</span>
         )}
-        <span className="ml-auto text-muted-foreground tabular-nums">{orderNumber(order.id)}</span>
       </div>
       {!refundOnly && isActive && (
-        <p className={`mt-1 text-[11px] tabular-nums ${overdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+        <p className={`mt-1 text-[11.5px] tabular-nums ${overdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
           {order.keep_extension_count > 0 ? "Pending s.d. " : "Keep s.d. "}{orderDate.format(order.keep_until * 1000)} WIB
         </p>
       )}
@@ -293,25 +295,30 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
         const entries = byKey.get(item.key) ?? [];
         return <li key={item.key}>
           <button type="button" aria-expanded={open}
-            className="app-control flex min-h-[58px] w-full items-center gap-3 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
+            className="app-control flex min-h-[60px] w-full items-center gap-3 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-left dark:border-border/50"
             onClick={() => setOpened((current) => ({ ...current, [item.key]: !open }))}>
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-baseline gap-x-2 text-[15px] font-semibold text-foreground">{label}
                 {badge && <span className={`text-xs font-medium ${badgeClass}`}>{badge}</span>}
               </span>
-              <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan · {item.quantity} pcs</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{item.count} pesanan</span>
             </span>
+            <QuantityValue value={catalogNumber.format(item.quantity)} scale="group" className="shrink-0" />
             <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
           </button>
           <div className="app-collapse" data-open={open ? "true" : "false"} aria-hidden={!open} inert={!open}>
             <div className="grid gap-2 pt-2">
               {entries.length ? (() => {
-                const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number }>();
+                const storeBuckets = new Map<string, { key: string; label: string; rank: number; orders: Order[]; quantity: number; exactQty: boolean }>();
                 for (const order of entries) {
                   for (const store of orderStoreGroups(order)) {
-                    const bucket = storeBuckets.get(store.key) ?? { ...store, orders: [], quantity: 0 };
+                    const bucket = storeBuckets.get(store.key) ?? { key: store.key, label: store.label, rank: store.rank, orders: [], quantity: 0, exactQty: true };
                     bucket.orders.push(order);
-                    bucket.quantity += order.quantity;
+                    if (store.quantity !== undefined) {
+                      bucket.quantity += store.quantity;
+                    } else {
+                      bucket.exactQty = false;
+                    }
                     storeBuckets.set(store.key, bucket);
                   }
                 }
@@ -324,12 +331,15 @@ function OrderResults({ result, showCustomer = true, filtered = false }: { resul
                     return <li key={store.key}>
                       <InsetGroup>
                         <button type="button" aria-expanded={storeOpen}
-                          className="app-control flex min-h-[52px] w-full items-center gap-2.5 px-4 py-2.5 text-left"
+                          className="app-control flex min-h-[54px] w-full items-center gap-2.5 px-4 py-2.5 text-left"
                           onClick={() => setOpenedStores((current) => ({ ...current, [storeStateKey]: !storeOpen }))}>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[14px] font-semibold text-foreground wrap-anywhere">{store.label}</span>
-                            <span className="block text-xs text-muted-foreground tabular-nums">{store.orders.length} pesanan · {store.quantity} pcs</span>
+                            <span className="block text-[14.5px] font-semibold text-foreground wrap-anywhere">{store.label}</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{store.orders.length} pesanan</span>
                           </span>
+                          {store.exactQty && (
+                            <QuantityValue value={catalogNumber.format(store.quantity)} scale="group" className="shrink-0" />
+                          )}
                           <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none ${storeOpen ? "" : "-rotate-90"}`} />
                         </button>
                         <div className="app-collapse" data-open={storeOpen ? "true" : "false"} aria-hidden={!storeOpen} inert={!storeOpen}>
