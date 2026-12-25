@@ -46,7 +46,10 @@ export function PinFrame({
         </Button>
       )}
       <div className="pin-inner">
-        <div className="pin-wordmark">gostock.</div>
+        <div className="pin-brand">
+          <div className="pin-wordmark">gostock.</div>
+          <div className="pin-subbrand">DANS LABEL</div>
+        </div>
         <h1
           tabIndex={-1}
           ref={heading}
@@ -88,7 +91,7 @@ export function PINDots({
 
   return (
     <div
-      className="pin-dots-tray"
+      className="pin-dots-row"
       data-state={state}
       aria-hidden="true"
     >
@@ -163,9 +166,10 @@ export function PINKeypad({
             type="button"
             aria-label="Hapus digit"
             onClick={onDelete}
+            data-empty={length === 0 ? "true" : "false"}
             className="pin-key pin-key-backspace"
           >
-            <Delete size={24} strokeWidth={1.75} aria-hidden="true" />
+            <Delete size={24} strokeWidth={1.65} aria-hidden="true" />
           </button>
         </fieldset>
       </div>
@@ -207,7 +211,7 @@ export function PINResult({ onContinue }: { onContinue: () => void }) {
       <div className="pin-bottom">
         <Button
           type="button"
-          className="h-[52px] w-full rounded-[14px] text-[15px] font-semibold"
+          className="h-[52px] w-full rounded-full text-[15px] font-semibold"
           onClick={onContinue}
         >
           Masuk kembali
