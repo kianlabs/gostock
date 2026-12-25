@@ -7,6 +7,7 @@ import {
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
+import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
 import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
@@ -174,11 +175,11 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   return <AppLayout navigation={{ activeTab: "menu" }}>
     <ScreenHeader title="Sinergi Toko" back="#/beranda"
       subtitle="Barang toko lain, checklist ambil, retur, dan settlement" />
-    <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Tampilan Sinergi">
+    <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Tampilan Sinergi">
       {tabs.map(({ id, label }) => (
         <Button key={id} type="button" role="tab" aria-selected={tab === id}
           variant={tab === id ? "default" : "secondary"}
-          className="h-11 shrink-0 rounded-full px-4"
+          className={`h-10 shrink-0 rounded-full px-3.5 text-xs font-medium ${tab === id ? "" : "border border-border/80 bg-card text-foreground dark:border-border/50"}`}
           disabled={navigationLocked}
           onClick={() => {
             if (tab === id) return;
@@ -228,7 +229,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
         : allItems.length === 0
           ? <p className="rounded-motif bg-card p-4 text-sm text-muted-foreground">Tidak ada barang pada tampilan ini.</p>
           : <>
-            {view === "active" && <div className="grid gap-2 rounded-motif bg-card p-3">
+            {view === "active" && <InsetGroup className="grid gap-2.5 p-4">
               <p className="text-sm font-semibold">Potongan massal</p>
               <p className="text-xs text-muted-foreground">Centang barang, isi potongan per pcs, lalu terapkan. Bawaan umum Rp10.000/pcs.</p>
               <div className="flex flex-wrap items-end gap-2">
@@ -238,7 +239,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                       onChange={(event) => setBulkValue(event.currentTarget.value)} />
                   </Field>
                 </div>
-                <Button type="button" className="h-11 rounded-full px-4"
+                <Button type="button" className="h-11 rounded-full px-4 text-xs font-semibold"
                   disabled={selectedEligible.length === 0 || navigationLocked
                     || (bulkValue.trim() !== "0" && parseRupiahAmount(bulkValue) === undefined)}
                   onClick={() => bulk.send({
@@ -249,13 +250,15 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                 </Button>
               </div>
               <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
-            </div>}
-            <p className="text-xs text-muted-foreground tabular-nums">
+            </InsetGroup>}
+            <p className="px-1 text-xs text-muted-foreground tabular-nums">
               Menampilkan {allItems.length} dari {itemsTotal} barang
               {allItems.length < itemsTotal && ` · sisa ${itemsTotal - allItems.length}`}
             </p>
             {grouped.map((group) => <section key={group.storeId} className="grid gap-2">
-              <h2 className="font-semibold">{group.storeName} <span className="text-sm font-normal text-muted-foreground">· {group.items.length} baris</span></h2>
+              <SectionLabel action={<span className="text-xs font-normal text-muted-foreground tabular-nums">{group.items.length} baris</span>}>
+                {group.storeName}
+              </SectionLabel>
               {group.items.map((item) => <SynergyItemCard key={item.id} item={item}
                 disabled={navigationLocked}
                 onLockedChange={reportLock}
@@ -296,18 +299,18 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
               Belum ada toko asal. Tambahkan lewat tab Entry cepat.
             </p>
           : <>
-            <ul className="grid divide-y divide-border rounded-motif bg-card px-3">
-              {stores.data.stores.map((store) => <li key={store.id} className={`grid gap-1 py-3 ${store.archived ? "opacity-60" : ""}`}>
+            <InsetGroup as="ul" ariaLabel="Daftar toko Sinergi">
+              {stores.data.stores.map((store) => <li key={store.id} className={`grid gap-1.5 px-4 py-3.5 ${store.archived ? "opacity-60" : ""}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-semibold wrap-anywhere">{store.name}{store.archived ? " · Arsip" : ""}</p>
-                  <div className="flex gap-2">
-                    <Button type="button" variant="secondary" className="h-11 rounded-full px-3 text-xs"
+                  <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{store.name}{store.archived ? " · Arsip" : ""}</p>
+                  <div className="flex gap-1.5">
+                    <Button type="button" variant={rekapStoreId === store.id ? "default" : "secondary"} className="h-9 rounded-full px-3 text-xs font-medium"
                       disabled={navigationLocked}
                       onClick={() => {
                         if (rekapStoreId === store.id) return;
                         void confirmInternalSwitch(() => setRekapStoreId(store.id));
                       }}>Lihat rekap</Button>
-                    <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs"
+                    <Button type="button" variant="ghost" className="h-9 rounded-full px-3 text-xs font-medium text-muted-foreground"
                       disabled={navigationLocked}
                       onClick={() => toggleStore.send({ id: store.id, archived: !store.archived })}>
                       {store.archived ? "Aktifkan" : "Arsipkan"}
@@ -320,7 +323,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                   {" · "}Kredit {store.credit_overflow ? "melebihi batas aman" : formatRupiah(store.credit_balance)}
                 </p>
               </li>)}
-            </ul>
+            </InsetGroup>
             <UncertainFeedback error={toggleStore.error} busy={toggleStore.busy} retryOnly={toggleStore.retryOnly} onRetry={toggleStore.retry} />
             {rekapStore && <SettlementPanel key={rekapStore.id} store={rekapStore}
               navigationLocked={navigationLocked} onLockedChange={reportLock} onDirtyChange={reportDirty} />}
