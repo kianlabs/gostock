@@ -8,7 +8,7 @@ import { dashboardKey, fetchDashboardSummary } from "@/api/dashboard";
 import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SectionLabel } from "@/components/layout/inset-ui";
 
 const quickActions = [
   { label: "Pesanan", href: "#/pesanan/catat", icon: Plus },
@@ -90,11 +90,8 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
             >
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-muted-foreground">Stok tersedia (Ready)</p>
-                <p className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-                  <strong className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-ready">
-                    {catalogNumber.format(data.ready)}
-                  </strong>
-                  <span className="text-sm text-muted-foreground">pcs</span>
+                <p className="mt-1">
+                  <QuantityValue value={catalogNumber.format(data.ready)} scale="hero" tone="ready" />
                 </p>
               </div>
               <div className="flex items-center gap-2 text-right">
@@ -107,14 +104,14 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
             <dl className="grid grid-cols-2 divide-x divide-border/70 tabular-nums">
               <div className="px-4 py-3">
                 <dt className="text-[13px] text-muted-foreground">Fisik</dt>
-                <dd className="mt-0.5 text-base font-semibold text-foreground">
-                  {catalogNumber.format(data.physical)} <span className="text-[13px] font-normal text-muted-foreground">pcs</span>
+                <dd className="mt-1">
+                  <QuantityValue value={catalogNumber.format(data.physical)} scale="group" />
                 </dd>
               </div>
               <div className="px-4 py-3">
                 <dt className="text-[13px] text-muted-foreground">Keep</dt>
-                <dd className="mt-0.5 text-base font-semibold text-keep">
-                  {catalogNumber.format(data.keep)} <span className="text-[13px] font-normal text-muted-foreground">pcs</span>
+                <dd className="mt-1">
+                  <QuantityValue value={catalogNumber.format(data.keep)} scale="group" tone={data.keep > 0 ? "keep" : "foreground"} />
                 </dd>
               </div>
             </dl>
@@ -136,18 +133,25 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
       <section className="mt-6" aria-label="Aksi cepat">
         <SectionLabel>Aksi cepat</SectionLabel>
         <div className="grid grid-cols-4 gap-2">
-          {quickActions.map(({ label, href, icon: Icon }) => (
-            <a
-              key={href}
-              href={href}
-              className="app-control flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-[14px] border border-border/80 bg-card px-1.5 py-2.5 text-center dark:border-border/50"
-            >
-              <Icon aria-hidden="true" className="size-5 shrink-0 text-foreground" strokeWidth={1.75} />
-              <span className="text-[12px] leading-tight font-medium text-foreground max-[360px]:text-[11px]">
-                {label}
-              </span>
-            </a>
-          ))}
+          {quickActions.map(({ label, href, icon: Icon }) => {
+            const primary = href === "#/pesanan/catat";
+            return (
+              <a
+                key={href}
+                href={href}
+                className={
+                  primary
+                    ? "app-control flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-[14px] border border-transparent bg-primary px-1.5 py-2.5 text-center text-primary-foreground"
+                    : "app-control flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-[14px] border border-border/80 bg-card px-1.5 py-2.5 text-center text-foreground dark:border-border/50"
+                }
+              >
+                <Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={primary ? 2 : 1.75} />
+                <span className={`text-[12px] leading-tight max-[360px]:text-[11px] ${primary ? "font-semibold" : "font-medium"}`}>
+                  {label}
+                </span>
+              </a>
+            );
+          })}
         </div>
       </section>
 
@@ -181,12 +185,18 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
                   className="app-control flex min-h-[56px] items-center gap-3 px-4 py-3 text-left"
                 >
                   <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${count ? dot : "bg-muted-foreground/35"}`} />
-                  <span className="min-w-0 flex-1 text-[15px] font-medium text-foreground wrap-anywhere">{label}</span>
-                  {detail && (
-                    <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">{detail}</span>
-                  )}
-                  {count !== undefined ? (
-                    <span className={`min-w-5 text-right text-[15px] font-semibold tabular-nums ${count > 0 ? color : "text-muted-foreground"}`}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-medium text-foreground wrap-anywhere">{label}</span>
+                    {detail && count !== undefined && count > 0 && (
+                      <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{count} pesanan</span>
+                    )}
+                  </span>
+                  {detail && count !== undefined && count > 0 ? (
+                    <span className={`shrink-0 text-right text-[15.5px] font-semibold tabular-nums ${color}`}>
+                      {detail}
+                    </span>
+                  ) : count !== undefined ? (
+                    <span className={`min-w-5 text-right text-[18px] font-semibold tabular-nums ${count > 0 ? color : "text-muted-foreground"}`}>
                       {count}
                     </span>
                   ) : summary.isPending ? (

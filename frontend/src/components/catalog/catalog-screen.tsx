@@ -2,7 +2,7 @@ import { useMovingList } from "@/lib/motion";
 import { Check } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
-import { InsetGroup } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { catalogNumber } from "./catalog-format";
@@ -70,15 +70,19 @@ export function CatalogScreen({
           <dl className="grid grid-cols-3 divide-x divide-border/70 text-center text-xs tabular-nums">
             <div className="min-w-0 px-2 py-3">
               <dt className="text-muted-foreground">Model</dt>
-              <dd className="mt-0.5 text-base font-semibold text-foreground">{catalogNumber.format(summary.models)}</dd>
+              <dd className="mt-1 text-[20px] leading-none font-semibold text-foreground">{catalogNumber.format(summary.models)}</dd>
             </div>
             <div className="min-w-0 px-2 py-3">
               <dt className="text-muted-foreground">Ready</dt>
-              <dd className="mt-0.5 text-base font-semibold text-ready">{catalogNumber.format(summary.ready)}</dd>
+              <dd className="mt-1">
+                <QuantityValue value={catalogNumber.format(summary.ready)} scale="group" tone="ready" />
+              </dd>
             </div>
             <div className="min-w-0 px-2 py-3">
               <dt className="text-muted-foreground">Keep</dt>
-              <dd className="mt-0.5 text-base font-semibold text-keep">{catalogNumber.format(summary.keep)}</dd>
+              <dd className="mt-1">
+                <QuantityValue value={catalogNumber.format(summary.keep)} scale="group" tone={summary.keep > 0 ? "keep" : "foreground"} />
+              </dd>
             </div>
           </dl>
         </InsetGroup>

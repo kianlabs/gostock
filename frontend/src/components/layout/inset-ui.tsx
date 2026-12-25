@@ -76,6 +76,50 @@ export function StatusDot({
   );
 }
 
+export type QuantityScale = "hero" | "group" | "order" | "item" | "prep" | "synergy" | "size";
+
+const quantityNumberClass: Record<QuantityScale, string> = {
+  hero: "text-[32px] leading-[1.08] font-semibold tracking-[-0.03em]",
+  group: "text-[19px] leading-none font-semibold tracking-[-0.02em]",
+  order: "text-[19px] leading-none font-semibold tracking-[-0.02em]",
+  item: "text-[22px] leading-none font-semibold tracking-[-0.02em]",
+  prep: "text-[24px] leading-none font-bold tracking-[-0.025em]",
+  synergy: "text-[22px] leading-none font-semibold tracking-[-0.02em]",
+  size: "text-[20px] leading-none font-semibold tracking-[-0.02em]",
+};
+
+const quantityToneClass: Record<"foreground" | SemanticTone, string> = {
+  foreground: "text-foreground",
+  ready: "text-ready",
+  keep: "text-keep",
+  info: "text-info",
+  destructive: "text-destructive",
+  muted: "text-muted-foreground",
+};
+
+// Tipografi angka kuantitas operasional (Global Quantity Visibility Scale):
+// tabular-nums, kontras tinggi, satuan pcs 13px font-medium tanpa badge dekoratif.
+export function QuantityValue({
+  value,
+  unit = "pcs",
+  scale = "order",
+  tone = "foreground",
+  className,
+}: {
+  value: ReactNode;
+  unit?: string;
+  scale?: QuantityScale;
+  tone?: "foreground" | SemanticTone;
+  className?: string;
+}) {
+  return (
+    <span className={cn("inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums", className)}>
+      <strong className={cn(quantityNumberClass[scale], quantityToneClass[tone])}>{value}</strong>
+      {unit && <span className="text-[13px] leading-none font-medium text-muted-foreground">{unit}</span>}
+    </span>
+  );
+}
+
 export function SegmentedControl<T extends string>({
   label,
   value,

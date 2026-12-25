@@ -3,7 +3,7 @@ import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
-import { InsetGroup, SegmentedControl } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SegmentedControl } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { cn } from "@/lib/utils";
@@ -131,21 +131,20 @@ export function MotifGalleryScreen({
 }
 
 function GalleryStockSummary({ summary }: { summary: StockSummary }) {
-  const metrics = [
-    { label: "Fisik", value: summary.physical, color: "text-foreground" },
-    { label: "Keep", value: summary.keep, color: "text-keep" },
-    { label: "Ready", value: summary.ready, color: "text-ready" },
+  const metrics: { label: string; value: number; tone: "foreground" | "keep" | "ready" }[] = [
+    { label: "Fisik", value: summary.physical, tone: "foreground" },
+    { label: "Keep", value: summary.keep, tone: summary.keep > 0 ? "keep" : "foreground" },
+    { label: "Ready", value: summary.ready, tone: "ready" },
   ];
 
   return (
     <InsetGroup className="mt-4">
       <dl className="grid grid-cols-3 divide-x divide-border/70 text-center tabular-nums">
-        {metrics.map(({ label, value, color }) => (
+        {metrics.map(({ label, value, tone }) => (
           <div key={label} className="min-w-0 px-2 py-3">
             <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
-            <dd className="mt-1 flex items-baseline justify-center gap-1">
-              <span className={cn("text-xl leading-6 font-semibold wrap-anywhere", color)}>{catalogNumber.format(value)}</span>
-              <span className="text-[11px] leading-4 text-muted-foreground">pcs</span>
+            <dd className="mt-1 flex justify-center">
+              <QuantityValue value={catalogNumber.format(value)} scale="size" tone={tone} />
             </dd>
           </div>
         ))}

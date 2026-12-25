@@ -1,4 +1,5 @@
 import { Minus, Plus } from "lucide-react";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
@@ -41,16 +42,15 @@ export function MotifCard({ motif, link, eager }: {
               </a>
             ) : motif.name}
           </h2>
-          <p className="leading-[19px] font-semibold text-muted-foreground">{formatRupiah(motif.price)}</p>
-          <p className="flex flex-wrap gap-x-2 text-xs leading-4">
-            {motif.ready === 0 ? <span className="text-destructive">Habis</span> : <span className="text-ready">{catalogNumber.format(motif.ready)} ready</span>}
+          <p className="leading-[19px] font-medium text-muted-foreground">{formatRupiah(motif.price)}</p>
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 pt-0.5">
+            {motif.ready === 0
+              ? <span className="text-[14px] font-semibold text-destructive">Habis</span>
+              : <QuantityValue value={catalogNumber.format(motif.ready)} unit="pcs ready" scale="order" tone="ready" />}
             {motif.keep > 0 && (
-              <>
-                <span aria-hidden="true" className="text-muted-foreground">/</span>
-                <span className="text-keep">{catalogNumber.format(motif.keep)} keep</span>
-              </>
+              <span className="text-[13px] font-medium text-keep">{catalogNumber.format(motif.keep)} keep</span>
             )}
-          </p>
+          </div>
         </div>
       </div>
 
@@ -78,7 +78,7 @@ function StockControls({ control, motifName }: { control: MotifStockControl; mot
             >
               <Minus aria-hidden="true" />
             </Button>
-            <output aria-label="Stok fisik" className="text-center font-semibold tabular-nums wrap-anywhere">
+            <output aria-label="Stok fisik" className="text-center text-[20px] font-semibold tabular-nums wrap-anywhere">
               {catalogNumber.format(control.physical)}
             </output>
             <Button
