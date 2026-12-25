@@ -10,7 +10,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/inset-ui";
-import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
@@ -218,7 +218,7 @@ export function FinanceScreen() {
 
           <section>
             <SectionLabel>Catat pengeluaran manual</SectionLabel>
-            <InsetGroup className="grid gap-3 p-4">
+            <div className={`grid gap-3 ${panelClass}`}>
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Kategori">
                   <select className={fieldClass} disabled={locked} value={manualCategory}
@@ -259,10 +259,10 @@ export function FinanceScreen() {
                 })}>
                 Catat pengeluaran
               </Button>
-            </InsetGroup>
+            </div>
           </section>
 
-          {correcting && <InsetGroup className="grid gap-2.5 p-4">
+          {correcting && <div className={`grid gap-2.5 ${panelClass}`}>
             <h2 className="text-[15px] font-semibold">Koreksi catatan manual</h2>
             <p className="text-xs text-muted-foreground">
               {financeCategoryLabels[correcting.category]} · {formatRupiah(correcting.amount)}.
@@ -281,7 +281,7 @@ export function FinanceScreen() {
               <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
                 disabled={locked} onClick={() => setCorrecting(undefined)}>Batal</Button>
             </div>
-          </InsetGroup>}
+          </div>}
 
           <section className="grid gap-1.5">
             <SectionLabel

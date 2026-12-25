@@ -87,21 +87,21 @@ export function MenuScreen() {
               </span>
               <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             </a>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 items-center gap-3.5">
                 {theme === "dark"
                   ? <Moon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                   : <Sun aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
                 <div className="min-w-0">
                   <p className="text-[15px] font-medium text-foreground">Tampilan</p>
-                  <p className="text-[13px] text-muted-foreground">Mode gelap atau terang</p>
+                  <p className="text-[13px] text-muted-foreground">Gelap atau terang</p>
                 </div>
               </div>
               <SegmentedControl
                 label="Pilih tampilan tema"
                 value={theme}
                 onChange={setTheme}
-                className="w-[156px] shrink-0"
+                className="w-[140px] shrink-0"
                 options={[
                   { id: "dark", label: "Gelap" },
                   { id: "light", label: "Terang" },

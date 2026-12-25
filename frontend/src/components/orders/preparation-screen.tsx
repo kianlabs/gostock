@@ -7,8 +7,8 @@ import { fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey } f
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
-import { actionClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
+import { SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
+import { actionClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { Button } from "@/components/ui/button";
 import { UNCERTAIN_MESSAGE, updateUncertainLocks, type UncertainLockReporter } from "@/lib/use-uncertain-mutation";
@@ -158,8 +158,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       const remaining = unpreparedPcs(order.items);
       const ready = preparedPcs(order.items);
       const ownDone = remaining === 0;
-      return <li key={order.id}>
-        <InsetGroup className="p-4">
+      return <li key={order.id} className={panelClass}>
           <div className="flex items-start justify-between gap-2">
             <h3 className="text-[15px] font-semibold text-foreground">{order.customer_name} · {orderNumber(order.id)}</h3>
             <StatusDot tone={ownDone ? "ready" : "keep"} className="shrink-0">
@@ -189,7 +188,6 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
             </Button> : <p className="flex min-h-10 items-center text-xs font-medium text-ready">Stok sendiri siap</p>}
             <Button variant="ghost" className="h-10 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground" nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
           </div>
-        </InsetGroup>
       </li>;
     })}
   </ul>;
@@ -225,13 +223,13 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
           className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
           variant="secondary" aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
       </div>
-      {ownAll.length > 0 && <InsetGroup className="my-3.5 px-4 py-3 text-xs tabular-nums">
+      {ownAll.length > 0 && <div className={`my-3.5 px-4 py-3 text-xs tabular-nums ${panelClass}`}>
         <p className="flex flex-wrap justify-between gap-1">
           <span className="font-medium text-foreground">Stok sendiri: {groups.length} pesanan · {loadedPcs} pcs</span>
           <span className="font-medium text-ready">{ownReadyOrders}/{ownAll.length} pesanan · {ownReadyPcs}/{ownTotalPcs} pcs siap</span>
         </p>
         <progress aria-label="Barang stok sendiri siap" value={ownReadyPcs} max={Math.max(1, ownTotalPcs)} className="mt-2 h-1.5 w-full accent-ready" />
-      </InsetGroup>}
+      </div>}
       <SegmentedControl
         className="mb-3.5"
         label="Kelompokkan daftar ambil"

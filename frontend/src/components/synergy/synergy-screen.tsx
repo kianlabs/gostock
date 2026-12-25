@@ -8,7 +8,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
-import { Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
@@ -229,7 +229,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
         : allItems.length === 0
           ? <p className="rounded-motif bg-card p-4 text-sm text-muted-foreground">Tidak ada barang pada tampilan ini.</p>
           : <>
-            {view === "active" && <InsetGroup className="grid gap-2.5 p-4">
+            {view === "active" && <div className={`grid gap-2.5 ${panelClass}`}>
               <p className="text-sm font-semibold">Potongan massal</p>
               <p className="text-xs text-muted-foreground">Centang barang, isi potongan per pcs, lalu terapkan. Bawaan umum Rp10.000/pcs.</p>
               <div className="flex flex-wrap items-end gap-2">
@@ -250,7 +250,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                 </Button>
               </div>
               <UncertainFeedback error={bulk.error} busy={bulk.busy} retryOnly={bulk.retryOnly} onRetry={bulk.retry} />
-            </InsetGroup>}
+            </div>}
             <p className="px-1 text-xs text-muted-foreground tabular-nums">
               Menampilkan {allItems.length} dari {itemsTotal} barang
               {allItems.length < itemsTotal && ` · sisa ${itemsTotal - allItems.length}`}
