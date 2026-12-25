@@ -11,6 +11,7 @@ import { InsetGroup, SectionLabel } from "@/components/layout/inset-ui";
 import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
+import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import {
@@ -173,7 +174,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     ?? stores.data?.stores.find((store) => !store.archived);
 
   return <AppLayout navigation={{ activeTab: "menu" }}>
-    <ScreenHeader title="Sinergi Toko" back="#/beranda"
+    <ScreenHeader title="Sinergi Toko" back={getSectionReturnHash("sinergi", "#/beranda")}
       subtitle="Barang toko lain, checklist ambil, retur, dan settlement" />
     <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Tampilan Sinergi">
       {tabs.map(({ id, label }) => (

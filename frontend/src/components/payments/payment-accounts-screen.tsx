@@ -11,6 +11,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, StatusDot } from "@/components/layout/inset-ui";
 import { actionClass, Field, fieldClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
@@ -35,7 +36,7 @@ export function PaymentAccountsScreen() {
   });
   useDraftGuard(toggle.locked, UNCERTAIN_MESSAGE);
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title="Rekening pembayaran" back="#/menu"
+    <ScreenHeader title="Rekening pembayaran" back={getSectionReturnHash("rekening", "#/menu")}
       subtitle="Kas dan rekening penerima, tanpa nomor rekening"
       action={<Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" onClick={() => setAdding(true)}>
         <Plus aria-hidden="true" className="size-4" /> Tambah

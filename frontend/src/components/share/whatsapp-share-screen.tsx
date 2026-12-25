@@ -8,6 +8,7 @@ import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import {
   MAX_SHARE_PHOTOS, prepareShareFiles, shareCandidates, shareCaption, sharePlan,
@@ -180,7 +181,7 @@ export function WhatsAppShareScreen() {
   }
 
   return <AppLayout navigation={{ activeTab: "menu" }}>
-    <ScreenHeader title="Bagikan ke WhatsApp" back="#/beranda"
+    <ScreenHeader title="Bagikan ke WhatsApp" back={getSectionReturnHash("bagikan", "#/beranda")}
       subtitle="Foto stok sendiri yang ready saja. Grup dipilih dan dikirim manual." />
     {!secure && <p role="alert" className="mb-3 rounded-search bg-destructive/10 p-3 text-sm text-destructive">
       Halaman ini belum HTTPS, jadi tombol bagikan bawaan HP tidak bisa dipakai. Salin caption dan simpan foto untuk kirim manual.

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeTabFromHash, resolveOrderReturnHash } from "./src/lib/navigation.ts";
+import {
+  activeTabFromHash,
+  resolveCatalogEntryReturnHash,
+  resolveOrderReturnHash,
+  resolveSectionReturnHash,
+} from "./src/lib/navigation.ts";
 
 test("tab aktif mengikuti hash", () => {
   assert.equal(activeTabFromHash("#/beranda"), "home");
@@ -27,4 +32,14 @@ test("tombol kembali detail pesanan kembali ke halaman terakhir sebelum detail",
   const duringAdd = resolveOrderReturnHash("#/pesanan/14", "#/pesanan/14/tambah", "#/siapkan");
   assert.equal(duringAdd, "#/siapkan");
   assert.equal(resolveOrderReturnHash("#/pesanan/14/tambah", "#/pesanan/14", duringAdd), "#/siapkan");
+});
+
+test("tombol kembali aksi cepat Produk, Restock, dan layar operasional kembali ke halaman terakhir", () => {
+  assert.equal(resolveCatalogEntryReturnHash("#/beranda", "#/stok/tambah-model"), "#/beranda");
+  assert.equal(resolveCatalogEntryReturnHash("#/beranda", "#/stok?aksi=restock"), "#/beranda");
+  assert.equal(resolveCatalogEntryReturnHash("#/stok", "#/stok/tambah-model"), undefined);
+  assert.equal(resolveCatalogEntryReturnHash("#/stok", "#/stok?aksi=restock"), undefined);
+  assert.equal(resolveSectionReturnHash("siapkan", "#/menu", "#/siapkan"), "#/menu");
+  assert.equal(resolveSectionReturnHash("sinergi", "#/pesanan/14", "#/sinergi?pesanan=14"), "#/pesanan/14");
+  assert.equal(resolveSectionReturnHash("kas", "#/beranda", "#/kas"), "#/beranda");
 });

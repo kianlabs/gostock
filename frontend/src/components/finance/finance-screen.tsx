@@ -13,6 +13,7 @@ import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/
 import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
 import { Button } from "@/components/ui/button";
+import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
@@ -116,7 +117,7 @@ export function FinanceScreen() {
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
 
   return <AppLayout navigation={{ activeTab: "menu" }}>
-    <ScreenHeader title="Buku Kas" back="#/beranda"
+    <ScreenHeader title="Buku Kas" back={getSectionReturnHash("kas", "#/beranda")}
       subtitle="Uang masuk dan keluar tercatat, bukan laba atau saldo" />
     <div className="grid gap-4">
       <SegmentedControl

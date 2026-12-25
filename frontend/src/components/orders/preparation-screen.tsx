@@ -13,6 +13,7 @@ import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { Button } from "@/components/ui/button";
 import { UNCERTAIN_MESSAGE, updateUncertainLocks, type UncertainLockReporter } from "@/lib/use-uncertain-mutation";
 import { useDraftGuard } from "@/lib/use-draft-guard";
+import { getSectionReturnHash } from "@/lib/navigation";
 import { replaceHashParams } from "@/lib/utils";
 import { OrderThumbnail } from "./orders-screen";
 import { PickingByMotif } from "./picking-by-motif";
@@ -193,7 +194,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
   </ul>;
 
   return <AppLayout footer={null} enterFrom="right">
-    <ScreenHeader title="Siapkan barang" subtitle="Dipisah antara stok gudang sendiri dan toko Sinergi" back="#/beranda" />
+    <ScreenHeader title="Siapkan barang" subtitle="Dipisah antara stok gudang sendiri dan toko Sinergi" back={getSectionReturnHash("siapkan", "#/beranda")} />
     <div role="tablist" aria-label="Sumber barang disiapkan" className="mb-4 grid grid-cols-2 gap-1 rounded-[12px] border border-border/80 bg-secondary/70 p-1 dark:border-border/50">
       <button type="button" role="tab" aria-selected={source === "own"} disabled={synergyLocked}
         className={`app-control h-11 rounded-[9px] px-2 text-[13.5px] font-semibold transition-colors disabled:opacity-50 ${source === "own" ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"}`}
