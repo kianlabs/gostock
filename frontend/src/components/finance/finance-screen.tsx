@@ -203,7 +203,7 @@ export function FinanceScreen() {
                 </p>
               ))}
               <details className="text-xs text-muted-foreground">
-                <summary className="app-control inline-flex min-h-9 cursor-pointer items-center font-medium text-info">
+                <summary className="app-control inline-flex min-h-11 cursor-pointer items-center font-medium text-info">
                   Ketentuan pencatatan kas
                 </summary>
                 <p className="pt-1 pb-1 leading-relaxed">
@@ -307,7 +307,7 @@ export function FinanceScreen() {
                   </p>
                   {entry.note && <p className="text-xs text-muted-foreground wrap-anywhere">{entry.note}</p>}
                   {entry.source_kind === "manual" && (
-                    <Button type="button" variant="secondary" className="mt-1 h-9 justify-self-start rounded-full px-3 text-xs"
+                    <Button type="button" variant="secondary" className="mt-1 h-11 justify-self-start rounded-full px-3.5 text-xs"
                       disabled={locked} onClick={() => setCorrecting(entry)}>Koreksi catatan ini</Button>
                   )}
                 </li>)}

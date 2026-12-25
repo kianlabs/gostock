@@ -179,7 +179,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       {tabs.map(({ id, label }) => (
         <Button key={id} type="button" role="tab" aria-selected={tab === id}
           variant={tab === id ? "default" : "secondary"}
-          className={`h-10 shrink-0 rounded-full px-3.5 text-xs font-medium ${tab === id ? "" : "border border-border/80 bg-card text-foreground dark:border-border/50"}`}
+          className={`h-11 shrink-0 rounded-full px-4 text-xs font-medium ${tab === id ? "" : "border border-border/80 bg-card text-foreground dark:border-border/50"}`}
           disabled={navigationLocked}
           onClick={() => {
             if (tab === id) return;
@@ -304,13 +304,13 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[15px] font-semibold text-foreground wrap-anywhere">{store.name}{store.archived ? " · Arsip" : ""}</p>
                   <div className="flex gap-1.5">
-                    <Button type="button" variant={rekapStoreId === store.id ? "default" : "secondary"} className="h-9 rounded-full px-3 text-xs font-medium"
+                    <Button type="button" variant={rekapStoreId === store.id ? "default" : "secondary"} className="h-11 rounded-full px-3.5 text-xs font-medium"
                       disabled={navigationLocked}
                       onClick={() => {
                         if (rekapStoreId === store.id) return;
                         void confirmInternalSwitch(() => setRekapStoreId(store.id));
                       }}>Lihat rekap</Button>
-                    <Button type="button" variant="ghost" className="h-9 rounded-full px-3 text-xs font-medium text-muted-foreground"
+                    <Button type="button" variant="ghost" className="h-11 rounded-full px-3.5 text-xs font-medium text-muted-foreground"
                       disabled={navigationLocked}
                       onClick={() => toggleStore.send({ id: store.id, archived: !store.archived })}>
                       {store.archived ? "Aktifkan" : "Arsipkan"}

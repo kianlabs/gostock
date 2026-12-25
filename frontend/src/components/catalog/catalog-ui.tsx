@@ -21,7 +21,7 @@ export function CatalogSearch({ label, search, className }: {
   className?: string;
 }) {
   return (
-    <label className={cn("flex min-h-11 min-w-0 items-center gap-2 rounded-search border border-border/70 bg-secondary px-3.5 text-muted-foreground dark:border-transparent focus-within:border-ring focus-within:outline-2 focus-within:outline-ring", className)}>
+    <label className={cn("flex min-h-[46px] min-w-0 items-center gap-2 rounded-search border border-border/70 bg-secondary px-3.5 text-muted-foreground dark:border-transparent focus-within:border-ring focus-within:outline-2 focus-within:outline-ring", className)}>
       <Search aria-hidden="true" className="size-[1.1em] shrink-0" />
       <span className="sr-only">{label}</span>
       <input
@@ -47,7 +47,7 @@ export function CatalogAddButton({ label, onClick, link, className }: {
   return (
     <Button
       aria-label={`Tambah ${label.toLowerCase()}`}
-      className={cn("h-10 gap-1 rounded-full px-3.5 text-[13.5px] font-semibold", className)}
+      className={cn("h-11 gap-1 rounded-full px-4 text-[13.5px] font-semibold", className)}
       onClick={onClick}
       render={link && <a {...link} />}
       nativeButton={!link}
@@ -64,7 +64,7 @@ export function CatalogBackButton({ label, link }: { label: string; link?: Catal
       aria-label={label}
       variant="secondary"
       size="icon"
-      className="size-10 rounded-full border border-border/80 bg-card dark:border-border/50"
+      className="size-11 rounded-full border border-border/80 bg-card dark:border-border/50"
       render={link && <a {...link} />}
       nativeButton={!link}
       disabled={!link}
@@ -80,7 +80,7 @@ export function CatalogBatchActions({ onAddMany, onRestockMany, compact }: {
   compact?: boolean;
 }) {
   if (!onAddMany && !onRestockMany) return null;
-  const className = cn("h-10 min-w-0 gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground", compact ? "" : "justify-start");
+  const className = cn("h-11 min-w-0 gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground", compact ? "" : "justify-start");
 
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -121,7 +121,7 @@ export function CatalogState({ status }: { status: CatalogStatus }) {
         <p className="mt-0.5 text-foreground">{status.message}</p>
       </div>
       {action && (
-        <Button className="h-10 rounded-full px-4 text-xs font-semibold" onClick={action.onClick} disabled={!action.onClick}>
+        <Button className="h-11 rounded-full px-4 text-xs font-semibold" onClick={action.onClick} disabled={!action.onClick}>
           {action.label}
         </Button>
       )}

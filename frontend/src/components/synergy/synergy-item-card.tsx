@@ -99,7 +99,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
           {item.store_name} · {item.quantity} pcs
         </p>
         {item.customer_name && !hideCustomerLink && (
-          <a className="app-control mt-0.5 inline-flex min-h-9 items-center text-xs font-medium text-info underline" href={`#/pesanan/${item.order_id}`}>
+          <a className="app-control mt-0.5 inline-flex min-h-11 items-center text-xs font-medium text-info underline" href={`#/pesanan/${item.order_id}`}>
             Pesanan {item.customer_name}
           </a>
         )}

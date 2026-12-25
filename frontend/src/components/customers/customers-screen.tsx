@@ -43,7 +43,7 @@ export function CustomersScreen({ id, mode, params }: { id?: number; mode?: "new
                 <p className="text-[13px] text-muted-foreground">+{customer.phone}</p>
               </div>
             </div>
-            <Button variant="secondary" className="h-10 shrink-0 rounded-full px-3.5 text-xs font-medium" nativeButton={false}
+            <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false}
               render={<a href={`https://wa.me/${customer.phone}`} target="_blank" rel="noopener noreferrer" />}>
               <MessageCircle aria-hidden="true" className="size-3.5" /> WhatsApp
             </Button>
@@ -88,7 +88,7 @@ function CustomerList({ params }: { params?: URLSearchParams }) {
   return <AppLayout navigation={{ activeTab: "menu" }} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
     <header className="mb-4 flex items-center justify-between gap-2">
       <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Pelanggan</h1>
-      <Button className="h-10 rounded-full px-3.5 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
+      <Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pelanggan/tambah" />}>
         <Plus aria-hidden="true" className="size-4" /> Pelanggan
       </Button>
     </header>

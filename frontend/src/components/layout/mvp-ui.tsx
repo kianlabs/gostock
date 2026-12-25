@@ -15,7 +15,7 @@ export interface BackAction {
 }
 
 export function BackLink({ href, label = "Kembali" }: { href: string; label?: string }) {
-  return <Button variant="secondary" className="size-10 rounded-full border border-border/80 bg-card dark:border-border/50" size="icon" nativeButton={false} render={<a href={href} aria-label={label} />}>
+  return <Button variant="secondary" className="size-11 rounded-full border border-border/80 bg-card dark:border-border/50" size="icon" nativeButton={false} render={<a href={href} aria-label={label} />}>
     <ArrowLeft aria-hidden="true" className="size-4.5" />
   </Button>;
 }
@@ -23,7 +23,7 @@ export function BackLink({ href, label = "Kembali" }: { href: string; label?: st
 export function ScreenHeader({ title, back, action, subtitle }: { title: string; back?: string | BackAction; action?: ReactNode; subtitle?: string }) {
   return <header className="mb-4 flex items-center gap-3">
     {typeof back === "string" ? <BackLink href={back} /> : back && (
-      <Button type="button" variant="secondary" className="size-10 rounded-full border border-border/80 bg-card dark:border-border/50" size="icon"
+      <Button type="button" variant="secondary" className="size-11 rounded-full border border-border/80 bg-card dark:border-border/50" size="icon"
         aria-label={back.label ?? "Kembali"} disabled={back.disabled} onClick={back.onClick}>
         <ArrowLeft aria-hidden="true" className="size-4.5" />
       </Button>

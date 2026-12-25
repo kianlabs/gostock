@@ -166,7 +166,7 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
   return <AppLayout navigation={{ activeTab: "orders" }} mainClassName="pt-[max(24px,env(safe-area-inset-top,0px))]">
     <header className="mb-4 flex items-center justify-between gap-2">
       <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.025em]">Pesanan</h1>
-      <Button className="h-10 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pesanan/catat" />}>
+      <Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" nativeButton={false} render={<a href="#/pesanan/catat" />}>
         <Plus aria-hidden="true" className="size-4" /> Catat
       </Button>
     </header>
@@ -200,9 +200,9 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
     <div className="my-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Status pesanan">
       {[["", "Tanpa batal"], ["keep", "Keep"], ["prepared", "Siap"], ["completed", "Selesai"], ["overdue", "Lewat Keep"], ["cancelled", "Batal"]].map(([value, label]) =>
         <Button key={value} variant="secondary" aria-pressed={status === value && !payment}
-          className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
           onClick={() => { setStatus(value); setPayment(""); updateHash({ status: value, payment: "" }); }}>{label}</Button>)}
-      <Button variant="secondary" className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50" onClick={() => setFilter(true)}>
+      <Button variant="secondary" className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50" onClick={() => setFilter(true)}>
         Filter <ChevronDown aria-hidden="true" className="size-3.5" />
       </Button>
     </div>

@@ -186,7 +186,7 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
               onClick={() => { setTarget(order.id); mutation.send(`/api/orders/${order.id}/actions`, { action: "prepare", expected_revision: order.revision }); }}>
               {mutation.busy && target === order.id ? "Menyimpan…" : ready > 0 ? "Tandai semua siap" : "Tandai siap"}
             </Button> : <p className="flex min-h-10 items-center text-xs font-medium text-ready">Stok sendiri siap</p>}
-            <Button variant="ghost" className="h-10 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground" nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
+            <Button variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground" nativeButton={false} render={<a href={`#/pesanan/${order.id}`} />}>Lihat pesanan</Button>
           </div>
       </li>;
     })}
@@ -196,12 +196,12 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
     <ScreenHeader title="Siapkan barang" subtitle="Dipisah antara stok gudang sendiri dan toko Sinergi" back="#/beranda" />
     <div role="tablist" aria-label="Sumber barang disiapkan" className="mb-4 grid grid-cols-2 gap-1 rounded-[12px] border border-border/80 bg-secondary/70 p-1 dark:border-border/50">
       <button type="button" role="tab" aria-selected={source === "own"} disabled={synergyLocked}
-        className={`app-control h-10 rounded-[9px] px-2 text-[13.5px] font-semibold transition-colors disabled:opacity-50 ${source === "own" ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        className={`app-control h-11 rounded-[9px] px-2 text-[13.5px] font-semibold transition-colors disabled:opacity-50 ${source === "own" ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"}`}
         onClick={() => { setSource("own"); updateHash({ source: "own" }); }}>
         Stok sendiri{ownAll.length > 0 ? ` (${ownAll.length})` : ""}
       </button>
       <button type="button" role="tab" aria-selected={source === "synergy"} disabled={synergyLocked}
-        className={`app-control h-10 rounded-[9px] px-2 text-[13.5px] font-semibold transition-colors disabled:opacity-50 ${source === "synergy" ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        className={`app-control h-11 rounded-[9px] px-2 text-[13.5px] font-semibold transition-colors disabled:opacity-50 ${source === "synergy" ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"}`}
         onClick={() => { setSource("synergy"); updateHash({ source: "synergy" }); }}>
         Toko Sinergi{synergyTotal > 0 ? ` (${synergyTotal})` : ""}
       </button>
@@ -217,10 +217,10 @@ export function PreparationScreen({ params }: { params?: URLSearchParams }) {
       <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Cara penerimaan">
         {([["", "Semua"], ["btc", "Ambil BTC"], ["courier", "Ekspedisi"], ["direct", "Diantar"]] as const).map(([value, label]) =>
           <Button key={value}
-            className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
             variant="secondary" aria-pressed={channel === value} onClick={() => { setChannel(value); updateHash({ channel: value }); }}>{label}</Button>)}
         <Button
-          className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
           variant="secondary" aria-pressed={hidePrepared} onClick={() => { const next = !hidePrepared; setHidePrepared(next); updateHash({ pending: next }); }}>Belum siap saja</Button>
       </div>
       {ownAll.length > 0 && <div className={`my-3.5 px-4 py-3 text-xs tabular-nums ${panelClass}`}>

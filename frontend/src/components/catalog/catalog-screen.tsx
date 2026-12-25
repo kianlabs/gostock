@@ -94,7 +94,7 @@ export function CatalogScreen({
               type="button"
               variant="secondary"
               aria-pressed={filter === id}
-              className="h-10 shrink-0 rounded-full border border-border/80 bg-card px-3.5 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+              className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
               onClick={() => onFilterChange(id)}
             >
               {label}

@@ -37,7 +37,7 @@ export function PaymentAccountsScreen() {
   return <AppLayout footer={null} enterFrom="right">
     <ScreenHeader title="Rekening pembayaran" back="#/menu"
       subtitle="Kas dan rekening penerima, tanpa nomor rekening"
-      action={<Button className="h-10 rounded-full px-3.5 text-[13.5px] font-semibold" onClick={() => setAdding(true)}>
+      action={<Button className="h-11 rounded-full px-4 text-[13.5px] font-semibold" onClick={() => setAdding(true)}>
         <Plus aria-hidden="true" className="size-4" /> Tambah
       </Button>} />
     <p className="mb-4 px-1 text-[13px] text-muted-foreground">
@@ -63,9 +63,9 @@ export function PaymentAccountsScreen() {
               </div>
               {account.kind !== "unknown" && (
                 <div className="flex gap-1.5">
-                  <Button type="button" variant="secondary" className="h-9 rounded-full px-3 text-xs font-medium" disabled={toggle.locked} onClick={() => setEditing(account)}>Edit</Button>
+                  <Button type="button" variant="secondary" className="h-11 rounded-full px-3.5 text-xs font-medium" disabled={toggle.locked} onClick={() => setEditing(account)}>Edit</Button>
                   {!account.is_system && (
-                    <Button type="button" variant="secondary" className="h-9 rounded-full px-3 text-xs font-medium"
+                    <Button type="button" variant="secondary" className="h-11 rounded-full px-3.5 text-xs font-medium"
                       disabled={toggle.locked} onClick={() => toggle.send({ id: account.id, active: !account.active })}>
                       {account.active ? "Nonaktifkan" : "Aktifkan"}
                     </Button>

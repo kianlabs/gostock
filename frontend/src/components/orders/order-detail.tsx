@@ -110,7 +110,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold tabular-nums">{formatRupiah(item.quantity * item.unit_price)}</span>
             {active && (
-              <Button type="button" variant="secondary" className="h-9 min-h-9 rounded-full px-3 text-xs"
+              <Button type="button" variant="secondary" className="h-11 rounded-full px-3.5 text-xs"
                 aria-label={`Kurangi ${orderItemName(item)} ukuran ${item.size}`}
                 onClick={() => setReducing(item)}>
                 Kurangi
@@ -138,7 +138,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
             <span className="block text-[13px] text-muted-foreground">+{order.customer_phone}</span>
           </span>
         </a>
-        <Button variant="secondary" className="h-10 shrink-0 rounded-full px-3.5 text-xs font-medium" nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
+        <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
           <MessageCircle aria-hidden="true" className="size-3.5" /> Chat WA
         </Button>
       </div>
@@ -204,7 +204,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <section>
       <SectionLabel
         action={editable ? (
-          <Button variant="ghost" className="h-9 rounded-full px-2.5 text-xs font-medium" nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}>
+          <Button variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" nativeButton={false} render={<a href={`#/pesanan/${order.id}/tambah`} />}>
             <Plus aria-hidden="true" className="size-3.5" /> Tambah
           </Button>
         ) : undefined}
@@ -249,7 +249,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <section>
       <SectionLabel
         action={editable ? (
-          <Button variant="ghost" className="h-9 rounded-full px-2.5 text-xs font-medium" nativeButton={false}
+          <Button variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" nativeButton={false}
             render={<a href={`#/sinergi?pesanan=${order.id}`} />}>
             <Plus aria-hidden="true" className="size-3.5" /> Tambah
           </Button>
@@ -278,7 +278,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     <section>
       <SectionLabel
         action={editable ? (
-          <Button type="button" variant="ghost" className="h-9 rounded-full px-2.5 text-xs font-medium" onClick={() => choose("edit_info")}>
+          <Button type="button" variant="ghost" className="h-11 rounded-full px-3 text-xs font-medium" onClick={() => choose("edit_info")}>
             <Pencil aria-hidden="true" className="size-3.5" /> Edit info
           </Button>
         ) : undefined}

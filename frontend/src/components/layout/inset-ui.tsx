@@ -109,7 +109,7 @@ export function SegmentedControl<T extends string>({
             disabled={disabled}
             onClick={() => onChange(option.id)}
             className={cn(
-              "app-control min-h-[40px] rounded-[9px] px-2.5 text-sm font-medium transition-colors",
+              "app-control min-h-11 rounded-[9px] px-2.5 text-sm font-medium transition-colors",
               active
                 ? "bg-card font-semibold text-foreground"
                 : "text-muted-foreground hover:text-foreground",
