@@ -41,13 +41,13 @@ export function CustomersScreen({ id, mode, params }: { id?: number; mode?: "new
               </span>
               <div className="min-w-0">
                 <h2 className="truncate text-[17px] font-semibold text-foreground">{customer.name}</h2>
-                <p className="text-[13px] text-muted-foreground">+{customer.phone}</p>
+                <p className="text-[13px] text-muted-foreground">{customer.phone ? `+${customer.phone}` : "Tanpa nomor WhatsApp"}</p>
               </div>
             </div>
-            <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false}
+            {customer.phone && <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false}
               render={<a href={`https://wa.me/${customer.phone}`} target="_blank" rel="noopener noreferrer" />}>
               <MessageCircle aria-hidden="true" className="size-3.5" /> WhatsApp
-            </Button>
+            </Button>}
           </div>
         </InsetGroup>
         {(customer.address || customer.notes) && <InsetGroup>
@@ -104,7 +104,7 @@ function CustomerList({ params }: { params?: URLSearchParams }) {
                   {customer.overdue ? <StatusDot tone="destructive">Keep jatuh tempo</StatusDot> :
                     customer.active_count > 0 && <StatusDot tone="keep">{customer.active_count} keep aktif</StatusDot>}
                 </span>
-                <span className="tabular-nums wrap-anywhere">+{customer.phone} · {customer.order_count} pesanan</span>
+                <span className="tabular-nums wrap-anywhere">{customer.phone ? `+${customer.phone}` : "Tanpa nomor WA"} · {customer.order_count} pesanan</span>
                 {customer.last_order_id > 0 && <span className="text-xs tabular-nums">Terakhir · {orderNumber(customer.last_order_id)} · {orderDate.format(customer.last_order_at * 1000)} WIB</span>}
               </span>
               <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />

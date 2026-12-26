@@ -511,3 +511,80 @@ func TestMigrationV16ToV17PreservesFinanceEntriesAndCorrections(t *testing.T) {
 		t.Fatal("correction_of ke ID fiktif seharusnya ditolak FK constraint")
 	}
 }
+
+func TestMigrationV17ToV18OptionalCustomerPhonePreservesOrdersAndIDs(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 17; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 17"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulasikan pelanggan existing ber-ID non-berurutan dan pesanan yang mereferensikannya.
+	if _, err := db.Exec(`
+		INSERT INTO customers(id,name,phone,address,notes) VALUES
+			(10,'Bu Sari','6281234567890','Jl. Mawar','Langganan'),
+			(25,'Pak Budi','6281299998888','Jl. Melati','');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at) VALUES
+			(101,10,'Bu Sari','6281234567890','Mama','btc',0,'keep','unpaid','cash',70000,2000,2000,1000,2000,1000),
+			(102,25,'Pak Budi','6281299998888','Kyan','direct',0,'completed','paid','cash',85000,2000,2000,1000,2000,1500);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrasi v17 ke v18 gagal: %v", err)
+	}
+	var version, fkOn int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; mau %d", version, err, len(Migrations))
+	}
+	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fkOn); err != nil || fkOn != 1 {
+		t.Fatalf("PRAGMA foreign_keys tidak dipulihkan: %d, %v", fkOn, err)
+	}
+	fkRows, err := db.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fkRows.Close()
+	if fkRows.Next() {
+		t.Fatal("PRAGMA foreign_key_check menemukan pelanggaran setelah migrasi 018")
+	}
+	var integrity string
+	if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("PRAGMA integrity_check = %q, %v", integrity, err)
+	}
+	// Pastikan ID, data pelanggan, dan relasi pesanan existing tetap utuh.
+	var name10, phone10, addr10, notes10 string
+	if err := db.QueryRow("SELECT name,phone,address,notes FROM customers WHERE id=10").Scan(&name10, &phone10, &addr10, &notes10); err != nil {
+		t.Fatal(err)
+	}
+	if name10 != "Bu Sari" || phone10 != "6281234567890" || addr10 != "Jl. Mawar" || notes10 != "Langganan" {
+		t.Fatalf("pelanggan 10 berubah: %q %q %q %q", name10, phone10, addr10, notes10)
+	}
+	var orderCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM orders WHERE customer_id IN (10,25)").Scan(&orderCount); err != nil || orderCount != 2 {
+		t.Fatalf("relasi pesanan hilang: %d, %v", orderCount, err)
+	}
+	// Beberapa pelanggan tanpa nomor harus diizinkan; duplikasi nomor terisi tetap ditolak.
+	if _, err := db.Exec(`INSERT INTO customers(name,phone) VALUES ('Tanpa WA 1',''), ('Tanpa WA 2','')`); err != nil {
+		t.Fatalf("insert beberapa pelanggan tanpa nomor gagal: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO customers(name,phone) VALUES ('Duplikat','6281234567890')`); err == nil {
+		t.Fatal("duplikasi nomor WA terisi seharusnya ditolak partial unique index")
+	}
+	// Relasi FK orders -> customers tetap ditegakkan.
+	if _, err := db.Exec(`INSERT INTO orders(customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at)
+		VALUES (9999,'Fiktif','','Mama','btc',0,'keep','unpaid','cash',70000,2000,2000,1000,2000,1000)`); err == nil {
+		t.Fatal("orders.customer_id fiktif seharusnya ditolak FK constraint")
+	}
+}

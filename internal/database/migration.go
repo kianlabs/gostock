@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"fmt"
@@ -57,6 +58,9 @@ var dailyReportSchema string
 //go:embed migrations/017_finance_manual_cash_in.sql
 var financeManualCashInSchema string
 
+//go:embed migrations/018_customer_optional_phone.sql
+var customerOptionalPhoneSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -75,36 +79,82 @@ var Migrations = [...]string{
 	refundOnlyClosureSchema,
 	dailyReportSchema,
 	financeManualCashInSchema,
+	customerOptionalPhoneSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.
-func Migrate(db *sql.DB) error {
-	tx, err := db.Begin()
+// Mengikuti prosedur rebuild tabel SQLite: foreign_keys dimatikan sementara di
+// luar transaksi pada koneksi yang sama, diperiksa dengan PRAGMA foreign_key_check
+// sebelum commit, lalu dipulihkan kembali.
+func Migrate(db *sql.DB) (retErr error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer conn.Close()
+
+	var version int
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("failed to read schema version: %w", err)
+	}
+	if version < 0 || version > len(Migrations) {
+		return fmt.Errorf("unsupported schema version: %d", version)
+	}
+	if version == len(Migrations) {
+		return nil
+	}
+
+	var fkEnabled int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fkEnabled); err != nil {
+		return fmt.Errorf("failed to read foreign_keys pragma: %w", err)
+	}
+	if fkEnabled != 0 {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return fmt.Errorf("failed to disable foreign_keys for migration: %w", err)
+		}
+		defer func() {
+			if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil && retErr == nil {
+				retErr = fmt.Errorf("failed to restore foreign_keys after migration: %w", err)
+			}
+		}()
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin migration: %w", err)
 	}
 	defer tx.Rollback()
 
-	var version int
-	err = tx.QueryRow("PRAGMA user_version").Scan(&version)
-	if err != nil {
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("failed to read schema version: %w", err)
 	}
-
 	if version < 0 || version > len(Migrations) {
 		return fmt.Errorf("unsupported schema version: %d", version)
 	}
 	for i := version; i < len(Migrations); i++ {
-		if _, err := tx.Exec(Migrations[i]); err != nil {
+		if _, err := tx.ExecContext(ctx, Migrations[i]); err != nil {
 			return fmt.Errorf("failed to apply migration %d: %w", i+1, err)
 		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
 			return fmt.Errorf("failed to update schema version: %w", err)
 		}
 	}
-
-	err = tx.Commit()
+	fkRows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
+		return fmt.Errorf("failed to verify foreign keys after migration: %w", err)
+	}
+	hasFKError := fkRows.Next()
+	fkRowErr := fkRows.Err()
+	fkRows.Close()
+	if fkRowErr != nil {
+		return fmt.Errorf("failed to scan foreign_key_check: %w", fkRowErr)
+	}
+	if hasFKError {
+		return fmt.Errorf("migration violated foreign key constraints")
+	}
+
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit migration: %w", err)
 	}
 	return nil

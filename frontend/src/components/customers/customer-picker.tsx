@@ -20,7 +20,10 @@ export function CustomerPicker({ value, onChange }: { value?: Customer; onChange
   const select = (customer: Customer) => { onChange(customer); setSearch(""); setCreate(false); };
   return <div className="grid gap-2">
     {value ? <div className="flex items-center justify-between gap-2 rounded-search bg-secondary p-3">
-      <div><p className="font-semibold">{value.name}</p><p className="text-sm text-muted-foreground">+{value.phone}</p></div>
+      <div>
+        <p className="font-semibold">{value.name}</p>
+        <p className="text-sm text-muted-foreground">{value.phone ? `+${value.phone}` : "Tanpa nomor WhatsApp"}</p>
+      </div>
       <Button type="button" variant="ghost" className={actionClass} onClick={() => onChange()}>Ganti</Button>
     </div> : <>
       <Field label="Cari pelanggan"><input className={fieldClass} type="search" maxLength={120} placeholder="Nama atau nomor WhatsApp" value={search}
@@ -36,7 +39,9 @@ export function CustomerPicker({ value, onChange }: { value?: Customer; onChange
       {term.length >= 2 && result.isPending && <p role="status" className="text-sm text-muted-foreground">Mencari pelanggan…</p>}
       {result.data && (customers.length ? <ul aria-label="Hasil pencarian pelanggan" className="max-h-48 overflow-y-auto rounded-search bg-card">
         {customers.map((customer) => <li key={customer.id}>
-          <Button type="button" variant="ghost" className="min-h-11 w-full justify-start whitespace-normal text-left" onClick={() => select(customer)}>{customer.name} · +{customer.phone}</Button>
+          <Button type="button" variant="ghost" className="min-h-11 w-full justify-start whitespace-normal text-left" onClick={() => select(customer)}>
+            {customer.phone ? `${customer.name} · +${customer.phone}` : customer.name}
+          </Button>
         </li>)}
         {result.hasNextPage && !result.isFetchNextPageError && <li>
           <Button type="button" variant="ghost" className="min-h-11 w-full" disabled={result.isFetching}
