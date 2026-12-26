@@ -54,6 +54,9 @@ var refundOnlyClosureSchema string
 //go:embed migrations/016_daily_report.sql
 var dailyReportSchema string
 
+//go:embed migrations/017_finance_manual_cash_in.sql
+var financeManualCashInSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -71,6 +74,7 @@ var Migrations = [...]string{
 	operationFinalitySchema,
 	refundOnlyClosureSchema,
 	dailyReportSchema,
+	financeManualCashInSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

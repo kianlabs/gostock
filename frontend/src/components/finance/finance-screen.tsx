@@ -20,7 +20,11 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 
-const manualCategories: { id: string; label: string }[] = [
+const manualIncomeCategories: { id: string; label: string }[] = [
+  { id: "mama_order_payment", label: "Pembayaran pesanan Mamah" },
+];
+
+const manualExpenseCategories: { id: string; label: string }[] = [
   { id: "salary", label: "Ambil gaji" },
   { id: "opp_plastic", label: "Plastik OPP" },
   { id: "tape", label: "Lakban" },
@@ -61,25 +65,29 @@ export function FinanceScreen() {
     queryFn: ({ signal }) => fetchPaymentAccounts(false, signal),
   });
 
-  const [manualCategory, setManualCategory] = useState("salary");
+  const [manualDirection, setManualDirection] = useState<"in" | "out">("in");
+  const [manualCategory, setManualCategory] = useState("mama_order_payment");
   const [manualAmount, setManualAmount] = useState("");
   const [manualAccount, setManualAccount] = useState(1);
   const [manualDate, setManualDate] = useState(todayWib());
   const [manualNote, setManualNote] = useState("");
+  const activeManualCategories = manualDirection === "in" ? manualIncomeCategories : manualExpenseCategories;
   const addManual = useUncertainMutation({
     mutationFn: ({ payload, key }: {
       payload: { category: string; amount: number; account_id: number; occurred_at: number; note: string };
       key: string;
     }) => createManualFinance(payload, key),
-    persist: () => ({
+    persist: ({ payload }) => ({
       scope: "finance:manual",
-      kindLabel: "Catatan pengeluaran kas",
+      kindLabel: payload.category === "mama_order_payment" ? "Catatan uang masuk kas" : "Catatan pengeluaran kas",
     }),
     invalidate: [financeKey, dailyReportKey],
-    onSuccess: () => {
+    onSuccess: (_data, payload) => {
       setManualAmount("");
       setManualNote("");
-      emitToast({ title: "Pengeluaran manual tercatat" });
+      emitToast({
+        title: payload.category === "mama_order_payment" ? "Uang masuk tercatat" : "Pengeluaran manual tercatat",
+      });
     },
     onRecoveredCommit: () => {
       setManualAmount("");
@@ -219,20 +227,34 @@ export function FinanceScreen() {
           </InsetGroup>
 
           <section>
-            <SectionLabel>Catat pengeluaran manual</SectionLabel>
+            <SectionLabel>Catat kas manual</SectionLabel>
             <div className={`grid gap-3 ${panelClass}`}>
+              <SegmentedControl
+                label="Jenis catatan manual"
+                value={manualDirection}
+                disabled={locked}
+                options={[
+                  { id: "in", label: "Uang masuk" },
+                  { id: "out", label: "Uang keluar" },
+                ]}
+                onChange={(next) => {
+                  setManualDirection(next);
+                  setManualCategory(next === "in" ? "mama_order_payment" : "salary");
+                }}
+              />
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Kategori">
                   <select className={fieldClass} disabled={locked} value={manualCategory}
                     onChange={(event) => setManualCategory(event.currentTarget.value)}>
-                    {manualCategories.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                    {activeManualCategories.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                   </select>
                 </Field>
                 <Field label="Nominal (Rp)">
                   <input className={fieldClass} disabled={locked} inputMode="numeric" value={manualAmount}
+                    onFocus={(event) => event.currentTarget.select()}
                     onChange={(event) => setManualAmount(event.currentTarget.value)} />
                 </Field>
-                <Field label="Sumber dana">
+                <Field label={manualDirection === "in" ? "Rekening / tunai" : "Sumber dana"}>
                   <select className={fieldClass} disabled={locked} value={manualAccount}
                     onChange={(event) => setManualAccount(Number(event.currentTarget.value))}>
                     {(accounts.data?.accounts ?? []).filter((account) => account.active).map((account) => (
@@ -247,8 +269,14 @@ export function FinanceScreen() {
               </div>
               <Field label="Catatan">
                 <input className={fieldClass} disabled={locked} maxLength={300} value={manualNote}
+                  placeholder={manualDirection === "in" ? "Contoh: Pembayaran WA Mamah" : ""}
                   onChange={(event) => setManualNote(event.currentTarget.value)} />
               </Field>
+              {manualDirection === "in" && (
+                <p className="text-xs text-muted-foreground">
+                  Masuk ke total kas &amp; Rekap Harian sesuai tanggal WIB tanpa mengubah stok, pesanan, atau settlement.
+                </p>
+              )}
               <Button type="button" className="h-11 rounded-full px-4 font-semibold"
                 disabled={parseRupiahAmount(manualAmount) === undefined || !manualAccount || !manualDate || locked}
                 onClick={() => addManual.send({
@@ -259,7 +287,7 @@ export function FinanceScreen() {
                   occurred_at: Math.floor(new Date(`${manualDate}T12:00:00+07:00`).getTime() / 1000),
                   note: manualNote.trim(),
                 })}>
-                Catat pengeluaran
+                {manualDirection === "in" ? "Catat uang masuk" : "Catat pengeluaran"}
               </Button>
             </div>
           </section>
