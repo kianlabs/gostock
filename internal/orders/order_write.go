@@ -13,6 +13,7 @@ import (
 	"github.com/kianlabs/gostock/internal/httpapi"
 	"github.com/kianlabs/gostock/internal/inventory"
 	"github.com/kianlabs/gostock/internal/notifications"
+	"github.com/kianlabs/gostock/internal/reportlog"
 )
 
 func (r *Repository) Create(ctx context.Context, input OrderInput, op database.Operation, now time.Time) (OrderReceipt, error) {
@@ -43,6 +44,11 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 		}
 		if err != nil {
 			return fmt.Errorf("insert order: %w", err)
+		}
+		// Rekap Harian: tangkap eligibility sebelum barang dan pembayaran dicatat.
+		reportTracker, err := reportlog.Begin(ctx, tx, receipt.ID)
+		if err != nil {
+			return fmt.Errorf("report log begin: %w", err)
 		}
 		var amount int64
 		if len(input.Items) > 0 {
@@ -99,6 +105,9 @@ func (r *Repository) Create(ctx context.Context, input OrderInput, op database.O
 				receipt.ID, "paid", detail, now.Unix()); err != nil {
 				return err
 			}
+		}
+		if err := reportTracker.Commit(ctx, tx); err != nil {
+			return fmt.Errorf("report log commit: %w", err)
 		}
 		// Pesanan yang langsung lunas cukup notifikasi pesanan masuk;
 		// peristiwa pembayaran hanya untuk pelunasan pesanan lama.
@@ -256,6 +265,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if activeItems == 0 {
 				return orderConflict("Pesanan tidak memiliki barang aktif. Selesaikan refund atau pembatalan.")
 			}
+		}
+		reportTracker, err := reportlog.Begin(ctx, tx, id)
+		if err != nil {
+			return fmt.Errorf("report log begin: %w", err)
 		}
 		eventDetail := ""
 		var notification *notifications.Event
@@ -665,6 +678,9 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		if _, err := tx.ExecContext(ctx, "INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(?,?,?,?)",
 			id, action.Action, eventDetail, now.Unix()); err != nil {
 			return err
+		}
+		if err := reportTracker.Commit(ctx, tx); err != nil {
+			return fmt.Errorf("report log commit: %w", err)
 		}
 		if notification != nil {
 			notification.OrderID = int64(id)

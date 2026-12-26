@@ -1,6 +1,6 @@
 import {
-  ChevronRight, ClipboardList, Handshake, KeyRound, Landmark, LockKeyhole,
-  LogOut, MessageCircle, Moon, Sun, Users, Wallet,
+  ChevronRight, ClipboardList, FileText, Handshake, KeyRound, Landmark, LockKeyhole,
+  LogOut, MessageCircle, Moon, Phone, Sun, Users, Wallet,
 } from "lucide-react";
 import { useContext, useRef, useState } from "react";
 import { AuthError, endAdminSession } from "@/api/auth";
@@ -15,6 +15,7 @@ import { confirmDiscardDraft } from "@/lib/use-draft-guard";
 import { cn } from "@/lib/utils";
 
 const operationalLinks = [
+  { label: "Rekap Harian", detail: "Totalan penjualan & kas ke WA", href: "#/rekap", icon: FileText },
   { label: "Sinergi Toko", detail: "Ambil, retur, setoran & toko", href: "#/sinergi", icon: Handshake },
   { label: "Siapkan Barang", detail: "Stok sendiri & ambil Sinergi", href: "#/siapkan", icon: ClipboardList },
   { label: "Buku Kas", detail: "Pemasukan, pengeluaran & selisih", href: "#/kas", icon: Wallet },
@@ -84,6 +85,17 @@ export function MenuScreen() {
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] font-medium text-foreground">Rekening pembayaran</span>
                 <span className="block text-[13px] text-muted-foreground">Kas tunai &amp; rekening transfer</span>
+              </span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            </a>
+            <a
+              href="#/rekap?atur=wa"
+              className="app-control flex min-h-[56px] items-center gap-3.5 px-4 py-3 text-left"
+            >
+              <Phone aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-medium text-foreground">Nomor WhatsApp Mamah</span>
+                <span className="block text-[13px] text-muted-foreground">Tujuan kirim Rekap Harian</span>
               </span>
               <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             </a>

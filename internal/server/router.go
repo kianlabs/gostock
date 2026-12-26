@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kianlabs/gostock/internal/auth"
 	"github.com/kianlabs/gostock/internal/customers"
+	"github.com/kianlabs/gostock/internal/dailyreport"
 	"github.com/kianlabs/gostock/internal/dashboard"
 	"github.com/kianlabs/gostock/internal/finance"
 	"github.com/kianlabs/gostock/internal/inventory"
@@ -93,6 +94,7 @@ func buildRouter(db *sql.DB, auth *auth.Admin, frontend []string, notifier *noti
 	payments.Register(router, db)
 	synergy.Register(router, db)
 	finance.Register(router, db)
+	dailyreport.Register(router, db)
 	registerOperationRoutes(router, db)
 	notificationService.Register(router)
 	// Service worker frontend disajikan dari akar agar cakupannya "/".

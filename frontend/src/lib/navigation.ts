@@ -9,6 +9,7 @@ export function activeTabFromHash(hash: string): NavigationTab {
     hash.startsWith("#/sinergi") ||
     hash.startsWith("#/siapkan") ||
     hash.startsWith("#/kas") ||
+    hash.startsWith("#/rekap") ||
     hash.startsWith("#/rekening") ||
     hash.startsWith("#/bagikan")
   ) {

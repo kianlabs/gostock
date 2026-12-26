@@ -17,6 +17,7 @@ const QuickOrder = lazy(() => import("@/components/orders/quick-order").then((m)
 const PaymentAccountsScreen = lazy(() => import("@/components/payments/payment-accounts-screen").then((m) => ({ default: m.PaymentAccountsScreen })));
 const SynergyScreen = lazy(() => import("@/components/synergy/synergy-screen").then((m) => ({ default: m.SynergyScreen })));
 const FinanceScreen = lazy(() => import("@/components/finance/finance-screen").then((m) => ({ default: m.FinanceScreen })));
+const DailyReportScreen = lazy(() => import("@/components/daily-report/daily-report-screen").then((m) => ({ default: m.DailyReportScreen })));
 const WhatsAppShareScreen = lazy(() => import("@/components/share/whatsapp-share-screen").then((m) => ({ default: m.WhatsAppShareScreen })));
 const MenuScreen = lazy(() => import("@/components/menu/menu-screen").then((m) => ({ default: m.MenuScreen })));
 
@@ -166,6 +167,7 @@ export default function WorkspaceApp() {
     case "rekening": screen = <PaymentAccountsScreen />; break;
     case "sinergi": screen = <SynergyScreen params={params} />; break;
     case "kas": screen = <FinanceScreen />; break;
+    case "rekap": screen = <DailyReportScreen params={params} />; break;
     case "bagikan": screen = <WhatsAppShareScreen />; break;
     case "menu": screen = <MenuScreen />; break;
     default: screen = <DashboardScreen admin={<HeaderActions />} />; break;
