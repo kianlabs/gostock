@@ -2,6 +2,7 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { dashboardKey } from "@/api/dashboard";
 import { saveMotifVariant, updateMotif } from "@/api/motifs";
 import { isInventoryConflict } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
@@ -38,6 +39,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
     },
   });
 
@@ -155,7 +157,10 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     },
     onSuccess: async () => {
       releaseDraft();
-      await queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: productsQueryKey }),
+        queryClient.invalidateQueries({ queryKey: dashboardKey }),
+      ]);
       onSaved("Ukuran berhasil disimpan.");
     },
   });

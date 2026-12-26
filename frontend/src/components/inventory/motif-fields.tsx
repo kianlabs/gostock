@@ -89,6 +89,7 @@ export function PhysicalInput({ label, value, onChange, invalid, stepper = false
       aria-label={`Kurangi ${label}`} disabled={!number} onClick={() => onChange(String((number ?? 0) - 1))}><Minus /></Button>}
     <input aria-label={label} aria-invalid={invalid || undefined} inputMode="numeric" value={value}
       placeholder="—" className={cn(motifInputClass, (stepper || compact) && "max-w-14 border-border bg-background px-1 text-center tabular-nums")}
+      onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => onChange(event.target.value)} />
     {stepper && <Button type="button" size="icon" className="size-11 rounded-full" disabled={number === 2_000_000_000}
       aria-label={`Tambah ${label}`} onClick={() => onChange(String((number ?? 0) + 1))}><Plus /></Button>}

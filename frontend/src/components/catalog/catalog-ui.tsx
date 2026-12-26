@@ -28,11 +28,12 @@ export function CatalogSearch({ label, search, className }: {
         type="search"
         name="catalog-search"
         autoComplete="off"
+        enterKeyHint="search"
         placeholder={`${label}…`}
         value={search?.value ?? ""}
         onChange={(event) => search?.onChange(event.currentTarget.value)}
         disabled={!search || search.disabled}
-        className="min-w-0 flex-1 self-stretch text-[15px] text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className="min-w-0 flex-1 self-stretch text-base text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
       />
     </label>
   );

@@ -46,7 +46,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
   const summary = useQuery({
     queryKey: dashboardKey,
     queryFn: ({ signal }) => fetchDashboardSummary(signal),
-    refetchOnMount: "always",
+    staleTime: 10_000,
     refetchInterval: 60_000,
   });
   const data = summary.data;

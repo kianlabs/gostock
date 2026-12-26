@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { apiRequest, InventoryRequestError, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
+import { dashboardKey } from "@/api/dashboard";
 import { productsQueryKey } from "@/api/products";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,10 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
     networkMode: "always",
     mutationFn: () => apiRequest(path, { method: "DELETE" }, 15_000),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: productsQueryKey });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: productsQueryKey }),
+        client.invalidateQueries({ queryKey: dashboardKey }),
+      ]);
       onArchived();
     },
     onError: async (error) => {

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { dailyReportKey } from "@/api/daily-report";
 import { isInventoryConflict } from "@/api/inventory";
 import {
   createSettlement, fetchSettlementPreview, fetchSettlements, partnerStoresKey, synergyKey,
@@ -57,7 +58,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       scope: "synergy:settlement",
       kindLabel: "Settlement toko Sinergi",
     }),
-    invalidate: [synergyKey, partnerStoresKey, ["finance"]],
+    invalidate: [synergyKey, partnerStoresKey, dailyReportKey, ["finance"]],
     onSuccess: (settlement) => {
       setRows(undefined);
       setNote("");

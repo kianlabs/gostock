@@ -40,6 +40,7 @@ function App() {
   const catalog = useQuery({
     queryKey: productsQueryKey,
     queryFn: ({ signal }) => fetchProducts(signal),
+    staleTime: 30_000,
   });
 
   const modelRoute = { kind: "models", modelSearch: route?.modelSearch ?? "" } as const;

@@ -2,9 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { customerKey } from "@/api/customers";
+import { dailyReportKey } from "@/api/daily-report";
 import { dashboardKey } from "@/api/dashboard";
+import { financeKey } from "@/api/finance";
 import { orderWrite, ordersKey, type OrderAction, type OrderInput } from "@/api/orders";
 import { productsQueryKey } from "@/api/products";
+import { synergyKey } from "@/api/synergy";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import {
   hasBlockingPendingMutation, markPendingActive, markPendingUncertain,
@@ -46,8 +49,8 @@ export function useOrderWrite(onSaved?: (id: number) => void, hasDraft = false,
     () => false,
   );
   function refresh() {
-    return Promise.all([ordersKey, productsQueryKey, dashboardKey, ["stock-history"], [...customerKey, "list"],
-      ...extraInvalidate]
+    return Promise.all([ordersKey, productsQueryKey, dashboardKey, financeKey, synergyKey, dailyReportKey,
+      ["stock-history"], [...customerKey, "list"], ...extraInvalidate]
       .map((queryKey) => query.invalidateQueries({ queryKey: queryKey as never })));
   }
 
