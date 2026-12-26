@@ -96,7 +96,7 @@ INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(1,'refund','Exi
 			if err := database.Migrate(db); err != nil {
 				t.Fatal(err)
 			}
-			if got := snapshot("PRAGMA user_version"); got != "15" {
+			if got := snapshot("PRAGMA user_version"); got != fmt.Sprint(len(database.Migrations)) {
 				t.Fatalf("schema=%s", got)
 			}
 			for _, q := range queries {
@@ -189,7 +189,7 @@ INSERT INTO order_events(order_id,kind,detail,created_at) VALUES (1,'created','E
 		t.Fatal(err)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 15 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(database.Migrations) {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	f := inventoryFixture{t: t, db: db, router: newRouter(db)}

@@ -18,6 +18,7 @@ import (
 	"github.com/kianlabs/gostock/internal/finance"
 	"github.com/kianlabs/gostock/internal/httpapi"
 	"github.com/kianlabs/gostock/internal/orders"
+	"github.com/kianlabs/gostock/internal/reportlog"
 )
 
 const maxAmount = int64(9_007_199_254_740_991)
@@ -512,6 +513,10 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 		if err != nil {
 			return err
 		}
+		reportTracker, err := reportlog.Begin(ctx, tx, state.OrderID)
+		if err != nil {
+			return fmt.Errorf("report log begin: %w", err)
+		}
 		detail := reason
 		switch action.Action {
 		case "set_price":
@@ -687,6 +692,9 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 		if err := syncOrder(ctx, tx, state.OrderID, now); err != nil {
 			return err
 		}
+		if err := reportTracker.Commit(ctx, tx); err != nil {
+			return fmt.Errorf("report log commit: %w", err)
+		}
 		return op.Save(ctx, tx, receipt)
 	})
 	return receipt, err
@@ -800,6 +808,7 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 			return err
 		}
 		ordersTouched := map[int]bool{}
+		reportTrackers := map[int]*reportlog.Tracker{}
 		seen := map[int]bool{}
 		for _, id := range input.ItemIDs {
 			if seen[id] {
@@ -812,6 +821,13 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 			}
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict(fmt.Sprintf("Potongan %s tidak dapat diubah pada status sekarang.", state.ItemName))
+			}
+			if reportTrackers[state.OrderID] == nil {
+				tracker, err := reportlog.Begin(ctx, tx, state.OrderID)
+				if err != nil {
+					return fmt.Errorf("report log begin: %w", err)
+				}
+				reportTrackers[state.OrderID] = tracker
 			}
 			if input.DeductionPerPcs > maxAmount/int64(state.Quantity) {
 				return httpapi.InputError(fmt.Sprintf("Potongan %s terlalu besar.", state.ItemName))
@@ -831,6 +847,9 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 		for orderID := range ordersTouched {
 			if err := syncOrder(ctx, tx, orderID, now); err != nil {
 				return err
+			}
+			if err := reportTrackers[orderID].Commit(ctx, tx); err != nil {
+				return fmt.Errorf("report log commit: %w", err)
 			}
 		}
 		return op.Save(ctx, tx, receipt)
