@@ -1,8 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { dashboardKey } from "@/api/dashboard";
-import { apiRequest, generateRequestKey, isInventoryConflict } from "@/api/inventory";
+import { apiRequest, generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import type { StockChangeReceipt } from "@/components/inventory/stock-api";
+import {
+  markPendingUndoActive, markPendingUndoUncertain, removePendingUndo, savePendingUndo,
+  type PendingUndoRecord,
+} from "@/lib/pending-undo";
 import { emitToast } from "@/lib/toast";
 import type { Motif, Product } from "@/types/product";
 
@@ -14,22 +18,67 @@ function invalidateCatalogState(queryClient: QueryClient) {
   ]);
 }
 
-export function undoCreatedProduct(product: Product, key: string) {
-  return apiRequest<void>(`/api/products/${product.id}/undo`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+// Jalankan pembatalan secara durabel: simpan payload + Idempotency-Key sebelum kirim.
+// Jika respons hilang/timeout/5xx, rekaman TETAP tersimpan di localStorage agar dapat
+// diulang dari PendingRecoveryBanner meski toast ditutup, berpindah layar, atau reload.
+export async function executePendingUndo(
+  queryClient: QueryClient,
+  record: PendingUndoRecord,
+): Promise<{ doneTitle: string; doneDetail?: string }> {
+  savePendingUndo(record);
+  markPendingUndoActive(record.id, true);
+  try {
+    await apiRequest<unknown>(record.path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": record.id },
+      body: record.body,
+    }, 15_000);
+    removePendingUndo(record.id);
+    await invalidateCatalogState(queryClient);
+    if (record.kind === "product" && window.location.hash.startsWith(`#/stok/${record.productId}`)) {
+      window.location.replace("#/stok");
+    }
+    return { doneTitle: record.doneTitle, doneDetail: record.doneDetail };
+  } catch (error) {
+    if (isUncertainMutationError(error)) {
+      markPendingUndoUncertain(
+        record.id,
+        error instanceof Error ? error.message : "Hasil pembatalan belum terkonfirmasi.",
+      );
+    } else {
+      removePendingUndo(record.id);
+      if (isInventoryConflict(error)) void invalidateCatalogState(queryClient);
+    }
+    throw error;
+  } finally {
+    markPendingUndoActive(record.id, false);
+  }
+}
+
+export function buildUndoProductRecord(product: Product, key = generateRequestKey()): PendingUndoRecord {
+  return {
+    id: key,
+    kind: "product",
+    path: `/api/products/${product.id}/undo`,
     body: JSON.stringify({
       name: product.name,
       price: product.price,
       image_url: product.image_url,
     }),
-  }, 15_000);
+    label: `Pembatalan model ${product.name}`,
+    doneTitle: "Input model dibatalkan",
+    doneDetail: product.name,
+    productId: product.id,
+    createdAt: Date.now(),
+  };
 }
 
-export function undoCreatedMotifs(productId: number, motifs: readonly Motif[], key: string) {
-  return apiRequest<void>(`/api/products/${productId}/motifs/undo`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+export function buildUndoMotifsRecord(productId: number, motifs: readonly Motif[], key = generateRequestKey()): PendingUndoRecord {
+  const count = motifs.length;
+  return {
+    id: key,
+    kind: "motifs",
+    path: `/api/products/${productId}/motifs/undo`,
     body: JSON.stringify({
       motifs: motifs.map((motif) => ({
         id: motif.id,
@@ -43,97 +92,61 @@ export function undoCreatedMotifs(productId: number, motifs: readonly Motif[], k
         })),
       })),
     }),
-  }, 15_000);
+    label: count === 1 ? "Pembatalan 1 motif baru" : `Pembatalan ${count} motif baru`,
+    doneTitle: count === 1 ? "Input motif dibatalkan" : `${count} motif dibatalkan`,
+    doneDetail: "Stok awal ikut dibersihkan.",
+    productId,
+    createdAt: Date.now(),
+  };
 }
 
-export function undoStockChanges(productId: number, receipts: readonly StockChangeReceipt[], key: string) {
-  return apiRequest<{ updated: number }>(`/api/products/${productId}/stock/undo`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+export function buildUndoStockRecord(productId: number, receipts: readonly StockChangeReceipt[], key = generateRequestKey()): PendingUndoRecord {
+  return {
+    id: key,
+    kind: "stock",
+    path: `/api/products/${productId}/stock/undo`,
     body: JSON.stringify({ changes: receipts }),
-  }, 15_000);
+    label: `Pembatalan perubahan stok (${receipts.length} ukuran)`,
+    doneTitle: "Perubahan stok dibatalkan",
+    doneDetail: "Stok dikembalikan dan tercatat di riwayat.",
+    productId,
+    createdAt: Date.now(),
+  };
 }
 
-export function emitUndoProductToast(queryClient: QueryClient, product: Product) {
-  const key = generateRequestKey();
+function emitDurableUndoToast(queryClient: QueryClient, title: string, detail: string, record: PendingUndoRecord) {
   emitToast({
-    title: `${product.name} disimpan`,
-    detail: "Salah input? Ketuk Batalkan.",
+    title,
+    detail,
     durationMs: 10_000,
     action: {
       label: "Batalkan",
       pendingLabel: "Membatalkan…",
       retryLabel: "Coba lagi",
-      run: async () => {
-        try {
-          await undoCreatedProduct(product, key);
-          await invalidateCatalogState(queryClient);
-          if (window.location.hash.startsWith(`#/stok/${product.id}`)) {
-            window.location.replace("#/stok");
-          }
-          return { doneTitle: "Input model dibatalkan", doneDetail: product.name };
-        } catch (error) {
-          if (isInventoryConflict(error)) void invalidateCatalogState(queryClient);
-          throw error;
-        }
-      },
+      run: () => executePendingUndo(queryClient, record),
     },
   });
+}
+
+export function emitUndoProductToast(queryClient: QueryClient, product: Product) {
+  const record = buildUndoProductRecord(product);
+  emitDurableUndoToast(queryClient, `${product.name} disimpan`, "Salah input? Ketuk Batalkan.", record);
 }
 
 export function emitUndoMotifsToast(queryClient: QueryClient, productId: number, motifs: readonly Motif[]) {
   if (!motifs.length) return;
-  const key = generateRequestKey();
   const count = motifs.length;
-  emitToast({
-    title: count === 1 ? "Motif disimpan" : `${count} motif disimpan`,
-    detail: "Salah input? Ketuk Batalkan.",
-    durationMs: 10_000,
-    action: {
-      label: "Batalkan",
-      pendingLabel: "Membatalkan…",
-      retryLabel: "Coba lagi",
-      run: async () => {
-        try {
-          await undoCreatedMotifs(productId, motifs, key);
-          await invalidateCatalogState(queryClient);
-          return {
-            doneTitle: count === 1 ? "Input motif dibatalkan" : `${count} motif dibatalkan`,
-            doneDetail: "Stok awal ikut dibersihkan.",
-          };
-        } catch (error) {
-          if (isInventoryConflict(error)) void invalidateCatalogState(queryClient);
-          throw error;
-        }
-      },
-    },
-  });
+  const record = buildUndoMotifsRecord(productId, motifs);
+  emitDurableUndoToast(
+    queryClient,
+    count === 1 ? "Motif disimpan" : `${count} motif disimpan`,
+    "Salah input? Ketuk Batalkan.",
+    record,
+  );
 }
 
 export function emitUndoStockToast(queryClient: QueryClient, productId: number, title: string, receipts: readonly StockChangeReceipt[]) {
   if (!receipts.length) return;
-  const key = generateRequestKey();
-  emitToast({
-    title,
-    detail: "Salah jumlah? Ketuk Batalkan.",
-    durationMs: 10_000,
-    action: {
-      label: "Batalkan",
-      pendingLabel: "Membatalkan…",
-      retryLabel: "Coba lagi",
-      run: async () => {
-        try {
-          await undoStockChanges(productId, receipts, key);
-          await invalidateCatalogState(queryClient);
-          return {
-            doneTitle: "Perubahan stok dibatalkan",
-            doneDetail: "Stok dikembalikan dan tercatat di riwayat.",
-          };
-        } catch (error) {
-          if (isInventoryConflict(error)) void invalidateCatalogState(queryClient);
-          throw error;
-        }
-      },
-    },
-  });
+  const record = buildUndoStockRecord(productId, receipts);
+  emitDurableUndoToast(queryClient, title, "Salah jumlah? Ketuk Batalkan.", record);
 }

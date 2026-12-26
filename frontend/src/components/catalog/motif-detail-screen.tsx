@@ -38,13 +38,14 @@ export interface MotifDetailScreenProps {
   onAdjustStock?: (mode: StockAdjustMode) => void;
   onRestock?: () => void;
   onManageMotif?: () => void;
+  onDeleteMistake?: () => void;
   onManageSizes?: () => void;
   notice?: string;
   orderHref?: string;
 }
 
 export function MotifDetailScreen({
-  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onRestock, onManageMotif, notice, orderHref, onManageSizes,
+  detail, status, enterFrom, backLink, backLabel = "Kembali ke galeri motif", onStockHistory, onAdjustStock, onRestock, onManageMotif, onDeleteMistake, notice, orderHref, onManageSizes,
 }: MotifDetailScreenProps) {
   const canAct = !status && !!detail;
   const actions = (
@@ -97,10 +98,11 @@ export function MotifDetailScreen({
             <div className="mt-[13px]">
               {detail.sizes.length > 0 ? <MotifSizeTable sizes={detail.sizes} /> : <CatalogState status={{ kind: "empty", message: "Belum ada ukuran.", action: onManageSizes ? { label: "Kelola ukuran", onClick: onManageSizes } : undefined }} />}
             </div>
-            {(onRestock || onAdjustStock) && <div className="mt-4 flex flex-wrap gap-2">
+            {(onRestock || onAdjustStock || onDeleteMistake) && <div className="mt-4 flex flex-wrap gap-2">
               {onRestock && <Button variant="secondary" className="h-11 rounded-full" onClick={onRestock}>Restock</Button>}
               {onAdjustStock && <Button variant="secondary" className="h-11 rounded-full" onClick={() => onAdjustStock("add")}>Tambah stok</Button>}
               {onAdjustStock && <Button variant="outline" className="h-11 rounded-full" onClick={() => onAdjustStock("reduce")}>Kurangi stok</Button>}
+              {onDeleteMistake && <Button variant="ghost" className="h-11 rounded-full text-destructive" onClick={onDeleteMistake}>Hapus salah input</Button>}
             </div>}
           </>
         ) : <CatalogState status={{ kind: "empty", message: "Detail motif tidak tersedia." }} />}

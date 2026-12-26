@@ -70,9 +70,9 @@ export function InventoryManagementSheet({ kind, name, label = name, path, varia
     </> : <div className="mt-5 grid gap-2">
       <Button className="h-11 rounded-full" onClick={onEdit}>Edit {kind}</Button>
       <Button variant="secondary" className="h-11 rounded-full" onClick={() => setAction("archive")}>Arsipkan {kind}</Button>
-      <Button variant="destructive" className="h-11 rounded-full" onClick={() => setAction("delete")}>Hapus {kind} permanen</Button>
+      <Button variant="destructive" className="h-11 rounded-full" onClick={() => setAction("delete")}>Hapus {kind} salah input</Button>
       <p className="px-1 text-xs text-muted-foreground">
-        Arsip menyembunyikan {kind} dengan riwayat pesanan. Hapus permanen hanya untuk barang salah input tanpa Keep maupun riwayat pesanan.
+        Arsip menyembunyikan {kind} dengan riwayat pesanan. Hapus salah input hanya untuk barang tanpa Keep maupun riwayat pesanan.
       </p>
     </div>}
   </InventorySheet>;

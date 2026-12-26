@@ -41,6 +41,7 @@ export interface MotifGalleryScreenProps {
   onFilterChange?: (filter: MotifFilter) => void;
   notice?: string;
   onManageModel?: () => void;
+  onDeleteModelMistake?: () => void;
   onAddMotif?: () => void;
   onFirstStock: () => void;
   onAddMany?: () => void;
@@ -49,7 +50,7 @@ export interface MotifGalleryScreenProps {
 
 export function MotifGalleryScreen({
   modelName, modelPrice, motifCount, summary, motifs = [], status, search, filter = "all", navigation, enterFrom, backLink,
-  motifLink, onFilterChange, onAddMotif, onFirstStock, onAddMany, onRestockMany, notice, onManageModel,
+  motifLink, onFilterChange, onAddMotif, onFirstStock, onAddMany, onRestockMany, notice, onManageModel, onDeleteModelMistake,
 }: MotifGalleryScreenProps) {
   const [showStockFilter, setShowStockFilter] = useState(true);
   const filterId = useId();
@@ -86,6 +87,11 @@ export function MotifGalleryScreen({
           </p>
           <Button className="mt-4 h-12 w-full rounded-full" onClick={onFirstStock}>Tambah motif</Button>
           <Button className="mt-2 h-11 w-full rounded-full" variant="secondary" onClick={onAddMany}>Tambah banyak motif</Button>
+          {onDeleteModelMistake && (
+            <Button className="mt-2 h-11 w-full rounded-full text-destructive" variant="ghost" onClick={onDeleteModelMistake}>
+              Hapus model salah input
+            </Button>
+          )}
         </section>
       ) : <>
         <div className={cn("grid grid-cols-[minmax(0,1fr)_44px] gap-2", summary ? "mt-[19px]" : "mt-4")}>
