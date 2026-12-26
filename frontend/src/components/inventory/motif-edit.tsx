@@ -10,6 +10,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { AppLayout } from "@/components/layout/app-layout";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
+import { prepareUploadPhoto } from "@/lib/photo-upload";
 import { cn } from "@/lib/utils";
 import type { Motif, Product, Variant } from "@/types/product";
 import { inventoryInteger, normalizeSize, sameSize, standardSizes } from "./motif-draft";
@@ -24,6 +25,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
   const [name, setName] = useState(motif.name);
   const [photo, setPhoto] = useState<File>();
   const [photoError, setPhotoError] = useState("");
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [variantEditor, setVariantEditor] = useState<Variant | "add">();
   const [notice, setNotice] = useState("");
   const formId = useId();
@@ -72,17 +74,20 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
     <form id={formId} onSubmit={submit} className="space-y-4" aria-busy={save.isPending}>
       <div className="grid justify-items-center gap-3 rounded-motif bg-card p-4">
         <MotifPoster file={photo} url={motif.thumbnail_url ?? (motif.image_url || undefined)} className="aspect-[2/3] w-28" />
-        <input ref={file} type="file" accept="image/jpeg,image/png" aria-label="Foto pengganti" className="hidden" disabled={save.isPending}
+        <input ref={file} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" aria-label="Foto pengganti" className="hidden" disabled={save.isPending || preparingPhoto}
           onChange={(event) => {
             const next = event.target.files?.[0];
             event.target.value = "";
             if (!next) return;
-            if (!["image/jpeg", "image/png"].includes(next.type) || next.size > 5 * 1024 * 1024 || !next.size) {
-              setPhotoError("Pilih foto JPEG atau PNG hingga 5 MiB.");
-              return;
-            }
-            setPhotoError("");
-            setPhoto(next);
+            setPreparingPhoto(true);
+            void prepareUploadPhoto(next).then((prepared) => {
+              if (!["image/jpeg", "image/png"].includes(prepared.type) || prepared.size > 5 * 1024 * 1024 || !prepared.size) {
+                setPhotoError("Pilih foto JPEG atau PNG hingga 5 MiB.");
+                return;
+              }
+              setPhotoError("");
+              setPhoto(prepared);
+            }).finally(() => setPreparingPhoto(false));
           }} />
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" className={motifActionClass} onClick={() => file.current?.click()} disabled={save.isPending}>
@@ -99,7 +104,7 @@ export function MotifEdit({ product, motif, onClose, onSaved }: {
           disabled={save.isPending} onChange={(event) => setName(event.target.value)} />
       </label>
     </form>
-    <PendingNotice pending={save.isPending} label="Menyimpan perubahan motif…" className="mt-3" />
+    <PendingNotice pending={preparingPhoto || save.isPending} label={preparingPhoto ? "Memproses foto…" : "Menyimpan perubahan motif…"} className="mt-3" />
     {save.isError && <p role="alert" className="mt-3 text-sm text-destructive">{save.error.message}</p>}
 
     <section className="mt-6" aria-labelledby={`${formId}-sizes`}>

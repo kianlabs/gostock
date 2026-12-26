@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import { isUncertainMutationError } from "@/api/inventory";
 import { reconcileNotifications, resolveNotificationPath } from "@/api/notifications";
 import { HeaderActions } from "@/components/auth/header-actions";
+import { CatalogState } from "@/components/catalog/catalog-ui";
 import { Button } from "@/components/ui/button";
 import { transitionPage } from "@/lib/motion";
 import { recordNavigation, syncNavigationStart } from "@/lib/navigation";
@@ -292,7 +293,7 @@ export default function WorkspaceApp() {
         onAnimationEnd={(event) => {
           if (entering && event.target === event.currentTarget && event.animationName === "app-login") setEntering(false);
         }}>
-        <Suspense fallback={<p role="status" className="p-6 text-sm text-muted-foreground">Memuat halaman…</p>}>
+        <Suspense fallback={<div className="mx-auto max-w-md px-4 pt-8"><CatalogState status={{ kind: "loading" }} /></div>}>
           {screen}
         </Suspense>
       </div>
