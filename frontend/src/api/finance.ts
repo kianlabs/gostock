@@ -1,6 +1,7 @@
 import { apiRequest, generateRequestKey } from "./inventory.ts";
 
 export type FinanceCategory = "customer_payment" | "customer_refund" | "settlement" | "store_refund"
+  | "mama_order_payment"
   | "salary" | "opp_plastic" | "tape" | "packing" | "other_operational" | "correction";
 
 export const financeCategoryLabels: Record<FinanceCategory, string> = {
@@ -8,6 +9,7 @@ export const financeCategoryLabels: Record<FinanceCategory, string> = {
   customer_refund: "Refund pelanggan",
   settlement: "Setoran toko Sinergi",
   store_refund: "Pengembalian uang toko",
+  mama_order_payment: "Pembayaran pesanan Mamah",
   salary: "Ambil gaji",
   opp_plastic: "Plastik OPP",
   tape: "Lakban",

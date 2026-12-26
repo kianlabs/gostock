@@ -285,8 +285,13 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	return summary, nil
 }
 
-var manualCategories = map[string]bool{
-	"salary": true, "opp_plastic": true, "tape": true, "packing": true, "other_operational": true,
+var manualCategories = map[string]string{
+	"mama_order_payment": "in",
+	"salary":             "out",
+	"opp_plastic":        "out",
+	"tape":               "out",
+	"packing":            "out",
+	"other_operational":  "out",
 }
 
 type ManualInput struct {
@@ -303,8 +308,9 @@ type Receipt struct {
 
 func createManual(ctx context.Context, db *sql.DB, input ManualInput, op database.Operation, now time.Time) (Receipt, error) {
 	input.Note = strings.TrimSpace(input.Note)
-	if !manualCategories[input.Category] || input.Amount <= 0 || input.Amount > maxAmount || input.AccountID <= 0 {
-		return Receipt{}, httpapi.InputError("Kategori, nominal, atau sumber dana tidak valid.")
+	direction, ok := manualCategories[input.Category]
+	if !ok || input.Amount <= 0 || input.Amount > maxAmount || input.AccountID <= 0 {
+		return Receipt{}, httpapi.InputError("Kategori, nominal, atau rekening/kas tidak valid.")
 	}
 	if utf8.RuneCountInString(input.Note) > 300 {
 		return Receipt{}, httpapi.InputError("Catatan maksimal 300 karakter.")
@@ -313,7 +319,7 @@ func createManual(ctx context.Context, db *sql.DB, input ManualInput, op databas
 		input.OccurredAt = now.Unix()
 	}
 	if input.OccurredAt < 0 || input.OccurredAt > now.AddDate(0, 0, 1).Unix() {
-		return Receipt{}, httpapi.InputError("Tanggal pengeluaran tidak valid.")
+		return Receipt{}, httpapi.InputError("Tanggal transaksi tidak valid.")
 	}
 	var receipt Receipt
 	err := database.Transact(ctx, db, func(tx *sql.Tx) error {
@@ -327,8 +333,8 @@ func createManual(ctx context.Context, db *sql.DB, input ManualInput, op databas
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO finance_entries(direction,category,amount,account_id,
 			account_label,method,occurred_at,note,source_kind,source_id,source_key,created_at)
-			VALUES('out',?,?,?,?,?,?,?,'manual',0,?,?) RETURNING id`,
-			input.Category, input.Amount, input.AccountID, label, method, input.OccurredAt,
+			VALUES(?,?,?,?,?,?,?,?,'manual',0,?,?) RETURNING id`,
+			direction, input.Category, input.Amount, input.AccountID, label, method, input.OccurredAt,
 			input.Note, "manual:"+op.Key, now.Unix()).Scan(&receipt.ID)
 		if err != nil {
 			return err
@@ -420,7 +426,7 @@ func Register(router *gin.Engine, db *sql.DB) {
 		if !httpapi.OneOf(filter.Period, "day", "week", "month", "all") ||
 			!httpapi.OneOf(filter.Direction, "", "in", "out") ||
 			!httpapi.OneOf(filter.Category, "", "customer_payment", "customer_refund", "settlement",
-				"store_refund", "salary", "opp_plastic", "tape", "packing", "other_operational", "correction") {
+				"store_refund", "mama_order_payment", "salary", "opp_plastic", "tape", "packing", "other_operational", "correction") {
 			httpapi.WriteError(c, httpapi.InputError("Filter buku kas tidak valid."))
 			return
 		}

@@ -439,3 +439,75 @@ func TestMigrationRemediationD03AndD04(t *testing.T) {
 		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
 	}
 }
+
+func TestMigrationV16ToV17PreservesFinanceEntriesAndCorrections(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 16"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulasikan data eksisting termasuk pasangan catatan manual + baris koreksi (self-FK).
+	if _, err := db.Exec(`
+		INSERT INTO finance_entries(id,direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,correction_of,is_historical,created_at) VALUES
+		(10,'in','customer_payment',150000,1,'Kas tunai','cash',1700000000,'Bayar #1','order_payment',1,'order_payment:1',NULL,0,1700000000),
+		(11,'out','salary',100000,1,'Kas tunai','cash',1700000100,'Salah nominal','manual',11,'manual:k1',NULL,0,1700000100),
+		(12,'in','correction',100000,1,'Kas tunai','cash',1700000100,'Koreksi: revisi','correction',11,'correction:11',11,0,1700000200);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrasi v16 ke v17 gagal: %v", err)
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(Migrations) {
+		t.Fatalf("versi skema = %d, %v; seharusnya %d", version, err, len(Migrations))
+	}
+	// Foreign key dan integritas SQLite harus bersih.
+	fkRows, err := db.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fkRows.Close()
+	if fkRows.Next() {
+		t.Fatal("PRAGMA foreign_key_check menemukan pelanggaran setelah migrasi 017")
+	}
+	var integrity string
+	if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("PRAGMA integrity_check = %q, %v", integrity, err)
+	}
+	// Pastikan seluruh baris lama dan self-FK correction_of tetap utuh.
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM finance_entries").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("jumlah baris finance_entries = %d, %v; mau 3", count, err)
+	}
+	var corrOf int
+	if err := db.QueryRow("SELECT correction_of FROM finance_entries WHERE id=12").Scan(&corrOf); err != nil || corrOf != 11 {
+		t.Fatalf("correction_of baris 12 = %d, %v; mau 11", corrOf, err)
+	}
+	// Kategori baru diterima dan kategori ilegal tetap ditolak.
+	if _, err := db.Exec(`INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,created_at)
+		VALUES('in','mama_order_payment',250000,1,'Kas tunai','cash',1700000300,'Pesanan WA Mamah','manual',0,'manual:m1',1700000300)`); err != nil {
+		t.Fatalf("insert mama_order_payment gagal: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,created_at)
+		VALUES('in','unknown_category',10000,1,'Kas tunai','cash',1700000400,'','manual',0,'manual:bad',1700000400)`); err == nil {
+		t.Fatal("kategori ilegal seharusnya ditolak CHECK constraint")
+	}
+	// Self-FK masih aktif: correction_of ke ID tidak ada harus ditolak.
+	if _, err := db.Exec(`INSERT INTO finance_entries(direction,category,amount,account_id,account_label,method,occurred_at,note,source_kind,source_id,source_key,correction_of,created_at)
+		VALUES('out','correction',10000,1,'Kas tunai','cash',1700000500,'','correction',999,'correction:999',999,1700000500)`); err == nil {
+		t.Fatal("correction_of ke ID fiktif seharusnya ditolak FK constraint")
+	}
+}
