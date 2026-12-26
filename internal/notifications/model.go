@@ -51,6 +51,17 @@ func (e EventType) IsValid() bool {
 	}
 }
 
+// pushEnabled membedakan peristiwa yang masih dikirim dari jenis historis.
+// Jenis lama tetap valid agar snapshot/database existing tetap kompatibel.
+func (e EventType) pushEnabled() bool {
+	switch e {
+	case OrderCreated, OrderCancelled, PaymentReceived:
+		return true
+	default:
+		return false
+	}
+}
+
 // Payload adalah snapshot JSON yang dikirim ke service worker. Isinya dibekukan
 // saat peristiwa dicatat agar perubahan pesanan berikutnya tidak mengubah
 // notifikasi lama. Telepon dan alamat pelanggan tidak pernah dimasukkan.

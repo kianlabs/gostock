@@ -486,3 +486,42 @@ func TestSubscriptionCapConcurrentRegistration(t *testing.T) {
 		t.Fatalf("langganan aktif = %d, seharusnya 10", got)
 	}
 }
+
+// Simulasikan outbox pending dari binary lama. Tidak ada push untuk perubahan
+// barang, tetapi histori lama tetap ada dan pesanan baru tetap terkirim.
+func TestWorkerSuppressesLegacyItemChangePush(t *testing.T) {
+	sender := &mockSender{}
+	service, db := newTestService(t, sender)
+	subscribe(t, service, deviceA, "https://fcm.googleapis.com/fcm/send/a")
+	now := service.now().Unix()
+	for _, typ := range []EventType{OrderItemsAdded, OrderItemsReduced} {
+		result, err := db.Exec(`INSERT INTO notification_outbox(order_id,event_type,payload,created_at) VALUES(1,?,'{}',?)`, typ, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO notification_deliveries(outbox_id,subscription_id,next_retry_at,created_at,updated_at)
+    SELECT ?,id,?,?,? FROM push_subscriptions`, id, now, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue(t, service, Event{OrderID: 1, Type: OrderCreated})
+	if _, err := service.processDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sender.callsFor(deviceA); got != 1 {
+		t.Fatalf("hanya pesanan baru boleh dikirim, got %d", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM notification_outbox WHERE event_type IN ('order_items_added','order_items_reduced')"); got != 2 {
+		t.Fatalf("histori notifikasi lama hilang: %d", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM notification_deliveries WHERE status='failed' AND attempts=0"); got != 2 {
+		t.Fatalf("antrean lama harus dihentikan tanpa kirim: %d", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM notification_deliveries WHERE status='sent'"); got != 1 {
+		t.Fatalf("push pesanan baru tidak terkirim: %d", got)
+	}
+}

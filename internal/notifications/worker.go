@@ -64,6 +64,7 @@ type dueDelivery struct {
 	id             int64
 	subscriptionID int64
 	attempts       int
+	eventType      EventType
 	payload        string
 	subscription   Subscription
 }
@@ -75,7 +76,7 @@ type dueDelivery struct {
 func (s *Service) processDue(ctx context.Context) (int, error) {
 	now := s.now()
 	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.subscription_id, d.attempts,
-		o.payload, p.device_id, p.endpoint, p.p256dh, p.auth
+		o.event_type, o.payload, p.device_id, p.endpoint, p.p256dh, p.auth
 		FROM notification_deliveries d
 		JOIN notification_outbox o ON o.id=d.outbox_id
 		JOIN push_subscriptions p ON p.id=d.subscription_id
@@ -88,7 +89,7 @@ func (s *Service) processDue(ctx context.Context) (int, error) {
 	for rows.Next() {
 		var delivery dueDelivery
 		if err := rows.Scan(&delivery.id, &delivery.subscriptionID, &delivery.attempts,
-			&delivery.payload, &delivery.subscription.DeviceID,
+			&delivery.eventType, &delivery.payload, &delivery.subscription.DeviceID,
 			&delivery.subscription.Endpoint, &delivery.subscription.P256dh,
 			&delivery.subscription.Auth); err != nil {
 			rows.Close()
@@ -113,6 +114,14 @@ func (s *Service) processDue(ctx context.Context) (int, error) {
 }
 
 func (s *Service) deliver(ctx context.Context, delivery dueDelivery) {
+	// Antrean lama dari binary sebelumnya juga tidak boleh mengirim jenis
+	// push yang sudah dinonaktifkan. Simpan histori, tanpa percobaan kirim.
+	if !delivery.eventType.pushEnabled() {
+		s.updateDelivery(ctx, delivery.id,
+			"UPDATE notification_deliveries SET status='failed', updated_at=? WHERE id=? AND status='pending'",
+			s.now().Unix(), delivery.id)
+		return
+	}
 	// Periksa ulang keadaan langganan tepat sebelum kirim: perangkat bisa
 	// menonaktifkan notifikasi atau memperbarui endpoint setelah batch
 	// dibaca.

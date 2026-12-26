@@ -120,3 +120,14 @@ test("swipe back iOS melewati animasi ganda sambil menjaga navigasi programatik"
   assert.match(notifToggle, /Kirim notifikasi tes/);
   assert.match(notifToggle, /Jenis notifikasi yang didukung/);
 });
+
+test("pengaturan push hanya mencantumkan tiga jenis utama", () => {
+  const toggle = readFileSync(new URL("./src/components/auth/notification-toggle.tsx", import.meta.url), "utf8");
+  const supported = toggle.match(/const supportedEvents = \[([\s\S]*?)\] as const/);
+  assert.ok(supported);
+  assert.deepEqual([...supported[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]), [
+    "Pesanan baru masuk",
+    "Pesanan dibatalkan",
+    "Pembayaran diterima / lunas",
+  ]);
+});

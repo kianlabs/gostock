@@ -20,7 +20,7 @@ dari penjualan berlebih (oversell).
 - Login admin dengan PIN 6 digit, sesi aman, dan perlindungan
   brute-force (percobaan PIN salah berulang akan dikunci sementara)
 - Backup dan verifikasi backup database dari command line
-- Notifikasi Web Push per perangkat untuk aktivitas pesanan dari perangkat lain
+- Notifikasi Web Push per perangkat untuk pesanan baru, pembayaran diterima, dan pesanan dibatalkan dari perangkat lain
 
 Bagikan ke WhatsApp hanya menampilkan motif stok sendiri yang ready dan
 berfoto di server ini (barang Sinergi tidak ikut). Maksimal 10 foto sekali

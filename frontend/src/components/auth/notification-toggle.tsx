@@ -7,8 +7,6 @@ import { cn } from "@/lib/utils";
 
 const supportedEvents = [
   "Pesanan baru masuk",
-  "Barang ditambahkan",
-  "Barang dikurangi",
   "Pesanan dibatalkan",
   "Pembayaran diterima / lunas",
 ] as const;

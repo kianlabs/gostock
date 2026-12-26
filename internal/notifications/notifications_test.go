@@ -284,11 +284,9 @@ func TestPayloadForEachEventType(t *testing.T) {
 	}
 	defer rows.Close()
 	wantBody := map[string][]string{
-		"order_created":       {},
-		"order_items_added":   {"Bu Sari", "+Virra 1 pcs"},
-		"order_items_reduced": {"Bu Sari", "-Nanda 1 pcs"},
-		"payment_received":    {"Bu Sari", "lunas Rp373.000", "total 5 pcs"},
-		"order_cancelled":     {"Bu Sari", "total 5 pcs"},
+		"order_created":    {},
+		"payment_received": {"Bu Sari", "lunas Rp373.000", "total 5 pcs"},
+		"order_cancelled":  {"Bu Sari", "total 5 pcs"},
 	}
 	seen := 0
 	for rows.Next() {
@@ -308,7 +306,11 @@ func TestPayloadForEachEventType(t *testing.T) {
 			(payload.Title != "Pesanan masuk atas nama Bu Sari" || payload.Body != "") {
 			t.Errorf("payload pesanan masuk = %+v, seharusnya satu kalimat tanpa isi", payload)
 		}
-		for _, fragment := range wantBody[eventType] {
+		fragments, enabled := wantBody[eventType]
+		if !enabled {
+			t.Fatalf("jenis push nonaktif tercatat: %s", eventType)
+		}
+		for _, fragment := range fragments {
 			if !strings.Contains(payload.Body, fragment) {
 				t.Errorf("isi payload %s = %q, seharusnya memuat %q", eventType, payload.Body, fragment)
 			}
@@ -318,8 +320,8 @@ func TestPayloadForEachEventType(t *testing.T) {
 		}
 		seen++
 	}
-	if seen != len(events) {
-		t.Fatalf("payload tercatat %d, seharusnya %d", seen, len(events))
+	if seen != len(wantBody) {
+		t.Fatalf("payload tercatat %d, seharusnya %d", seen, len(wantBody))
 	}
 }
 

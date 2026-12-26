@@ -203,6 +203,10 @@ func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now ti
 	if !event.Type.IsValid() || event.OrderID <= 0 {
 		return fmt.Errorf("peristiwa notifikasi tidak valid")
 	}
+	// Perubahan barang tetap dicatat pada order_events, tanpa Web Push.
+	if !event.Type.pushEnabled() {
+		return nil
+	}
 	var customerName string
 	var subtotal, shippingFee int64
 	err := tx.QueryRowContext(ctx,
