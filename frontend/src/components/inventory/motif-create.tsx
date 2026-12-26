@@ -3,7 +3,9 @@ import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { dashboardKey } from "@/api/dashboard";
 import { generateRequestKey, isUncertainMutationError } from "@/api/inventory";
+import { emitUndoMotifsToast } from "@/api/inventory-undo";
 import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
@@ -66,6 +68,8 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
         return { ...item, motifs: [...item.motifs, ...added] };
       }));
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
+      emitUndoMotifsToast(queryClient, product.id, created);
     },
   });
   const uncertain = save.isError && isUncertainMutationError(save.error);

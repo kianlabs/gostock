@@ -27,6 +27,20 @@ interface StockRequest {
   changes: StockChange[];
 }
 
+export interface StockChangeReceipt {
+  variant_id: number;
+  size: string;
+  movement_id: number;
+  physical_before: number;
+  physical_after: number;
+  reserved_after: number;
+}
+
+export interface StockResult {
+  updated: number;
+  receipts?: StockChangeReceipt[];
+}
+
 export interface StockMovement {
   id: number;
   variant_id: number;
@@ -88,7 +102,7 @@ function writePending(request: StockPendingRequest | undefined, productId: numbe
   }
 }
 
-export function useStockMutation(productId: number, onSaved: (count: number) => void) {
+export function useStockMutation(productId: number, onSaved: (count: number, receipts: StockChangeReceipt[]) => void) {
   const queryClient = useQueryClient();
   const active = useRef(false);
   const [restored, setRestored] = useState(() => readPending(productId));
@@ -97,7 +111,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     retry: false,
     networkMode: "always",
     mutationFn: ({ productId, body, key }: NonNullable<typeof lastRequest.current>) =>
-      apiRequest<{ updated: number }>(`/api/products/${productId}/stock`, {
+      apiRequest<StockResult>(`/api/products/${productId}/stock`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": key },
         body,
@@ -126,7 +140,7 @@ export function useStockMutation(productId: number, onSaved: (count: number) => 
     active.current = true;
     lastRequest.current = input;
     writePending(input, productId);
-    mutation.mutate(input, { onSuccess: ({ updated }) => onSaved(updated) });
+    mutation.mutate(input, { onSuccess: ({ updated, receipts }) => onSaved(updated, receipts ?? []) });
   }
 
   function save(request: StockRequest) {

@@ -1,5 +1,7 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
+import { emitUndoStockToast } from "@/api/inventory-undo";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -67,11 +69,13 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const [counted, setCounted] = useState(false);
   const [completed, setCompleted] = useState(false);
   const formId = useId();
+  const queryClient = useQueryClient();
   const releaseRef = useRef(() => {});
-  const mutation = useStockMutation(product.id, (count) => {
+  const mutation = useStockMutation(product.id, (count, receipts) => {
     setCompleted(true);
     setSheet(undefined);
     releaseRef.current();
+    emitUndoStockToast(queryClient, product.id, `Restock ${count} ukuran disimpan`, receipts);
     onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
   });
   const releaseDraft = useDraftGuard(

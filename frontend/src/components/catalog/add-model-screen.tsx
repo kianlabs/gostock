@@ -2,6 +2,8 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 import { inventoryInteger } from "@/components/inventory/motif-draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { dashboardKey } from "@/api/dashboard";
+import { emitUndoProductToast } from "@/api/inventory-undo";
 import { createProduct, productForm, ProductValidationError, productsQueryKey, type ProductInput } from "@/api/products";
 import { generateRequestKey, InventoryRequestError, apiRequest, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -46,8 +48,10 @@ export function AddModelScreen({ product, backLink, enterFrom, onSaved, onCheckC
           if (!current || current.some((entry) => entry.id === saved.id)) return current;
           return [...current, saved];
         });
+        emitUndoProductToast(queryClient, saved);
       }
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
     },
     onSettled: () => { submitting.current = false; },
   });
