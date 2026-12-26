@@ -64,6 +64,28 @@ export function reconcileSelectedWithCatalog(
   return { valid, validIds, removedCount };
 }
 
+// Pastikan hasil refetch katalog benar-benar sukses sebelum menyiapkan foto.
+// Jika refetch gagal (mis. HTTP 503 / jaringan putus), JANGAN fallback ke cache lama.
+export function extractFreshCatalog(refreshed: {
+  status?: string;
+  isError?: boolean;
+  error?: unknown;
+  data?: Product[];
+}): Product[] {
+  if (
+    refreshed.isError ||
+    refreshed.status === "error" ||
+    refreshed.error != null ||
+    !Array.isArray(refreshed.data)
+  ) {
+    const detail = refreshed.error instanceof Error && refreshed.error.message
+      ? ` (${refreshed.error.message})`
+      : "";
+    throw new Error(`Gagal mengecek stok terbaru${detail}. Foto tidak disiapkan dari cache lama — tekan Coba Lagi.`);
+  }
+  return refreshed.data;
+}
+
 // Bagi daftar pilihan (mendukung 100+ foto) menjadi antrean batch maks 10 foto
 // sambil mempertahankan urutan katalog & snapshot key per batch.
 export function chunkShareBatches(
