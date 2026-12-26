@@ -11,6 +11,8 @@ export interface CatalogModel {
   motifCount?: number;
   ready?: number;
   keep?: number;
+  attentionCount?: number;
+  lowStockCount?: number;
   photo?: CatalogPhotoSource;
 }
 
@@ -36,11 +38,19 @@ export function ModelCard({ model, link, eager }: ModelCardProps) {
         </p>
         {model.motifCount === 0 ? (
           <p className="text-xs leading-4 text-muted-foreground">Belum ada motif</p>
-        ) : model.keep !== undefined && model.keep > 0 ? (
-          <p className="text-xs leading-4 font-medium text-keep">
-            {catalogNumber.format(model.keep)} pcs keep
-          </p>
-        ) : null}
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4">
+            {model.keep !== undefined && model.keep > 0 && (
+              <span className="font-medium text-keep">{catalogNumber.format(model.keep)} keep</span>
+            )}
+            {model.keep !== undefined && model.keep > 0 && model.lowStockCount !== undefined && model.lowStockCount > 0 && (
+              <span aria-hidden="true" className="text-muted-foreground">·</span>
+            )}
+            {model.lowStockCount !== undefined && model.lowStockCount > 0 && (
+              <span className="font-medium text-keep">{catalogNumber.format(model.lowStockCount)} rendah</span>
+            )}
+          </div>
+        )}
       </div>
       {model.motifCount !== 0 && readyCount !== undefined && (
         <div className="shrink-0 text-right">

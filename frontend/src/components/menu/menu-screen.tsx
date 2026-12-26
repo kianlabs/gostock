@@ -129,10 +129,15 @@ export function MenuScreen() {
             <NotificationToggle
               embedded
               status={notifications.status}
+              serverStatus={notifications.serverStatus}
               busy={notifications.busy}
+              testing={notifications.testing}
               message={notifications.message}
               error={notifications.error}
+              testMessage={notifications.testMessage}
+              testError={notifications.testError}
               onToggle={notifications.toggle}
+              onSendTest={notifications.sendTest}
             />
             {admin && (
               <>

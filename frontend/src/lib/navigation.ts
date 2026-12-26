@@ -249,4 +249,22 @@ export function recordOrderNavigation(_fromHash: string, toHash: string): void {
 
 export function resetNavigationForTests(initialHash?: string): void {
   navigationStack = initialHash ? [normalizeHash(initialHash)] : [];
+  scrollPositions.clear();
+}
+
+const scrollPositions = new Map<string, number>();
+
+export function saveScrollPosition(hash: string, y: number): void {
+  const key = hashRouteKey(hash);
+  if (!Number.isFinite(y) || y < 0) return;
+  scrollPositions.delete(key);
+  scrollPositions.set(key, Math.round(y));
+  if (scrollPositions.size > MAX_HISTORY_ENTRIES) {
+    const oldest = scrollPositions.keys().next().value;
+    if (oldest !== undefined) scrollPositions.delete(oldest);
+  }
+}
+
+export function getSavedScrollPosition(hash: string): number | undefined {
+  return scrollPositions.get(hashRouteKey(hash));
 }

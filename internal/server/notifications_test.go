@@ -62,7 +62,7 @@ func orderRequestWithDevice(t *testing.T, f inventoryFixture, path, key, deviceI
 	return response
 }
 
-// Lima peristiwa notifikasi lahir dari mutasi pesanan sungguhan, perangkat
+// Tiga peristiwa notifikasi lahir dari mutasi pesanan sungguhan, perangkat
 // sumber dikecualikan, dan replay idempoten tidak menggandakan peristiwa.
 func TestNotificationEventsFromOrderMutations(t *testing.T) {
 	f := newInventoryFixture(t)
@@ -132,12 +132,14 @@ func TestNotificationEventsFromOrderMutations(t *testing.T) {
 			t.Errorf("payload %s tidak aman/sesuai: %s", eventType, payload)
 		}
 	}
-	want := []string{"order_created", "order_items_added", "order_items_reduced",
-		"payment_received", "order_cancelled"}
+	want := []string{"order_created", "payment_received", "order_cancelled"}
 	if fmt.Sprint(types) != fmt.Sprint(want) {
 		t.Fatalf("peristiwa tercatat %v, seharusnya %v", types, want)
 	}
 	f.count("SELECT COUNT(*) FROM notification_deliveries", len(want))
+	// Perubahan barang tetap tercatat tepat sekali pada histori bisnis.
+	f.count("SELECT COUNT(*) FROM order_events WHERE kind='add_items'", 1)
+	f.count("SELECT COUNT(*) FROM order_events WHERE kind='reduce_item'", 1)
 }
 
 // Endpoint notifikasi berada di balik autentikasi PIN yang sama.
@@ -146,8 +148,10 @@ func TestNotificationEndpointsRequireAuth(t *testing.T) {
 	router := buildRouter(f.db, testAdmin(t, f.db, false), nil, notifications.NewEphemeral(f.db))
 	for _, probe := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/notifications/config", ""},
+		{http.MethodGet, "/api/notifications/status?device_id=" + notificationDeviceA, ""},
 		{http.MethodPut, "/api/notifications/subscriptions", `{"device_id":"` + notificationDeviceA + `"}`},
 		{http.MethodPost, "/api/notifications/subscriptions/disable", `{"device_id":"` + notificationDeviceA + `"}`},
+		{http.MethodPost, "/api/notifications/test", `{"device_id":"` + notificationDeviceA + `"}`},
 	} {
 		response := authTestRequest(router, probe.method, probe.path, probe.body, nil, "")
 		requireInventoryStatus(t, response, http.StatusUnauthorized)

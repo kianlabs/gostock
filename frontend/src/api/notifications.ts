@@ -333,6 +333,43 @@ export interface DisableResult {
   partialMessage?: string;
 }
 
+export interface NotificationServerStatus {
+  server_subscribed: boolean;
+  active_devices: number;
+  vapid_configured: boolean;
+}
+
+export async function getNotificationServerStatus(): Promise<NotificationServerStatus | undefined> {
+  try {
+    const deviceId = encodeURIComponent(getDeviceId());
+    return await apiRequest<NotificationServerStatus>(
+      `/api/notifications/status?device_id=${deviceId}`,
+      { cache: "no-store" },
+      10_000,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export interface TestNotificationResult {
+  accepted: boolean;
+  status: number;
+  message: string;
+}
+
+export async function sendTestNotification(): Promise<TestNotificationResult> {
+  const result = await apiRequest<Partial<TestNotificationResult>>("/api/notifications/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ device_id: getDeviceId() }),
+  }, 15_000);
+  if (result.accepted !== true || typeof result.status !== "number" || typeof result.message !== "string") {
+    throw new NotificationActionError("test", "Server belum mengonfirmasi penerimaan notifikasi tes.");
+  }
+  return { accepted: true, status: result.status, message: result.message };
+}
+
 export async function disableNotifications(): Promise<DisableResult> {
   const previousIntent = readIntent();
   writeIntent("disabled");

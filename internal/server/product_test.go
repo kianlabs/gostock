@@ -76,17 +76,27 @@ func TestProductHandler(t *testing.T) {
 	if len(decoded) != 3 {
 		t.Fatalf("expected 3 products, got %d", len(decoded))
 	}
-	if decoded[0].Name != "Virra Maxy" {
-		t.Errorf("expected first product name %q, got %q", "Virra Maxy", decoded[0].Name)
+	if decoded[0].Name != "Many" {
+		t.Errorf("expected first product name %q (A-Z order), got %q", "Many", decoded[0].Name)
 	}
-	if len(decoded[0].Motifs) != 2 {
-		t.Fatalf("expected 2 motifs for first product, got %d", len(decoded[0].Motifs))
+	var virra *inventory.Product
+	for i := range decoded {
+		if decoded[i].Name == "Virra Maxy" {
+			virra = &decoded[i]
+			break
+		}
 	}
-	if len(decoded[0].Motifs[0].Variants) != 3 {
-		t.Fatalf("expected 3 variants for first motif, got %d", len(decoded[0].Motifs[0].Variants))
+	if virra == nil {
+		t.Fatalf("expected product %q in response", "Virra Maxy")
+	}
+	if len(virra.Motifs) != 2 {
+		t.Fatalf("expected 2 motifs for Virra Maxy, got %d", len(virra.Motifs))
+	}
+	if len(virra.Motifs[0].Variants) != 3 {
+		t.Fatalf("expected 3 variants for first motif, got %d", len(virra.Motifs[0].Variants))
 	}
 
-	variants := decoded[0].Motifs[0].Variants
+	variants := virra.Motifs[0].Variants
 
 	if variants[0].Available != 2 {
 		t.Errorf("expected available M to be 2, got %d", variants[0].Available)

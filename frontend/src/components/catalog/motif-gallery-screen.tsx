@@ -3,7 +3,7 @@ import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
-import { InsetGroup, QuantityValue, SegmentedControl } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { MotifCard, type CatalogMotif } from "./motif-card";
 
 const filterOptions = [
   { id: "all", label: "Semua" },
+  { id: "attention", label: "Perlu dicek" },
   { id: "ready", label: "Ready" },
   { id: "out-of-stock", label: "Habis" },
 ] as const;
@@ -110,13 +111,26 @@ export function MotifGalleryScreen({
           </Button>
         </div>
         <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter} inert={!showStockFilter}>
-          <SegmentedControl
-            label="Status stok"
-            value={filter}
-            options={filterOptions}
-            onChange={(value) => onFilterChange?.(value)}
-            disabled={!onFilterChange}
-          />
+          <div role="group" aria-label="Status stok" className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {filterOptions.map(({ id, label }) => (
+              <Button
+                key={id}
+                type="button"
+                variant="secondary"
+                aria-pressed={filter === id}
+                disabled={!onFilterChange}
+                className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                onClick={() => onFilterChange?.(id)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {filter === "attention" && (
+            <p className="mt-1 px-1 text-xs text-muted-foreground">
+              Motif habis atau ready 1–2 pcs (terpisah dari stok fisik dan Keep).
+            </p>
+          )}
         </div>
         <div className="mt-[9px]">
           <CatalogBatchActions compact onAddMany={onAddMany} onRestockMany={onRestockMany} />

@@ -52,7 +52,7 @@ func TestPreparedPerItemAddCheckReduceAndLock(t *testing.T) {
 		!strings.Contains(detail.Events[0].Detail, "+3 pcs") {
 		t.Fatalf("detail histori tambah barang kosong: %+v", detail.Events)
 	}
-	f.count("SELECT COUNT(*) FROM notification_outbox WHERE event_type='order_items_added'", 1)
+	f.count("SELECT COUNT(*) FROM notification_outbox WHERE event_type='order_items_added'", 0)
 
 	// Ringkasan persiapan menghitung pcs yang benar-benar sudah disiapkan.
 	preparation := decodeInventoryResponse[orders.PreparationPage](t,
@@ -79,7 +79,7 @@ func TestPreparedPerItemAddCheckReduceAndLock(t *testing.T) {
 		t.Fatalf("centang ulang mengubah keadaan: %+v", got)
 	}
 	// Centang tidak menambah peristiwa notifikasi Web Push.
-	f.count("SELECT COUNT(*) FROM notification_outbox", 2)
+	f.count("SELECT COUNT(*) FROM notification_outbox", 1)
 
 	// Lepas centang barang lama: pesanan belum siap lagi.
 	preparedAction(t, f, order.ID, "per-item-uncheck", orders.OrderAction{

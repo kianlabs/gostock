@@ -5,11 +5,13 @@ import {
   detectNotificationSupport,
   disableNotifications,
   enableNotifications,
+  getNotificationServerStatus,
   getNotificationStatus,
   reconcileNotifications,
   reconciliationDecision,
   registerServiceWorker,
   resolveNotificationPath,
+  sendTestNotification,
   serializeSubscription,
   urlBase64ToUint8Array,
 } from "./src/api/notifications.ts";
@@ -283,4 +285,24 @@ test("rekonsiliasi tanpa pilihan pengguna tidak berlangganan diam-diam", async (
   assert.equal(await reconcileNotifications(), "none");
   assert.equal(mock.subscribeCalls.length, 0);
   assert.equal(mock.fetchCalls.length, 0);
+});
+
+test("status server dan notifikasi tes mengembalikan hasil jujur", async (t) => {
+  installBrowser(t, {
+    fetchHandler: (url) => {
+      if (url.includes("/status")) {
+        return Response.json({ server_subscribed: true, active_devices: 2, vapid_configured: true });
+      }
+      if (url.endsWith("/test")) {
+        return Response.json({ accepted: true, status: 201, message: "Diterima layanan push (HTTP 201)." });
+      }
+      return Response.json({ vapid_public_key: VAPID_KEY });
+    },
+  });
+  const server = await getNotificationServerStatus();
+  assert.deepEqual(server, { server_subscribed: true, active_devices: 2, vapid_configured: true });
+
+  const testResult = await sendTestNotification();
+  assert.equal(testResult.accepted, true);
+  assert.equal(testResult.status, 201);
 });

@@ -284,11 +284,9 @@ func TestPayloadForEachEventType(t *testing.T) {
 	}
 	defer rows.Close()
 	wantBody := map[string][]string{
-		"order_created":       {},
-		"order_items_added":   {"Bu Sari", "+Virra 1 pcs"},
-		"order_items_reduced": {"Bu Sari", "-Nanda 1 pcs"},
-		"payment_received":    {"Bu Sari", "lunas Rp373.000", "total 5 pcs"},
-		"order_cancelled":     {"Bu Sari", "total 5 pcs"},
+		"order_created":    {},
+		"payment_received": {"Bu Sari", "lunas Rp373.000", "total 5 pcs"},
+		"order_cancelled":  {"Bu Sari", "total 5 pcs"},
 	}
 	seen := 0
 	for rows.Next() {
@@ -308,7 +306,11 @@ func TestPayloadForEachEventType(t *testing.T) {
 			(payload.Title != "Pesanan masuk atas nama Bu Sari" || payload.Body != "") {
 			t.Errorf("payload pesanan masuk = %+v, seharusnya satu kalimat tanpa isi", payload)
 		}
-		for _, fragment := range wantBody[eventType] {
+		fragments, enabled := wantBody[eventType]
+		if !enabled {
+			t.Fatalf("jenis push nonaktif tercatat: %s", eventType)
+		}
+		for _, fragment := range fragments {
 			if !strings.Contains(payload.Body, fragment) {
 				t.Errorf("isi payload %s = %q, seharusnya memuat %q", eventType, payload.Body, fragment)
 			}
@@ -318,8 +320,8 @@ func TestPayloadForEachEventType(t *testing.T) {
 		}
 		seen++
 	}
-	if seen != len(events) {
-		t.Fatalf("payload tercatat %d, seharusnya %d", seen, len(events))
+	if seen != len(wantBody) {
+		t.Fatalf("payload tercatat %d, seharusnya %d", seen, len(wantBody))
 	}
 }
 
@@ -468,5 +470,85 @@ func TestNotificationHTTPContractAndLimits(t *testing.T) {
 	}
 	if res := request(http.MethodPut, "/api/notifications/subscriptions", body); res.Code != http.StatusTooManyRequests {
 		t.Fatalf("registrasi melebihi batas = %d, seharusnya 429", res.Code)
+	}
+}
+
+func TestNotificationStatusAndTestPush(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sender := &mockSender{}
+	service, db := newTestService(t, sender)
+	keys, err := LoadOrCreateKeys(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.keys = keys
+	router := gin.New()
+	service.Register(router)
+
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+
+	// Belum terdaftar: status false, test 409.
+	statusRes := request(http.MethodGet, "/api/notifications/status?device_id="+deviceA, "")
+	if statusRes.Code != http.StatusOK || !strings.Contains(statusRes.Body.String(), `"server_subscribed":false`) {
+		t.Fatalf("status awal = %d %s", statusRes.Code, statusRes.Body)
+	}
+	res := request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("test tanpa langganan = %d, want 409", res.Code)
+	}
+
+	// Daftarkan deviceA.
+	p256dh, auth := validKeys(t)
+	subBody := `{"device_id":"` + deviceA + `","endpoint":"https://fcm.googleapis.com/fcm/send/secret-endpoint","keys":{"p256dh":"` + p256dh + `","auth":"` + auth + `"}}`
+	if r := request(http.MethodPut, "/api/notifications/subscriptions", subBody); r.Code != http.StatusOK {
+		t.Fatalf("register = %d %s", r.Code, r.Body)
+	}
+	statusRes = request(http.MethodGet, "/api/notifications/status?device_id="+deviceA, "")
+	if statusRes.Code != http.StatusOK || !strings.Contains(statusRes.Body.String(), `"server_subscribed":true`) || !strings.Contains(statusRes.Body.String(), `"active_devices":1`) {
+		t.Fatalf("status aktif = %d %s", statusRes.Code, statusRes.Body)
+	}
+
+	// Test sukses diterima push provider (201).
+	res = request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"accepted":true`) || !strings.Contains(res.Body.String(), "diterima layanan push") {
+		t.Fatalf("test push sukses = %d %s", res.Code, res.Body)
+	}
+	if sender.callsFor(deviceA) != 1 {
+		t.Fatalf("expected 1 send call to deviceA, got %d", sender.callsFor(deviceA))
+	}
+
+	// Kegagalan transport tidak boleh membocorkan endpoint.
+	sender.handler = func(_ Subscription, _ []byte, _ int) (int, time.Duration, error) {
+		return 0, 0, &deliveryFailure{category: sendCategoryConnect, err: errors.New("https://fcm.googleapis.com/fcm/send/secret-endpoint")}
+	}
+	res = request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`)
+	if res.Code != http.StatusBadGateway || strings.Contains(res.Body.String(), "secret-endpoint") {
+		t.Fatalf("test push transport error = %d %s", res.Code, res.Body)
+	}
+
+	// HTTP 410 menonaktifkan langganan.
+	sender.handler = func(_ Subscription, _ []byte, _ int) (int, time.Duration, error) {
+		return http.StatusGone, 0, nil
+	}
+	res = request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`)
+	if res.Code != http.StatusGone {
+		t.Fatalf("test push 410 = %d %s", res.Code, res.Body)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM push_subscriptions WHERE device_id='"+deviceA+"' AND enabled=0"); got != 1 {
+		t.Fatal("langganan 410 tidak dinonaktifkan di DB")
+	}
+	// Rate limit test send.
+	service.testLimiterMax = 1
+	service.testLimiterCount = 0
+	service.testLimiterWindow = 0
+	_ = request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`)
+	if r := request(http.MethodPost, "/api/notifications/test", `{"device_id":"`+deviceA+`"}`); r.Code != http.StatusTooManyRequests {
+		t.Fatalf("rate limit test push = %d, want 429", r.Code)
 	}
 }
