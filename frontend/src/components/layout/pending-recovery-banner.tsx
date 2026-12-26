@@ -3,12 +3,17 @@ import { useEffect, useState } from "react";
 import { customerKey } from "@/api/customers";
 import { dashboardKey } from "@/api/dashboard";
 import { financeKey } from "@/api/finance";
+import { executePendingUndo } from "@/api/inventory-undo";
+import { isUncertainMutationError } from "@/api/inventory";
 import { ordersKey } from "@/api/orders";
 import { paymentAccountsKey } from "@/api/payments";
 import { productsQueryKey } from "@/api/products";
 import { partnerStoresKey, synergyKey } from "@/api/synergy";
 import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
+import {
+  isPendingUndoActive, listPendingUndos, subscribePendingUndos, type PendingUndoRecord,
+} from "@/lib/pending-undo";
 import { emitToast } from "@/lib/toast";
 import {
   changePendingStorage, fetchDbInstanceId, isPendingActive, listPendingMutations, reconcileOperation,
@@ -23,15 +28,19 @@ export function PendingRecoveryBanner() {
   const queryClient = useQueryClient();
   const [records, setRecords] = useState<PendingMutationRecord[]>(() =>
     listPendingMutations().filter((entry) => !isPendingActive(entry.opId)));
+  const [undoRecords, setUndoRecords] = useState<PendingUndoRecord[]>(() =>
+    listPendingUndos().filter((entry) => !isPendingUndoActive(entry.id)));
   const [busyKey, setBusyKey] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const sync = () => {
       setRecords(listPendingMutations().filter((entry) => !isPendingActive(entry.opId)));
+      setUndoRecords(listPendingUndos().filter((entry) => !isPendingUndoActive(entry.id)));
     };
     sync();
     const unsubscribe = subscribePendingMutations(sync);
+    const unsubscribeUndo = subscribePendingUndos(sync);
     const controller = new AbortController();
     fetchDbInstanceId(controller.signal)
       .then((res) => {
@@ -41,10 +50,11 @@ export function PendingRecoveryBanner() {
     return () => {
       controller.abort();
       unsubscribe();
+      unsubscribeUndo();
     };
   }, []);
 
-  if (records.length === 0) return null;
+  if (records.length === 0 && undoRecords.length === 0) return null;
 
   async function refreshAll() {
     await Promise.all([
@@ -119,8 +129,58 @@ export function PendingRecoveryBanner() {
     }
   }
 
+  async function retryUndo(record: PendingUndoRecord) {
+    setBusyKey(record.id);
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[record.id];
+      return next;
+    });
+    try {
+      const outcome = await executePendingUndo(queryClient, record);
+      emitToast({
+        title: outcome.doneTitle,
+        detail: outcome.doneDetail,
+      });
+    } catch (error) {
+      if (isUncertainMutationError(error)) {
+        setErrors((current) => ({
+          ...current,
+          [record.id]: "Koneksi masih belum pasti. Ulangi dengan kunci yang sama untuk memeriksa hasil di server.",
+        }));
+      } else {
+        emitToast({
+          title: "Pembatalan tidak diterapkan",
+          detail: error instanceof Error ? error.message : "Data sudah berubah di server.",
+          tone: "destructive",
+          durationMs: 6500,
+        });
+      }
+    } finally {
+      setBusyKey(undefined);
+    }
+  }
+
   return (
     <section aria-label="Pemulihan transaksi belum terkonfirmasi" className="mb-4 grid gap-2">
+      {undoRecords.map((record) => (
+        <div key={record.id} role="alert" className="grid gap-2 rounded-motif border border-keep/40 bg-card p-3 text-sm">
+          <p className="font-semibold text-keep">Pembatalan input belum terkonfirmasi</p>
+          <p className="text-muted-foreground">
+            {record.label} ({new Date(record.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB).{" "}
+            Respons sebelumnya terputus. Ulangi pembatalan dengan kunci yang sama agar server memastikan hasil tanpa efek ganda.
+          </p>
+          {(errors[record.id] ?? record.lastError) && (
+            <p className="text-destructive">{errors[record.id] ?? record.lastError}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" className="h-11 rounded-full px-4" disabled={busyKey === record.id}
+              onClick={() => { void retryUndo(record); }}>
+              {busyKey === record.id ? "Memeriksa…" : "Ulangi pembatalan"}
+            </Button>
+          </div>
+        </div>
+      ))}
       {records.map((record) => (
         <div key={record.opId} role="alert" className="grid gap-2 rounded-motif border border-keep/40 bg-card p-3 text-sm">
           <p className="font-semibold text-keep">

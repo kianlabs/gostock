@@ -17,7 +17,7 @@ import { useWibDay } from "./use-wib-day";
 
 export function OrderThumbnail({ url, large }: { url?: string; large?: boolean }) {
   return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-photo bg-secondary text-muted-foreground ${large ? "h-20 w-16" : "h-[60px] w-12"}`}>
-    {url ? <img src={url} alt="" loading="lazy" className="size-full object-cover" /> : <Shirt aria-hidden="true" className="size-5" />}
+    {url ? <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover" /> : <Shirt aria-hidden="true" className="size-5" />}
   </span>;
 }
 

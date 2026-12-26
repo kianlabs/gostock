@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { dailyReportKey } from "@/api/daily-report";
 import {
   correctFinanceEntry, createManualFinance, fetchFinance, financeCategoryLabels, financeKey,
   type FinanceCategory, type FinanceEntry,
@@ -74,7 +75,7 @@ export function FinanceScreen() {
       scope: "finance:manual",
       kindLabel: "Catatan pengeluaran kas",
     }),
-    invalidate: [financeKey],
+    invalidate: [financeKey, dailyReportKey],
     onSuccess: () => {
       setManualAmount("");
       setManualNote("");
@@ -95,7 +96,7 @@ export function FinanceScreen() {
       scope: `finance:correction:${payload.id}`,
       kindLabel: "Koreksi catatan Buku Kas",
     }),
-    invalidate: [financeKey],
+    invalidate: [financeKey, dailyReportKey],
     onSuccess: () => {
       setCorrecting(undefined);
       setCorrectionReason("");

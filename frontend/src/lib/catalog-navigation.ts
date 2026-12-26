@@ -8,6 +8,7 @@ import {
 } from "./use-overlay-back";
 import { transitionPage } from "./motion";
 import { recordNavigation, replaceCurrentNavigation } from "./navigation";
+import { dismissIdleToast } from "./toast";
 import { useRef, useCallback, useEffect, useState, type MouseEventHandler } from "react";
 import type { MotifFilter } from "@/components/catalog/motif-gallery-screen";
 
@@ -169,6 +170,7 @@ export function useCatalogNavigation() {
     } else {
       window.history.pushState({ catalogParent: current && catalogHref(current) }, "", href);
     }
+    dismissIdleToast();
     recordNavigation(href);
     sync();
   }

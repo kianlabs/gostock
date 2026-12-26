@@ -195,6 +195,25 @@ func deleteUnusedPhoto(ctx context.Context, tx *sql.Tx, photoID sql.NullString) 
 	return nil
 }
 
+const photoCacheControl = "private, max-age=300, must-revalidate"
+
+func (r *ProductRepository) photoMeta(ctx context.Context, id string, thumbnail bool) (string, int, error) {
+	query := "SELECT mime_type, length(original) FROM inventory_photos WHERE id = ?"
+	if thumbnail {
+		query = "SELECT 'image/jpeg', length(thumbnail) FROM inventory_photos WHERE id = ?"
+	}
+	var mime string
+	var size int
+	err := r.db.QueryRowContext(ctx, query, id).Scan(&mime, &size)
+	return mime, size, err
+}
+
+func (r *ProductRepository) photoExists(ctx context.Context, id string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM inventory_photos WHERE id = ?)", id).Scan(&exists)
+	return exists, err
+}
+
 func (r *ProductRepository) photo(ctx context.Context, id string, thumbnail bool) (string, []byte, error) {
 	query := "SELECT mime_type, original FROM inventory_photos WHERE id = ?"
 	if thumbnail {
@@ -214,24 +233,48 @@ func photoHandler(repo *ProductRepository) gin.HandlerFunc {
 			return
 		}
 		thumbnail := c.Query("thumbnail") == "1"
+		etag := strconv.Quote(fmt.Sprintf("%s-%t", id, thumbnail))
+		// Cek If-None-Match sebelum membaca BLOB agar revalidasi 304 hanya memakai index PK.
+		if c.GetHeader("If-None-Match") == etag {
+			exists, err := repo.photoExists(c.Request.Context(), id)
+			if err != nil {
+				httpapi.WriteError(c, err)
+				return
+			}
+			if !exists {
+				httpapi.WriteError(c, sql.ErrNoRows)
+				return
+			}
+			c.Header("Cache-Control", photoCacheControl)
+			c.Header("ETag", etag)
+			c.Header("X-Content-Type-Options", "nosniff")
+			c.Status(http.StatusNotModified)
+			return
+		}
+		if c.Request.Method == http.MethodHead {
+			mime, size, err := repo.photoMeta(c.Request.Context(), id, thumbnail)
+			if err != nil {
+				httpapi.WriteError(c, err)
+				return
+			}
+			c.Header("Cache-Control", photoCacheControl)
+			c.Header("ETag", etag)
+			c.Header("X-Content-Type-Options", "nosniff")
+			c.Header("Content-Length", strconv.Itoa(size))
+			c.Header("Content-Type", mime)
+			c.Status(http.StatusOK)
+			return
+		}
 		mime, data, err := repo.photo(c.Request.Context(), id, thumbnail)
 		if err != nil {
 			httpapi.WriteError(c, err)
 			return
 		}
-		etag := strconv.Quote(fmt.Sprintf("%s-%t", id, thumbnail))
+		c.Header("Cache-Control", photoCacheControl)
 		c.Header("ETag", etag)
 		c.Header("X-Content-Type-Options", "nosniff")
-		if c.GetHeader("If-None-Match") == etag {
-			c.Status(http.StatusNotModified)
-			return
-		}
 		c.Header("Content-Length", strconv.Itoa(len(data)))
 		c.Header("Content-Type", mime)
-		if c.Request.Method == http.MethodHead {
-			c.Status(http.StatusOK)
-			return
-		}
 		c.Data(http.StatusOK, mime, data)
 	}
 }

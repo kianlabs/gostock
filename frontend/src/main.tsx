@@ -19,7 +19,9 @@ guardDraftNavigation();
 void registerServiceWorker().catch(() => undefined);
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, retryDelay: 1_000 },
+    // staleTime 10 detik mencegah refetch instan saat berpindah tab/WA di atas RTT tunnel,
+    // sementara seluruh mutasi lintas workflow memanggil invalidateQueries secara eksplisit.
+    queries: { retry: 1, retryDelay: 1_000, staleTime: 10_000 },
   },
 });
 

@@ -1,5 +1,7 @@
 import { confirmDiscardDraft, useDraftGuard } from "@/lib/use-draft-guard";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
+import { emitUndoStockToast } from "@/api/inventory-undo";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -64,14 +66,15 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
   const [filter, setFilter] = useState<RestockFilter>("all");
   const [unfilled, setUnfilled] = useState<Set<number>>();
   const [sheet, setSheet] = useState<"fill" | "confirm">();
-  const [counted, setCounted] = useState(false);
   const [completed, setCompleted] = useState(false);
   const formId = useId();
+  const queryClient = useQueryClient();
   const releaseRef = useRef(() => {});
-  const mutation = useStockMutation(product.id, (count) => {
+  const mutation = useStockMutation(product.id, (count, receipts) => {
     setCompleted(true);
     setSheet(undefined);
     releaseRef.current();
+    emitUndoStockToast(queryClient, product.id, `Restock ${count} ukuran disimpan`, receipts);
     onSaved(`Restock ${count} ukuran berhasil disimpan.`, product.id);
   });
   const releaseDraft = useDraftGuard(
@@ -113,7 +116,6 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
 
   function closeSheet() {
     setSheet(undefined);
-    setCounted(false);
     if (mutation.conflict) mutation.reset();
   }
 
@@ -191,7 +193,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
       {sheet === "confirm" && (
         <InventorySheet title="Konfirmasi restock" onClose={closeSheet} dismissible={!mutation.pending} footer={
           mutation.conflict ? <Button type="button" className="h-11 w-full rounded-full" onClick={closeSheet}>Periksa stok terbaru</Button> :
-          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || completed || (!mutation.uncertain && (!counted || invalid || maxReached))}>
+          <Button type="submit" form={formId} className="h-11 w-full rounded-full" disabled={mutation.pending || completed || (!mutation.uncertain && (invalid || maxReached))}>
             {mutation.pending ? "Menyimpan…" : mutation.uncertain ? "Coba lagi" : "Terapkan restock"}
           </Button>
         }>
@@ -199,7 +201,7 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
             event.preventDefault();
             if (completed) return;
             if (mutation.uncertain) mutation.retry();
-            else if (!mutation.conflict && counted && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
+            else if (!mutation.conflict && !invalid && !maxReached) mutation.save({ reason: "barang_masuk", changes });
           }}>
             {invalid && <p role="alert" className="text-sm text-destructive">Stok atau ukuran berubah. Tutup dan periksa kembali isian.</p>}
             <ul className="divide-y divide-border rounded-search border border-border bg-background px-3">
@@ -210,10 +212,6 @@ function RestockForm({ product, onSaved }: { product: Product; onSaved: RestockS
               ))}
             </ul>
             <p className="rounded-lg border border-border bg-background p-3 text-sm font-medium text-ready">{filled.length} motif · Total +{catalogNumber.format(total)} pcs</p>
-            <label className="flex min-h-11 items-center gap-2 rounded-search border border-border bg-secondary px-3 text-sm">
-              <input type="checkbox" className="size-5 shrink-0 accent-info" checked={counted} onChange={(event) => setCounted(event.currentTarget.checked)} disabled={mutation.pending} />
-              Barang masuk sudah saya hitung
-            </label>
             <StockMutationError error={mutation.error} uncertain={mutation.uncertain} pending={mutation.pending} pendingLabel="Menyimpan restock…" />
           </form>
         </InventorySheet>

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
+import { dailyReportKey } from "@/api/daily-report";
 import {
   bulkDeduction, fetchPartnerStores, fetchSynergyItems, partnerStoresKey, synergyKey,
   updatePartnerStore, type SynergyItem, type SynergyView,
@@ -64,7 +65,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
       scope: "synergy:bulk-deduction",
       kindLabel: "Potongan massal Sinergi",
     }),
-    invalidate: [synergyKey, partnerStoresKey],
+    invalidate: [synergyKey, partnerStoresKey, dailyReportKey],
     onSuccess: () => {
       setSelected(new Set());
       emitToast({ title: "Potongan massal diterapkan" });

@@ -205,6 +205,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const reportQuery = useQuery({
     queryKey: [...dailyReportKey, date, includeCash ? "1" : "0"],
     queryFn: ({ signal }) => fetchDailyReport(date, includeCash, signal),
+    staleTime: 0,
     refetchOnMount: "always",
   });
 

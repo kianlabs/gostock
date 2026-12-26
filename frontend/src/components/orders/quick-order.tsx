@@ -49,7 +49,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const customerId = existing ? 0 : Number(params.get("pelanggan"));
   const customer = useQuery({ queryKey: [...customerKey, customerId], queryFn: ({ signal }) => fetchCustomer(customerId, signal), enabled: customerId > 0 });
   const existingOrder = useQuery({ queryKey: ["orders", existing], queryFn: ({ signal }) => fetchOrder(existing!, signal), enabled: !!existing });
-  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal) });
+  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal), staleTime: 30_000 });
   const hasDraft = Object.values(selection).some((quantity) => quantity > 0) || draft !== initialOrderForm;
   const mutation = useOrderWrite((id) => {
     emitToast({

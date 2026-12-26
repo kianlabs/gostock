@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { dailyReportKey } from "@/api/daily-report";
+import { dashboardKey } from "@/api/dashboard";
 import { ordersKey } from "@/api/orders";
 import {
   fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
@@ -52,7 +54,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
       scope: `synergy:item:${item.id}`,
       kindLabel: "Tindakan barang Sinergi",
     }),
-    invalidate: [synergyKey, ordersKey, ["partner-stores"], ["finance"]],
+    invalidate: [synergyKey, ordersKey, dashboardKey, dailyReportKey, ["partner-stores"], ["finance"]],
     onSuccess: () => {
       setPanel(undefined);
       emitToast({ title: "Barang Sinergi diperbarui", detail: `${item.store_name} · ${item.item_name}` });

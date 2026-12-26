@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  ChevronRight, ClipboardList, Handshake, MessageCircle,
+  ChevronRight, ClipboardList, FileText, Handshake, MessageCircle,
   PackagePlus, Plus, SquarePlus, Users, Wallet,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -46,7 +46,7 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
   const summary = useQuery({
     queryKey: dashboardKey,
     queryFn: ({ signal }) => fetchDashboardSummary(signal),
-    refetchOnMount: "always",
+    staleTime: 10_000,
     refetchInterval: 60_000,
   });
   const data = summary.data;
@@ -153,6 +153,19 @@ export function DashboardScreen({ admin }: { admin?: ReactNode }) {
             );
           })}
         </div>
+        <InsetGroup className="mt-2.5">
+          <a
+            href="#/rekap"
+            className="app-control flex min-h-[56px] items-center gap-3 px-4 py-3 text-left"
+          >
+            <FileText aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-medium text-foreground">Rekap Harian</span>
+              <span className="block text-xs text-muted-foreground">Totalan penjualan &amp; kas 16.00 WIB</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          </a>
+        </InsetGroup>
       </section>
 
       <section className="mt-6" aria-label="Perlu ditangani">

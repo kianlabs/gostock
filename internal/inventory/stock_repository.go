@@ -12,8 +12,18 @@ import (
 
 const stockHistoryPageSize = 30
 
+type StockChangeReceipt struct {
+	VariantID      int    `json:"variant_id"`
+	Size           string `json:"size"`
+	MovementID     int    `json:"movement_id"`
+	PhysicalBefore int    `json:"physical_before"`
+	PhysicalAfter  int    `json:"physical_after"`
+	ReservedAfter  int    `json:"reserved_after"`
+}
+
 type StockResult struct {
-	Updated int `json:"updated"`
+	Updated  int                  `json:"updated"`
+	Receipts []StockChangeReceipt `json:"receipts,omitempty"`
 }
 
 type StockHistory struct {
@@ -70,12 +80,13 @@ func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, requ
 			return err
 		}
 		for _, change := range request.Changes {
-			updated, err := applyStockChange(ctx, tx, productID, request.Reason, change)
+			receipt, updated, err := applyStockChange(ctx, tx, productID, request.Reason, change)
 			if err != nil {
 				return err
 			}
 			if updated {
 				result.Updated++
+				result.Receipts = append(result.Receipts, receipt)
 			}
 		}
 		return op.Save(ctx, tx, result)
@@ -83,55 +94,72 @@ func (r *ProductRepository) AdjustStock(ctx context.Context, productID int, requ
 	return result, err
 }
 
-func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason string, change StockChange) (bool, error) {
+func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason string, change StockChange) (StockChangeReceipt, bool, error) {
 	before := Variant{ID: change.VariantID}
 	err := tx.QueryRowContext(ctx, `SELECT v.size, v.stock, v.reserved FROM variants v
 		JOIN motifs m ON m.id = v.motif_id WHERE v.id = ? AND m.product_id = ? AND m.archived_at IS NULL`,
 		change.VariantID, productID).Scan(&before.Size, &before.Stock, &before.Reserved)
 	if errors.Is(err, sql.ErrNoRows) && change.ExpectedSize != "" {
-		return false, fmt.Errorf("%w: ukuran tidak lagi tersedia", database.ErrConflict)
+		return StockChangeReceipt{}, false, fmt.Errorf("%w: ukuran tidak lagi tersedia", database.ErrConflict)
 	}
 	if err != nil {
-		return false, err
+		return StockChangeReceipt{}, false, err
 	}
 	if change.ExpectedSize != "" && change.ExpectedSize != before.Size {
-		return false, fmt.Errorf("%w: periksa kembali ukuran", database.ErrConflict)
+		return StockChangeReceipt{}, false, fmt.Errorf("%w: periksa kembali ukuran", database.ErrConflict)
 	}
 	// Koreksi menetapkan jumlah fisik akhir. Restock mengirim selisih saja.
 	if change.Expected != nil && *change.Expected != before.Stock {
-		return false, fmt.Errorf("%w: muat ulang stok fisik", database.ErrConflict)
+		return StockChangeReceipt{}, false, fmt.Errorf("%w: muat ulang stok fisik", database.ErrConflict)
 	}
 	after := *change.Quantity
 	if reason == "barang_masuk" {
 		if *change.Quantity > MaxValue-before.Stock {
-			return false, httpapi.InputError("Stok fisik melebihi batas.")
+			return StockChangeReceipt{}, false, httpapi.InputError("Stok fisik melebihi batas.")
 		}
 		after += before.Stock
 	}
 	if after < before.Reserved {
-		return false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", database.ErrConflict, before.Size)
+		return StockChangeReceipt{}, false, fmt.Errorf("%w: stok fisik ukuran %s di bawah Keep", database.ErrConflict, before.Size)
 	}
 	if (reason == "rusak" || reason == "retur_supplier") && after > before.Stock {
-		return false, httpapi.InputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")
+		return StockChangeReceipt{}, false, httpapi.InputError("Barang rusak dan retur supplier hanya untuk pengurangan stok.")
 	}
 	if after == before.Stock {
-		return false, nil
+		return StockChangeReceipt{}, false, nil
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE variants SET stock = ? WHERE id = ?", after, before.ID)
 	if err != nil {
-		return false, fmt.Errorf("update variant stock: %w", err)
+		return StockChangeReceipt{}, false, fmt.Errorf("update variant stock: %w", err)
 	}
-	return true, insertMovement(ctx, tx, before, after, reason)
+	movementID, err := insertMovementID(ctx, tx, before, after, reason)
+	if err != nil {
+		return StockChangeReceipt{}, false, err
+	}
+	return StockChangeReceipt{
+		VariantID:      before.ID,
+		Size:           before.Size,
+		MovementID:     movementID,
+		PhysicalBefore: before.Stock,
+		PhysicalAfter:  after,
+		ReservedAfter:  before.Reserved,
+	}, true, nil
 }
 
 func insertMovement(ctx context.Context, tx *sql.Tx, before Variant, after int, reason string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO stock_movements
+	_, err := insertMovementID(ctx, tx, before, after, reason)
+	return err
+}
+
+func insertMovementID(ctx context.Context, tx *sql.Tx, before Variant, after int, reason string) (int, error) {
+	var id int
+	err := tx.QueryRowContext(ctx, `INSERT INTO stock_movements
 		(variant_id, size, reason, physical_before, physical_after, reserved_before, reserved_after)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, before.ID, before.Size, reason, before.Stock, after, before.Reserved, before.Reserved)
+		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, before.ID, before.Size, reason, before.Stock, after, before.Reserved, before.Reserved).Scan(&id)
 	if err != nil {
-		return fmt.Errorf("insert stock movement: %w", err)
+		return 0, fmt.Errorf("insert stock movement: %w", err)
 	}
-	return nil
+	return id, nil
 }
 
 func (r *ProductRepository) StockHistory(ctx context.Context, productID, motifID, before int, filterType ...string) (StockHistory, error) {

@@ -3,10 +3,13 @@ import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Images, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { dashboardKey } from "@/api/dashboard";
 import { generateRequestKey, isUncertainMutationError } from "@/api/inventory";
-import { createMotifs, previewMotifs, type NewMotif } from "@/api/motifs";
+import { emitUndoMotifsToast } from "@/api/inventory-undo";
+import { createMotifs, type NewMotif } from "@/api/motifs";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
+import { prepareUploadPhoto } from "@/lib/photo-upload";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { SingleMotifFields } from "./single-motif-fields";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -20,8 +23,14 @@ import { MotifCreateRow } from "./motif-create-rows";
 import { MotifMassFill } from "./motif-mass-fill";
 import { InventorySheet } from "./stock-sheet";
 
-const photoFormats = "image/jpeg,image/png";
+const photoFormats = "image/jpeg,image/png,image/webp,image/heic,image/heif";
+const allowedDirectFormats = new Set(["image/jpeg", "image/png"]);
 const mib = 1024 * 1024;
+
+function suggestedModelSizes(product: Product): string[] {
+  const latest = product.motifs[product.motifs.length - 1];
+  return latest ? latest.variants.map((variant) => variant.size) : [];
+}
 
 type CreateSheet = "defaults" | "fill" | number;
 type Review = { motifs: NewMotif[]; key: string; stock: number };
@@ -29,8 +38,10 @@ type Review = { motifs: NewMotif[]; key: string; stock: number };
 export function MotifCreate({ product, bulk, onClose, onSaved }: {
   product: Product; bulk: boolean; onClose: () => void; onSaved: (message: string) => void;
 }) {
-  const [rows, setRows] = useState<MotifDraft[]>(() => bulk ? [] : [{ id: 0, name: "", variants: [], customSizes: false }]);
-  const [sizes, setSizes] = useState<string[]>([]);
+  const initialSizes = suggestedModelSizes(product);
+  const [rows, setRows] = useState<MotifDraft[]>(() =>
+    bulk ? [] : [{ id: 0, name: "", variants: applySizes([], initialSizes), customSizes: false }]);
+  const [sizes, setSizes] = useState<string[]>(() => initialSizes);
   const defaultPhoto = undefined;
   const [modelPhoto, setModelPhoto] = useState<string | undefined>(defaultPhoto);
   const [batchPrice, setBatchPrice] = useState("");
@@ -39,7 +50,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const [showErrors, setShowErrors] = useState(false);
   const [sheet, setSheet] = useState<CreateSheet>();
   const [review, setReview] = useState<Review>();
+  const [singlePending, setSinglePending] = useState<Review>();
   const [photoError, setPhotoError] = useState("");
+  const [preparingPhotos, setPreparingPhotos] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const nextID = useRef(1);
@@ -50,12 +63,9 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const states = rows.map((row) => readMotifDraft(row, price ?? null));
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
-  const dirty = !!batchPrice || modelPhoto !== defaultPhoto || sizes.length > 0 || rows.some((row) => row.photo || row.name || row.variants.length);
+  const dirty = !!batchPrice || modelPhoto !== defaultPhoto
+    || rows.some((row) => row.photo || row.name || row.variants.some((v) => v.stock !== "" || v.price !== ""));
   const title = bulk ? "Tambah banyak motif" : "Tambah motif";
-  const preview = useMutation({
-    mutationFn: (motifs: NewMotif[]) => previewMotifs(product.id, motifs),
-    networkMode: "always",
-  });
   const save = useMutation({
     mutationFn: (request: Review) => createMotifs(product.id, request.motifs, request.key),
     networkMode: "always",
@@ -66,35 +76,48 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
         return { ...item, motifs: [...item.motifs, ...added] };
       }));
       void queryClient.invalidateQueries({ queryKey: productsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: dashboardKey });
+      emitUndoMotifsToast(queryClient, product.id, created);
     },
   });
   const uncertain = save.isError && isUncertainMutationError(save.error);
+  const singleLocked = !bulk && uncertain && !!singlePending;
   const releaseDraft = useDraftGuard(dirty || uncertain, uncertain
     ? "Penyimpanan motif belum terkonfirmasi. Jika keluar sekarang, periksa katalog sebelum menyimpan ulang. Tetap keluar?"
     : undefined);
-  const submitting = preview.isPending || save.isPending;
+  const submitting = preparingPhotos || save.isPending;
 
-  function addPhotos(files: File[]) {
+  async function addPhotos(files: File[]) {
     if (!files.length) return;
     setPhotoError("");
-    if (files.some((file) => !photoFormats.split(",").includes(file.type) || file.size > 5 * mib || file.size === 0)) {
-      setPhotoError("Pilih foto JPEG atau PNG berukuran maksimal 5 MiB per foto.");
+    if (bulk && rows.length + files.length > maxPhotosPerBatch) {
+      setPhotoError("Maksimal 24 foto dalam satu batch.");
       return;
     }
-    if (!bulk) {
-      setModelPhoto(undefined);
-      setRows((current) => [{ ...current[0], photo: files[0] }]);
-      return;
+    setPreparingPhotos(true);
+    try {
+      const prepared = await Promise.all(files.map((file) => prepareUploadPhoto(file)));
+      if (prepared.some((file) => !allowedDirectFormats.has(file.type) || file.size > 5 * mib || file.size === 0)) {
+        setPhotoError("Pilih foto JPEG atau PNG berukuran maksimal 5 MiB per foto.");
+        return;
+      }
+      if (!bulk) {
+        setModelPhoto(undefined);
+        setRows((current) => [{ ...current[0], photo: prepared[0] }]);
+        return;
+      }
+      const bytes = [...rows.flatMap((row) => row.photo ? [row.photo] : []), ...prepared].reduce((sum, file) => sum + file.size, 0);
+      if (rows.length + prepared.length > maxPhotosPerBatch || bytes > 31 * mib) {
+        setPhotoError("Maksimal 24 foto dan total 31 MiB dalam satu batch.");
+        return;
+      }
+      const added = prepared.map((photo) => ({
+        id: nextID.current++, photo, name: "", variants: applySizes([], sizes), customSizes: false,
+      }));
+      setRows((current) => [...current, ...added]);
+    } finally {
+      setPreparingPhotos(false);
     }
-    const bytes = [...rows.flatMap((row) => row.photo ? [row.photo] : []), ...files].reduce((sum, file) => sum + file.size, 0);
-    if (rows.length + files.length > maxPhotosPerBatch || bytes > 31 * mib) {
-      setPhotoError("Maksimal 24 foto dan total 31 MiB dalam satu batch.");
-      return;
-    }
-    const added = files.map((photo) => ({
-      id: nextID.current++, photo, name: "", variants: applySizes([], sizes), customSizes: false,
-    }));
-    setRows((current) => [...current, ...added]);
   }
 
   async function updateDefaults(selected: string[]) {
@@ -105,30 +128,49 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     setSheet(undefined);
   }
 
-  function openReview() {
-    setShowErrors(true);
-    if (busy.current || !rows.length || complete !== rows.length || price === undefined) return;
+  function submitSave(request: Review) {
+    if (busy.current) return;
     busy.current = true;
-    preview.reset();
-    save.reset();
-    const motifs = rows.map(({ name, photo }, index) => ({ name, photo, model_photo_url: modelPhoto, variants: states[index].variants }));
-    preview.mutate(motifs, {
-      onSuccess: (result) => setReview({ motifs, stock: result.stock, key: generateRequestKey() }),
+    save.mutate(request, {
+      onSuccess: () => {
+        releaseDraft();
+        setSinglePending(undefined);
+        const count = request.motifs.length;
+        onSaved(count === 1 ? "Motif berhasil disimpan." : `${count} motif berhasil disimpan.`);
+      },
+      onError: (error) => {
+        if (!isUncertainMutationError(error)) {
+          setSinglePending(undefined);
+        }
+      },
       onSettled: () => { busy.current = false; },
     });
   }
 
+  function openReview() {
+    if (!bulk && uncertain && singlePending) {
+      if (busy.current) return;
+      // Ulangi persis snapshot payload + Idempotency-Key asli agar replay 201 tidak pernah bentrok 409.
+      submitSave(singlePending);
+      return;
+    }
+    setShowErrors(true);
+    if (busy.current || preparingPhotos || !rows.length || complete !== rows.length || price === undefined) return;
+    const motifs = rows.map(({ name, photo }, index) => ({ name, photo, model_photo_url: modelPhoto, variants: states[index].variants }));
+    if (!bulk) {
+      const request: Review = { motifs, stock: total, key: generateRequestKey() };
+      setSinglePending(request);
+      save.reset();
+      submitSave(request);
+      return;
+    }
+    save.reset();
+    setReview({ motifs, stock: total, key: generateRequestKey() });
+  }
+
   function confirm() {
     if (!review || busy.current) return;
-    busy.current = true;
-    save.mutate(review, {
-      onSuccess: () => {
-        releaseDraft();
-        const count = review.motifs.length;
-        onSaved(count === 1 ? "Motif berhasil disimpan." : `${count} motif berhasil disimpan.`);
-      },
-      onSettled: () => { busy.current = false; },
-    });
+    submitSave(review);
   }
 
   const activeRow = rows.find((row) => row.id === sheet);
@@ -143,7 +185,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
           </p>
         </div>
         <Button type="button" className="h-[52px] rounded-full px-4" disabled={submitting || !rows.length}
-          onClick={openReview}>{preview.isPending ? "Memeriksa…" : bulk ? "Simpan semua" : "Simpan motif"}</Button>
+          onClick={openReview}>{preparingPhotos ? "Memproses…" : save.isPending ? "Menyimpan…" : !bulk && uncertain ? "Coba lagi" : bulk ? "Simpan semua" : "Simpan motif"}</Button>
       </div>
     </div>
   }>
@@ -156,11 +198,11 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       </div>
     </header>
 
-    <fieldset disabled={submitting} aria-busy={submitting}>
+    <fieldset disabled={submitting || singleLocked} aria-busy={submitting}>
       <input ref={fileInput} className="hidden" type="file" accept={photoFormats} multiple={bulk} aria-label="Foto dari galeri"
-        onChange={(event) => { addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+        onChange={(event) => { void addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
       {!bulk && <input ref={cameraInput} className="hidden" type="file" accept={photoFormats} capture="environment" aria-label="Ambil foto"
-        onChange={(event) => { addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />}
+        onChange={(event) => { void addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />}
 
       {bulk ? <>
         <div className="grid grid-cols-2 gap-x-2 gap-y-3 rounded-motif bg-card p-3">
@@ -240,8 +282,12 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
         {bulk && incompleteOnly && complete === rows.length && <p className="text-sm text-muted-foreground">Semua motif sudah lengkap.</p>}
       </div>}
       {showErrors && price === undefined && <p role="alert" className="mt-3 text-sm text-destructive">Masukkan harga berupa Rupiah bulat.</p>}
-      <PendingNotice pending={preview.isPending || save.isPending} label={preview.isPending ? "Memeriksa stok awal…" : "Menyimpan motif…"} className="mt-3" />
-      {preview.isError && <p role="alert" className="mt-3 text-sm text-destructive">{preview.error.message}</p>}
+      <PendingNotice pending={preparingPhotos || save.isPending} label={preparingPhotos ? "Memproses foto…" : "Menyimpan motif…"} className="mt-3" />
+      {!bulk && save.isError && <div role="alert" className="mt-3 space-y-2 rounded-search bg-card p-3 text-sm text-destructive">
+        <p>{uncertain ? "Penyimpanan belum terkonfirmasi. Ketuk Coba lagi untuk memastikan permintaan yang sama." : save.error.message}</p>
+        {uncertain && <Button type="button" variant="secondary" className={cn(motifActionClass, "w-full")}
+          onClick={() => { setSinglePending(undefined); releaseDraft(); void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
+      </div>}
 
     </fieldset>
     {sheet === "defaults" && <MotifSizePicker title="Ukuran bawaan" sizes={sizes}
