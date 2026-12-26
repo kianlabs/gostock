@@ -145,12 +145,12 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold text-foreground">{order.customer_name}</span>
-            <span className="block text-[13px] text-muted-foreground">+{order.customer_phone}</span>
+            <span className="block text-[13px] text-muted-foreground">{order.customer_phone ? `+${order.customer_phone}` : "Tanpa nomor WhatsApp"}</span>
           </span>
         </a>
-        <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
+        {order.customer_phone && <Button variant="secondary" className="h-11 shrink-0 rounded-full px-4 text-xs font-medium" nativeButton={false} render={<a href={`https://wa.me/${order.customer_phone}`} target="_blank" rel="noopener noreferrer" />}>
           <MessageCircle aria-hidden="true" className="size-3.5" /> Chat WA
-        </Button>
+        </Button>}
       </div>
     </InsetGroup>
 

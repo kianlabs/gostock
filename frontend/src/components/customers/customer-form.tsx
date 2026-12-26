@@ -56,7 +56,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
     event.preventDefault();
     if (sending.current || changed) return;
     if (!draft.name.trim()) { setValidationError("Nama pelanggan wajib diisi."); return; }
-    if (!normalizePhoneInput(draft.phone)) {
+    if (draft.phone.trim() && !normalizePhoneInput(draft.phone)) {
       setValidationError("Masukkan nomor WhatsApp yang valid, misalnya 08… atau +62…");
       return;
     }
@@ -70,7 +70,7 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
     <fieldset className="grid min-w-0 gap-4" disabled={mutation.isPending}>
       <Field label="Nama pelanggan"><input autoComplete="name" className={fieldClass} maxLength={120} value={draft.name} aria-invalid={!!validationError && !draft.name.trim() || undefined}
         onChange={(event) => update("name", event.currentTarget.value)} /></Field>
-      <Field label="Nomor WhatsApp"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} aria-invalid={!!validationError && !!draft.name.trim() || undefined}
+      <Field label="Nomor WhatsApp (opsional)"><input type="tel" autoComplete="tel" className={fieldClass} maxLength={40} value={draft.phone} aria-invalid={!!validationError && !!draft.name.trim() || undefined}
         placeholder="08… atau +62…" onChange={(event) => update("phone", event.currentTarget.value)} /></Field>
       <Field label="Alamat (opsional)"><textarea autoComplete="street-address" className={fieldClass} rows={2} maxLength={500} value={draft.address}
         onChange={(event) => update("address", event.currentTarget.value)} /></Field>
