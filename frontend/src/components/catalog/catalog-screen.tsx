@@ -11,6 +11,7 @@ import { ModelCard, type CatalogModel } from "./model-card";
 
 const modelFilterOptions = [
   { id: "all", label: "Semua" },
+  { id: "attention", label: "Perlu dicek" },
   { id: "ready", label: "Ready" },
   { id: "out", label: "Habis" },
   { id: "empty", label: "Kosong" },
@@ -38,6 +39,7 @@ export interface CatalogScreenProps {
   notice?: string;
   onAddMany?: () => void;
   onRestockMany?: () => void;
+  onReconcile?: () => void;
 }
 
 export function CatalogScreen({
@@ -54,6 +56,7 @@ export function CatalogScreen({
   notice,
   onAddMany,
   onRestockMany,
+  onReconcile,
 }: CatalogScreenProps) {
   const contentStatus = status ?? (models.length === 0 ? { kind: "empty", message: "Belum ada model." } as const : undefined);
   const list = useMovingList();
@@ -108,7 +111,7 @@ export function CatalogScreen({
       )}
 
       <div className="mt-2">
-        <CatalogBatchActions onAddMany={onAddMany} onRestockMany={onRestockMany} />
+        <CatalogBatchActions onAddMany={onAddMany} onRestockMany={onRestockMany} onReconcile={onReconcile} />
       </div>
 
       {notice && (

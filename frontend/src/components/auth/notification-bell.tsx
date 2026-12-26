@@ -15,7 +15,7 @@ const POPOVER_WIDTH = 340;
 // keterbatasannya. Desktop memakai popover, mobile bottom sheet; isi
 // keduanya sama (toggle, status izin/langganan, panduan instalasi PWA).
 export function NotificationBell() {
-  const { status, busy, message, error, toggle, refresh } = useNotificationToggle();
+  const { status, serverStatus, busy, testing, message, error, testMessage, testError, toggle, sendTest, refresh } = useNotificationToggle();
   const [open, setOpen] = useState(false);
   const [desktop, setDesktop] = useState(
     () => typeof window !== "undefined" && window.matchMedia(DESKTOP_QUERY).matches,
@@ -131,10 +131,15 @@ export function NotificationBell() {
       </header>
       <NotificationToggle
         status={status}
+        serverStatus={serverStatus}
         busy={busy}
+        testing={testing}
         message={message}
         error={error}
+        testMessage={testMessage}
+        testError={testError}
         onToggle={toggle}
+        onSendTest={sendTest}
       />
     </>
   );

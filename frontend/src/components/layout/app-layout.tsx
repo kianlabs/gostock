@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { HeaderActions } from "@/components/auth/header-actions";
 import { cn } from "@/lib/utils";
-import { activeTabFromHash } from "@/lib/navigation";
+import { activeTabFromHash, getSavedScrollPosition } from "@/lib/navigation";
 import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
 import { PendingRecoveryBanner } from "./pending-recovery-banner";
 
@@ -20,9 +20,21 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!enterFrom && document.activeElement !== document.body) return;
-    window.scrollTo(0, 0);
-    mainRef.current?.focus({ preventScroll: true });
+    if (enterFrom === "right") {
+      window.scrollTo(0, 0);
+      mainRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const saved = getSavedScrollPosition(window.location.hash);
+    if (enterFrom === "left") {
+      window.scrollTo(0, saved ?? 0);
+      mainRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (document.activeElement === document.body) {
+      if (saved !== undefined) window.scrollTo(0, saved);
+      mainRef.current?.focus({ preventScroll: true });
+    }
   }, [enterFrom]);
 
   return (

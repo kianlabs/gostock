@@ -2,9 +2,13 @@ package inventory
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/jpeg"
+	"path/filepath"
 	"testing"
+
+	"github.com/kianlabs/gostock/internal/database"
 )
 
 func TestCalculateAvailableStock(t *testing.T) {
@@ -109,6 +113,51 @@ func TestInventoryThumbnailOrientationFallsBackForInvalidMetadata(t *testing.T) 
 		}
 		if cfg.Width != tc.width || cfg.Height != tc.height || !bytes.Equal(photo.Original, original) {
 			t.Errorf("orientation %d: preview %dx%d, want %dx%d and unmodified original", tc.orientation, cfg.Width, cfg.Height, tc.width, tc.height)
+		}
+	}
+}
+
+func TestFindAllSortsModelsCaseInsensitiveAZAndPreservesMotifOrder(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "sort.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	statements := []string{
+		`INSERT INTO products(id, name, price) VALUES (1, 'zara', 100000), (2, 'Aisha', 90000), (3, 'bunga', 80000), (4, 'Baju', 70000)`,
+		`INSERT INTO motifs(id, product_id, name, image_url) VALUES (10, 2, 'Motif 001', ''), (11, 2, 'Motif 002', ''), (12, 2, 'Alpha', '')`,
+	}
+	for _, stmt := range statements {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := &ProductRepository{db: db}
+	products, err := repo.FindAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotNames := make([]string, 0, len(products))
+	for _, p := range products {
+		gotNames = append(gotNames, p.Name)
+	}
+	wantNames := []string{"Aisha", "Baju", "bunga", "zara"}
+	if len(gotNames) != len(wantNames) {
+		t.Fatalf("got %v, want %v", gotNames, wantNames)
+	}
+	for i := range wantNames {
+		if gotNames[i] != wantNames[i] {
+			t.Fatalf("index %d: got %v, want %v", i, gotNames, wantNames)
+		}
+	}
+	gotMotifs := []int{products[0].Motifs[0].ID, products[0].Motifs[1].ID, products[0].Motifs[2].ID}
+	wantMotifs := []int{10, 11, 12}
+	for i := range wantMotifs {
+		if gotMotifs[i] != wantMotifs[i] {
+			t.Fatalf("motif order changed: got %v, want %v", gotMotifs, wantMotifs)
 		}
 	}
 }

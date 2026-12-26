@@ -146,8 +146,10 @@ func TestNotificationEndpointsRequireAuth(t *testing.T) {
 	router := buildRouter(f.db, testAdmin(t, f.db, false), nil, notifications.NewEphemeral(f.db))
 	for _, probe := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/notifications/config", ""},
+		{http.MethodGet, "/api/notifications/status?device_id=" + notificationDeviceA, ""},
 		{http.MethodPut, "/api/notifications/subscriptions", `{"device_id":"` + notificationDeviceA + `"}`},
 		{http.MethodPost, "/api/notifications/subscriptions/disable", `{"device_id":"` + notificationDeviceA + `"}`},
+		{http.MethodPost, "/api/notifications/test", `{"device_id":"` + notificationDeviceA + `"}`},
 	} {
 		response := authTestRequest(router, probe.method, probe.path, probe.body, nil, "")
 		requireInventoryStatus(t, response, http.StatusUnauthorized)

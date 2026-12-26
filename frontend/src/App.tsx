@@ -12,7 +12,7 @@ import { StockAdjustSheet, type StockAdjustMode } from "@/components/inventory/s
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
 import { catalogHref, useCatalogNavigation, type CatalogLink, type CatalogRoute } from "@/lib/catalog-navigation";
-import { toCatalogModel, toMotifDetail, toMotifGallery } from "@/lib/catalog-view-data";
+import { toCatalogModel, toMotifDetail, toMotifGallery, isLowOrOutReady, sortProductsAZ } from "@/lib/catalog-view-data";
 import { getCatalogEntryReturnHash } from "@/lib/navigation";
 import { confirmDiscardDraft, hasUnsavedDraft } from "@/lib/use-draft-guard";
 
@@ -20,6 +20,7 @@ import { confirmDiscardDraft, hasUnsavedDraft } from "@/lib/use-draft-guard";
 const AddModelScreen = lazy(() => import("@/components/catalog/add-model-screen").then((m) => ({ default: m.AddModelScreen })));
 const MotifEditor = lazy(() => import("@/components/inventory/motif-editor").then((m) => ({ default: m.MotifEditor })));
 const RestockScreen = lazy(() => import("@/components/inventory/restock-screen").then((m) => ({ default: m.RestockScreen })));
+const StockReconcileScreen = lazy(() => import("@/components/inventory/stock-reconcile-screen").then((m) => ({ default: m.StockReconcileScreen })));
 const StockHistoryScreen = lazy(() => import("@/components/inventory/stock-history-screen").then((m) => ({ default: m.StockHistoryScreen })));
 
 const subscreenFallback = (
@@ -109,7 +110,7 @@ function App() {
     };
   }
 
-  const products = catalog.data ?? [];
+  const products = sortProductsAZ(catalog.data ?? []);
   function openDialog(kind: "select-model" | "manage" | "delete-mistake") {
     if (href) setDialog({ kind, route: href });
   }
@@ -131,6 +132,9 @@ function App() {
   if (route.kind === "models") {
     if (catalog.data && route.view === "restock") {
       return <Suspense fallback={subscreenFallback}><RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={entryBackLink()} onSaved={(message) => complete(message, modelRoute)} /></Suspense>;
+    }
+    if (catalog.data && route.view === "cocokkan") {
+      return <Suspense fallback={subscreenFallback}><StockReconcileScreen products={products} backLink={linkTo(modelRoute, true)} onFinished={(message) => complete(message, modelRoute)} /></Suspense>;
     }
     const query = searchTerm(route.modelSearch);
     const setSearch = (modelSearch: string) => {
@@ -174,6 +178,7 @@ function App() {
         notice={notice ?? refetchNotice}
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
+        onReconcile={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "cocokkan" }) : undefined}
       />
       {(activeDialog?.kind === "select-model" || (!status && route.view === "pilih-model")) && <InventorySheet title="Pilih model" onClose={() => {
         closeDialog();
@@ -222,16 +227,13 @@ function App() {
     const query = searchTerm(route.motifSearch);
     const motifs = gallery?.motifs
       .filter((motif) => matches(motif.name, query) && matchesStock(motif.ready, route.filter))
-      .map((motif) => {
-        const control = motif.stockControl;
-        if (control?.kind === "stepper") {
-          return { ...motif, stockControl: {
-            ...control, onDecrease: control.physical > motif.keep ? () => openStock(motif.id, -1, "reduce") : undefined,
-            onIncrease: () => openStock(motif.id, 1, "add"),
-          } };
-        }
-        return control ? { ...motif, stockControl: { ...control, onAdjust: () => openStock(motif.id) } } : motif;
-      });
+      .map((motif) => ({
+        ...motif,
+        keepHref: `#/pesanan/catat?model=${route.productId}&motif=${motif.id}`,
+        onRestock: product?.motifs.find(({ id }) => id === motif.id)?.variants.length
+          ? () => openStock(motif.id, 0, "add")
+          : undefined,
+      }));
 
     if (!status && gallery?.motifs.length && motifs?.length === 0) {
       status = {
@@ -328,7 +330,8 @@ function App() {
   </>;
 }
 
-function matchesModelFilter(model: { motifCount?: number; ready?: number }, filter: ModelFilter) {
+function matchesModelFilter(model: { motifCount?: number; ready?: number; attentionCount?: number }, filter: ModelFilter) {
+  if (filter === "attention") return (model.attentionCount ?? 0) > 0;
   if (filter === "ready") return (model.ready ?? 0) > 0;
   if (filter === "out") return (model.motifCount ?? 0) > 0 && (model.ready ?? 0) === 0;
   if (filter === "empty") return (model.motifCount ?? 0) === 0;
@@ -344,6 +347,7 @@ function matches(name: string, query: string) {
 }
 
 function matchesStock(ready: number, filter: Extract<CatalogRoute, { kind: "gallery" }>["filter"]) {
+  if (filter === "attention") return isLowOrOutReady(ready);
   if (filter === "ready") return ready > 0;
   if (filter === "out-of-stock") return ready === 0;
   return true;

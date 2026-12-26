@@ -1,4 +1,4 @@
-import { ArrowLeft, Images, PackagePlus, Plus, Search } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, Images, PackagePlus, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { useSlowPending } from "@/lib/use-slow-pending";
@@ -75,21 +75,25 @@ export function CatalogBackButton({ label, link }: { label: string; link?: Catal
   );
 }
 
-export function CatalogBatchActions({ onAddMany, onRestockMany, compact }: {
+export function CatalogBatchActions({ onAddMany, onRestockMany, onReconcile, compact }: {
   onAddMany?: () => void;
   onRestockMany?: () => void;
+  onReconcile?: () => void;
   compact?: boolean;
 }) {
-  if (!onAddMany && !onRestockMany) return null;
+  if (!onAddMany && !onRestockMany && !onReconcile) return null;
   const className = cn("h-11 min-w-0 gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground", compact ? "" : "justify-start");
 
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <Button variant="ghost" className={className} onClick={onAddMany} disabled={!onAddMany}>
+      {onAddMany && <Button variant="ghost" className={className} onClick={onAddMany}>
         <Images aria-hidden="true" className="size-4" />Tambah banyak
-      </Button>
+      </Button>}
       {onRestockMany && <Button variant="ghost" className={className} onClick={onRestockMany}>
         <PackagePlus aria-hidden="true" className="size-4" />Restock
+      </Button>}
+      {onReconcile && <Button variant="ghost" className={className} onClick={onReconcile}>
+        <ClipboardCheck aria-hidden="true" className="size-4" />Cocokkan
       </Button>}
     </div>
   );

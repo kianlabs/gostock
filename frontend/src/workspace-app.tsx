@@ -5,8 +5,8 @@ import { reconcileNotifications, resolveNotificationPath } from "@/api/notificat
 import { HeaderActions } from "@/components/auth/header-actions";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { Button } from "@/components/ui/button";
-import { transitionPage } from "@/lib/motion";
-import { recordNavigation, syncNavigationStart } from "@/lib/navigation";
+import { consumeProgrammaticNavigation, isIOSWebKit, transitionPage } from "@/lib/motion";
+import { recordNavigation, saveScrollPosition, syncNavigationStart } from "@/lib/navigation";
 import { emitToast, subscribeToast, type ToastMessage } from "@/lib/toast";
 import InventoryApp from "./App";
 import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
@@ -29,15 +29,23 @@ function watchHash(notify: () => void) {
   syncNavigationStart(hash);
   function change() {
     if (hash === location.hash) return;
-    const path = hash.split("?")[0];
+    const prevHash = hash;
+    const path = prevHash.split("?")[0];
     hash = location.hash;
-    recordNavigation(hash);
     const next = hash.split("?")[0];
     const from = path.split("/");
     const to = next.split("/");
+    if (to.length > from.length) saveScrollPosition(prevHash, window.scrollY);
+    recordNavigation(hash);
     if (next === path) return notify();
     if (from[1] === "stok" && to[1] === "stok") {
       notify(); // Katalog mengelola pushState dan perpindahan riwayat sendiri.
+      return;
+    }
+    // Pada iPhone Safari, gesture swipe back sudah menampilkan animasi native.
+    // Jangan menumpuk View Transition di atas swipe tersebut.
+    if (isIOSWebKit() && !consumeProgrammaticNavigation() && to.length < from.length) {
+      notify();
       return;
     }
     transitionPage(to.length < from.length, notify, from.length <= 2 && to.length <= 2);
