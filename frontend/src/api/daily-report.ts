@@ -1,6 +1,13 @@
 import { apiRequest } from "./inventory.ts";
 
 export type DailyReportStatus = "draft" | "incomplete" | "locked";
+export type DailyReportCutoff = "15:00" | "15:30" | "16:00";
+
+export const DAILY_REPORT_CUTOFF_OPTIONS: { id: DailyReportCutoff; label: string }[] = [
+  { id: "15:00", label: "15.00 WIB" },
+  { id: "15:30", label: "15.30 WIB" },
+  { id: "16:00", label: "16.00 WIB" },
+];
 
 export interface DailyReportLine {
   name: string;
@@ -68,6 +75,7 @@ export interface DailyReportLockedInfo {
 export interface DailyReportDraft {
   date: string;
   heading: string;
+  cutoff: DailyReportCutoff;
   window_start: number;
   window_end: number;
   server_now: number;
@@ -97,19 +105,29 @@ export interface WhatsAppSettings {
 export const dailyReportKey = ["daily-report"] as const;
 export const whatsappSettingsKey = ["settings", "whatsapp"] as const;
 
-export function fetchDailyReport(date: string, includeCash: boolean, signal?: AbortSignal) {
+export function fetchDailyReport(
+  date: string,
+  includeCash: boolean,
+  cutoff: DailyReportCutoff = "16:00",
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams({
     date,
     include_cash: includeCash ? "1" : "0",
+    cutoff,
   });
   return apiRequest<DailyReportDraft>(`/api/daily-report?${params}`, { signal }, 15_000);
 }
 
-export function lockDailyReport(date: string, includeCash: boolean) {
+export function lockDailyReport(
+  date: string,
+  includeCash: boolean,
+  cutoff: DailyReportCutoff = "16:00",
+) {
   return apiRequest<DailyReportDraft>("/api/daily-report/lock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ date, include_cash: includeCash }),
+    body: JSON.stringify({ date, include_cash: includeCash, cutoff }),
   }, 15_000);
 }
 

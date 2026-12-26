@@ -15,19 +15,24 @@ import (
 
 const phoneSetting = "whatsapp_phone"
 
-// Get membaca satu snapshot konsisten. Tanggal yang sudah dikunci
-// mengembalikan isi dan teks tersimpan apa adanya.
+// Get membaca satu snapshot konsisten dengan cutoff default 16.00 WIB.
 func Get(ctx context.Context, db *sql.DB, date string, includeCash bool) (Draft, error) {
+	return GetWithCutoff(ctx, db, date, DefaultCutoff, includeCash)
+}
+
+// GetWithCutoff membaca satu snapshot konsisten. Tanggal yang sudah dikunci
+// mengembalikan isi, cutoff aktual, dan teks tersimpan apa adanya.
+func GetWithCutoff(ctx context.Context, db *sql.DB, date, cutoff string, includeCash bool) (Draft, error) {
 	conn, release, err := database.ReadSnapshot(ctx, db)
 	if err != nil {
 		return Draft{}, err
 	}
 	defer release()
-	return get(ctx, conn, date, includeCash, reportlog.Now().Unix())
+	return get(ctx, conn, date, cutoff, includeCash, reportlog.Now().Unix())
 }
 
-func get(ctx context.Context, q reportlog.DBTX, date string, includeCash bool, now int64) (Draft, error) {
-	if _, _, err := Window(date); err != nil {
+func get(ctx context.Context, q reportlog.DBTX, date, cutoff string, includeCash bool, now int64) (Draft, error) {
+	if _, _, _, err := WindowForCutoff(date, cutoff); err != nil {
 		return Draft{}, err
 	}
 	locked, ok, err := loadLocked(ctx, q, date)
@@ -37,16 +42,16 @@ func get(ctx context.Context, q reportlog.DBTX, date string, includeCash bool, n
 	if ok {
 		return locked, nil
 	}
-	return Compute(ctx, q, date, includeCash, now)
+	return ComputeWithCutoff(ctx, q, date, cutoff, includeCash, now)
 }
 
 func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool, error) {
+	var wStart, wEnd, finalized int64
 	var payload, text string
 	var include int
-	var finalized int64
 	var fingerprint string
-	err := q.QueryRowContext(ctx, `SELECT payload_json,message_text,include_cash,finalized_at,cash_fingerprint
-		FROM daily_reports WHERE report_date=?`, date).Scan(&payload, &text, &include, &finalized, &fingerprint)
+	err := q.QueryRowContext(ctx, `SELECT window_start,window_end,payload_json,message_text,include_cash,finalized_at,cash_fingerprint
+		FROM daily_reports WHERE report_date=?`, date).Scan(&wStart, &wEnd, &payload, &text, &include, &finalized, &fingerprint)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Draft{}, false, nil
 	}
@@ -57,6 +62,7 @@ func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool
 	if err := json.Unmarshal([]byte(payload), &d); err != nil {
 		return Draft{}, false, fmt.Errorf("decode snapshot: %w", err)
 	}
+	d.WindowStart, d.WindowEnd, d.Cutoff = wStart, wEnd, CutoffFromUnix(wEnd)
 	d.Status, d.MessageText, d.IncludeCash, d.CanLock, d.LockBlocked = StatusLocked, text, include == 1, false, ""
 	d.ServerNow = reportlog.Now().Unix()
 	info := &LockedInfo{FinalizedAt: finalized, IncludeCash: include == 1}
@@ -72,10 +78,16 @@ func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool
 	return d, true, nil
 }
 
-// Lock membuat snapshot immutable. Idempotent: tanggal yang sudah terkunci
-// (mis. dari perangkat lain) mengembalikan snapshot canonical yang sama.
+// Lock membuat snapshot immutable dengan cutoff default 16.00 WIB.
 func Lock(ctx context.Context, db *sql.DB, date string, includeCash bool) (Draft, error) {
-	if _, _, err := Window(date); err != nil {
+	return LockWithCutoff(ctx, db, date, DefaultCutoff, includeCash)
+}
+
+// LockWithCutoff membuat snapshot immutable pada cutoff terpilih. Idempotent:
+// tanggal yang sudah terkunci (mis. dari perangkat lain) mengembalikan snapshot
+// canonical yang sama tanpa duplikasi.
+func LockWithCutoff(ctx context.Context, db *sql.DB, date, cutoff string, includeCash bool) (Draft, error) {
+	if _, _, _, err := WindowForCutoff(date, cutoff); err != nil {
 		return Draft{}, err
 	}
 	var result Draft
@@ -88,7 +100,7 @@ func Lock(ctx context.Context, db *sql.DB, date string, includeCash bool) (Draft
 		if err != nil {
 			return err
 		}
-		d, err := Compute(ctx, tx, date, includeCash, now)
+		d, err := ComputeWithCutoff(ctx, tx, date, cutoff, includeCash, now)
 		if err != nil {
 			return err
 		}

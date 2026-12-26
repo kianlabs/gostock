@@ -5,13 +5,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
+  DAILY_REPORT_CUTOFF_OPTIONS, dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
   reconcileDailyReport, saveWhatsAppPhone, whatsappSettingsKey,
-  type DailyReportCash, type DailyReportDraft, type DailyReportStoreGroup,
+  type DailyReportCash, type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
 } from "@/api/daily-report";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, QuantityValue, SectionLabel, StatusDot } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
 import { Feedback, fieldClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { useWibDay } from "@/components/orders/use-wib-day";
 import { Button } from "@/components/ui/button";
@@ -191,6 +191,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const validInitial = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : wibToday;
 
   const [date, setDate] = useState(validInitial);
+  const [cutoff, setCutoff] = useState<DailyReportCutoff>("16:00");
   const [includeCash, setIncludeCash] = useState(true);
   const [openStores, setOpenStores] = useState<Record<string, boolean>>({});
   const [showLiveCash, setShowLiveCash] = useState(false);
@@ -203,8 +204,8 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const phoneSectionRef = useRef<HTMLElement>(null);
 
   const reportQuery = useQuery({
-    queryKey: [...dailyReportKey, date, includeCash ? "1" : "0"],
-    queryFn: ({ signal }) => fetchDailyReport(date, includeCash, signal),
+    queryKey: [...dailyReportKey, date, includeCash ? "1" : "0", cutoff],
+    queryFn: ({ signal }) => fetchDailyReport(date, includeCash, cutoff, signal),
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -222,11 +223,12 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   }, [wantPhoneSetup]);
 
   const lockMutation = useMutation({
-    mutationFn: () => lockDailyReport(date, includeCash),
+    mutationFn: () => lockDailyReport(date, includeCash, cutoff),
     onSuccess: (locked) => {
       setActionError(undefined);
       setWaNotice(undefined);
-      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0"], locked);
+      setCutoff(locked.cutoff);
+      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0", locked.cutoff], locked);
       void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       emitToast({
         title: "Rekap harian dikunci",
@@ -305,6 +307,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   function changeDate(next: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) return;
     setDate(next);
+    setCutoff("16:00");
     setOpenStores({});
     setShowLiveCash(false);
     setWaNotice(undefined);
@@ -317,9 +320,10 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
 
   async function handleLock() {
     if (!data || !data.can_lock || lockMutation.isPending) return;
+    const cutoffLabel = data.cutoff.replace(":", ".");
     const summaryLine = data.totals.incomplete_lines > 0
-      ? `Terdapat ${data.totals.incomplete_lines} baris dengan label nominal belum lengkap. Rekap yang sudah dikunci tidak dapat diubah lagi.`
-      : `Rekap ${data.heading} akan dikunci permanen sesuai isi saat ini. Koreksi setelah ini akan masuk periode berikutnya.`;
+      ? `Rekap ${data.heading} (cutoff ${cutoffLabel} WIB) memiliki ${data.totals.incomplete_lines} baris dengan label nominal belum lengkap. Rekap yang sudah dikunci tidak dapat diubah lagi.`
+      : `Rekap ${data.heading} (cutoff ${cutoffLabel} WIB) akan dikunci permanen sesuai isi saat ini. Koreksi setelah ini akan masuk periode berikutnya.`;
     const ok = await confirmAction(summaryLine, {
       title: "Kunci Rekap Harian?",
       confirmLabel: "Ya, Kunci Rekap",
@@ -392,13 +396,14 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
 
   const badge = data ? statusMeta(data.status) : undefined;
   const effectiveIncludeCash = isLocked ? data.include_cash : includeCash;
+  const effectiveCutoff: DailyReportCutoff = isLocked ? data.cutoff : cutoff;
 
   return (
     <AppLayout navigation={{ activeTab: "menu" }} mainClassName="md:max-w-3xl xl:max-w-3xl">
       <ScreenHeader
         title="Rekap Harian"
         back={getSectionReturnHash("rekap", "#/menu")}
-        subtitle="Totalan penjualan (cutoff 16.00 WIB) & kas harian"
+        subtitle="Totalan penjualan & kas harian"
         action={badge && <StatusDot tone={badge.tone} className="shrink-0">{badge.label}</StatusDot>}
       />
 
@@ -440,9 +445,21 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             <ChevronRight aria-hidden="true" className="size-4.5" />
           </Button>
         </div>
+        <div className="mt-3">
+          <SegmentedControl
+            label="Jam cutoff rekap (WIB)"
+            value={effectiveCutoff}
+            disabled={isLocked || lockMutation.isPending}
+            options={DAILY_REPORT_CUTOFF_OPTIONS}
+            onChange={(next) => {
+              setCutoff(next);
+              setActionError(undefined);
+            }}
+          />
+        </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
           <p className="text-xs text-muted-foreground tabular-nums">
-            {data ? formatWibWindow(data.window_start, data.window_end) : "Periode 16.00 WIB kemarin s.d. sebelum 16.00 WIB"}
+            {data ? formatWibWindow(data.window_start, data.window_end) : `Periode sampai sebelum ${effectiveCutoff.replace(":", ".")} WIB`}
           </p>
           {date !== wibToday && (
             <button
@@ -651,10 +668,10 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                 </div>
               </div>
               {data.locked && (
-                <div className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5 font-medium text-ready">
                     <Lock aria-hidden="true" className="size-3.5" />
-                    Dikunci {formatWibDateTime(data.locked.finalized_at)} WIB
+                    Cutoff {data.cutoff.replace(":", ".")} WIB · Dikunci {formatWibDateTime(data.locked.finalized_at)} WIB
                   </span>
                   <span>Snapshot permanen</span>
                 </div>

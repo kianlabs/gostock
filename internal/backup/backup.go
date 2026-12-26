@@ -517,15 +517,31 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 			len(drifts), drifts[0].OrderID, drifts[0].Detail)
 	}
 
-	// Validasi keutuhan seluruh snapshot daily_reports.
+	// Validasi keutuhan seluruh snapshot daily_reports (mendukung cutoff fleksibel
+	// 15.00, 15.30, atau 16.00 WIB serta kontinuitas antarperiode tanpa gap/overlap).
 	wib := time.FixedZone("WIB", 7*3600)
+	isValidCutoff := func(day time.Time, unixSec int64) bool {
+		for _, hm := range [][2]int{{15, 0}, {15, 30}, {16, 0}} {
+			if time.Date(day.Year(), day.Month(), day.Day(), hm[0], hm[1], 0, 0, wib).Unix() == unixSec {
+				return true
+			}
+		}
+		return false
+	}
 	rows, err := db.QueryContext(ctx, `SELECT report_date,window_start,window_end,include_cash,
 		message_text,payload_json,incomplete_count,cash_in,cash_out,cash_entry_count,cash_fingerprint,finalized_at
-		FROM daily_reports ORDER BY id`)
+		FROM daily_reports ORDER BY report_date ASC`)
 	if err != nil {
 		return fmt.Errorf("read daily_reports: %w", err)
 	}
 	defer rows.Close()
+	type gapCheck struct {
+		from, to int64
+		date     string
+	}
+	var gaps []gapCheck
+	var prevDate string
+	var prevEnd int64
 	for rows.Next() {
 		var date, text, payloadJSON, fp string
 		var wStart, wEnd, cashIn, cashOut, finalized int64
@@ -538,15 +554,31 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 		if err != nil || day.Format("2006-01-02") != date {
 			return fmt.Errorf("snapshot daily_reports invalid report_date: %q", date)
 		}
-		wantEnd := time.Date(day.Year(), day.Month(), day.Day(), 16, 0, 0, 0, wib).Unix()
-		if wEnd != wantEnd || wStart != wantEnd-24*3600 || finalized < wEnd {
+		prevDay := day.AddDate(0, 0, -1)
+		prevDayStr := prevDay.Format("2006-01-02")
+		if !isValidCutoff(day, wEnd) || !isValidCutoff(prevDay, wStart) || wStart >= wEnd || finalized < wEnd {
 			return fmt.Errorf("snapshot daily_reports invalid window/finalized_at for %s", date)
 		}
+		if prevDate != "" {
+			if prevDate == prevDayStr {
+				if wStart != prevEnd {
+					return fmt.Errorf("snapshot daily_reports window discontinuity between %s and %s", prevDate, date)
+				}
+			} else {
+				defaultStart := time.Date(prevDay.Year(), prevDay.Month(), prevDay.Day(), 16, 0, 0, 0, wib).Unix()
+				if prevEnd >= wStart || wStart != defaultStart {
+					return fmt.Errorf("snapshot daily_reports invalid skipped-day window for %s", date)
+				}
+				gaps = append(gaps, gapCheck{from: prevEnd, to: wStart, date: date})
+			}
+		}
+		prevDate, prevEnd = date, wEnd
 		if text == "" || !fingerprintHexPattern.MatchString(fp) {
 			return fmt.Errorf("snapshot daily_reports invalid text/fingerprint for %s", date)
 		}
 		var payload struct {
 			Date        string `json:"date"`
+			Cutoff      string `json:"cutoff"`
 			WindowStart int64  `json:"window_start"`
 			WindowEnd   int64  `json:"window_end"`
 			IncludeCash bool   `json:"include_cash"`
@@ -564,7 +596,9 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
 			return fmt.Errorf("snapshot daily_reports invalid payload_json for %s: %w", date, err)
 		}
-		if payload.Date != date || payload.WindowStart != wStart || payload.WindowEnd != wEnd ||
+		wantCutoff := time.Unix(wEnd, 0).In(wib).Format("15:04")
+		if payload.Date != date || (payload.Cutoff != "" && payload.Cutoff != wantCutoff) ||
+			payload.WindowStart != wStart || payload.WindowEnd != wEnd ||
 			payload.IncludeCash != (includeCash == 1) || payload.MessageText != text ||
 			payload.Totals.Incomplete != incomplete || payload.Cash == nil ||
 			payload.Cash.TotalIn != cashIn || payload.Cash.TotalOut != cashOut ||
@@ -574,6 +608,14 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	for _, g := range gaps {
+		var leaked bool
+		if err := db.QueryRowContext(ctx,
+			"SELECT EXISTS(SELECT 1 FROM report_item_events WHERE effective_at>=? AND effective_at<?)",
+			g.from, g.to).Scan(&leaked); err != nil || leaked {
+			return fmt.Errorf("snapshot daily_reports has uncovered events before %s", g.date)
+		}
 	}
 
 	var phone string

@@ -196,3 +196,36 @@ func TestWindowBoundariesWIB(t *testing.T) {
 		t.Fatal("invalid calendar date must fail")
 	}
 }
+
+func TestParseCutoffAndWindowForCutoff(t *testing.T) {
+	cases := []struct {
+		raw  string
+		h, m int
+		norm string
+	}{
+		{"", 16, 0, "16:00"},
+		{"16:00", 16, 0, "16:00"},
+		{"15:00", 15, 0, "15:00"},
+		{"15:30", 15, 30, "15:30"},
+	}
+	for _, tc := range cases {
+		h, m, norm, err := ParseCutoff(tc.raw)
+		if err != nil || h != tc.h || m != tc.m || norm != tc.norm {
+			t.Fatalf("ParseCutoff(%q) = (%d,%d,%q,%v)", tc.raw, h, m, norm, err)
+		}
+		start, end, gotNorm, err := WindowForCutoff("2026-12-23", tc.raw)
+		if err != nil || gotNorm != tc.norm {
+			t.Fatalf("WindowForCutoff(%q) = %v, %q", tc.raw, err, gotNorm)
+		}
+		wantStart := time.Date(2026, 12, 22, 16, 0, 0, 0, WIB).Unix()
+		wantEnd := time.Date(2026, 12, 23, tc.h, tc.m, 0, 0, WIB).Unix()
+		if start != wantStart || end != wantEnd {
+			t.Fatalf("cutoff %q window = [%d,%d), want [%d,%d)", tc.raw, start, end, wantStart, wantEnd)
+		}
+	}
+	for _, bad := range []string{"14:00", "15:15", "16:30", "15.00", "abc"} {
+		if _, _, _, err := ParseCutoff(bad); err == nil {
+			t.Fatalf("ParseCutoff(%q) should fail", bad)
+		}
+	}
+}
