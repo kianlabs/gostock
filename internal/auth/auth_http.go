@@ -76,6 +76,7 @@ func (a *Admin) Protect(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, errAuthSession) {
 			a.setCookie(c, "", time.Time{})
+			c.Header("Clear-Site-Data", `"cache"`)
 		}
 		a.respondError(c, err)
 		c.Abort()
@@ -249,6 +250,7 @@ func (a *Admin) endSession(c *gin.Context) {
 		return
 	}
 	a.setCookie(c, "", time.Time{})
+	c.Header("Clear-Site-Data", `"cache"`)
 	c.Status(http.StatusNoContent)
 }
 
@@ -297,6 +299,7 @@ func (a *Admin) changePIN(c *gin.Context) {
 		return
 	}
 	a.setCookie(c, "", time.Time{})
+	c.Header("Clear-Site-Data", `"cache"`)
 	c.Status(http.StatusNoContent)
 }
 

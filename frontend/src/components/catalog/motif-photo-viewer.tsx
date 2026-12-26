@@ -5,14 +5,16 @@ import { Button } from "@/components/ui/button";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
 import { useOverlayBack } from "@/lib/use-overlay-back";
 
-export function MotifPhotoViewer({ photo, title }: {
+export function MotifPhotoViewer({ photo, previewPhoto, title }: {
   photo: CatalogPhotoSource;
+  previewPhoto?: CatalogPhotoSource;
   title: string;
 }) {
   const [zoomed, setZoomed] = useState(false);
   const [open, setOpen] = useState(false);
   const consumeOverlayEntry = useOverlayBack(async () => { setOpen(false); return true; }, open);
   const [unavailable, setUnavailable] = useState(false);
+  const inlinePhoto = previewPhoto ?? photo;
 
   const trigger = useRef<HTMLButtonElement>(null);
   const expand = useCallback((poster: HTMLDivElement | null) => {
@@ -35,7 +37,7 @@ export function MotifPhotoViewer({ photo, title }: {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (next) setZoomed(false); else consumeOverlayEntry(); setOpen(next); }}>
       <Dialog.Trigger ref={trigger} className="app-control mx-auto block w-full max-w-[268px] rounded-photo" aria-label={`Buka foto ${title}`}>
-        <CatalogPhoto photo={photo} placeholder="Foto motif" className="rounded-photo bg-card" eager onUnavailable={() => setUnavailable(true)} />
+        <CatalogPhoto photo={inlinePhoto} placeholder="Foto motif" className="rounded-photo bg-card" eager onUnavailable={() => setUnavailable(true)} />
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Popup className="motif-viewer fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-background text-foreground outline-none">

@@ -67,12 +67,15 @@ export function toMotifGallery(product: Product) {
 
 export function toMotifDetail(product: Product, motif: Motif): MotifDetail {
   const alt = `Foto promosi ${product.name} · ${motif.name}`;
+  const fullPhoto = getPhoto(motif, alt, false) ?? (product.motifs.length === 1 && product.image_url ? { src: product.image_url, alt } : undefined);
+  const previewPhoto = getPhoto(motif, alt, true) ?? fullPhoto;
   return {
     modelName: product.name,
     motifName: motif.name,
     price: motif.variants.length ? Math.min(...motif.variants.map(({ price }) => price)) : product.price,
     ready: summarizeStock(motif).ready,
-    photo: getPhoto(motif, alt, false) ?? (product.motifs.length === 1 && product.image_url ? { src: product.image_url, alt } : undefined),
+    photo: fullPhoto,
+    previewPhoto,
     sizes: motif.variants.map((variant) => ({
       id: variant.id,
       size: variant.size,

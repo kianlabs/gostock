@@ -15,6 +15,7 @@ export interface MotifDetail {
   price: number;
   ready: number;
   photo?: CatalogPhotoSource;
+  previewPhoto?: CatalogPhotoSource;
   sizes: readonly MotifSizeRow[];
 }
 
@@ -74,7 +75,7 @@ export function MotifDetailScreen({
         {status ? <CatalogState status={status} /> : detail ? (
           <>
             {detail.photo?.src.trim() ? (
-              <MotifPhotoViewer key={detail.photo.src} photo={detail.photo} title={`${detail.modelName} · ${detail.motifName}`} />
+              <MotifPhotoViewer key={detail.photo.src} photo={detail.photo} previewPhoto={detail.previewPhoto} title={`${detail.modelName} · ${detail.motifName}`} />
             ) : (
               <CatalogPhoto photo={detail.photo} placeholder="Foto motif" className="mx-auto max-w-[268px] rounded-photo bg-card" eager />
             )}
