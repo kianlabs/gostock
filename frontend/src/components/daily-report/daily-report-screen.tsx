@@ -274,6 +274,9 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   });
 
   const data = reportQuery.data;
+  const driftList = data?.drift ?? [];
+  const blockingList = data?.blocking ?? [];
+  const pendingEarlier = data?.pending_earlier ?? [];
   const isLocked = data?.status === "locked";
   const configuredPhone = phoneQuery.data?.phone ?? "";
   const waPlan = useMemo(
@@ -465,13 +468,13 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
       ) : data && (
         <div className="grid gap-6">
           {/* Peringatan & status penting */}
-          {data.drift.length > 0 && (
+          {driftList.length > 0 && (
             <section role="alert" aria-label="Ketidaksesuaian data rekap" className="rounded-motif border border-destructive/40 bg-destructive/10 p-4">
               <div className="flex items-start gap-2.5">
                 <ShieldAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-destructive" />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-destructive">
-                    Penguncian diblokir: ditemukan {data.drift.length} ketidaksesuaian data
+                    Penguncian diblokir: ditemukan {driftList.length} ketidaksesuaian data
                   </p>
                   <p className="mt-1 text-xs text-foreground/85">
                     Kondisi tabel berbeda dari log rekap. Lakukan rekonsiliasi eksplisit per pesanan sebelum mengunci. Histori periode lama tidak diubah.
@@ -510,19 +513,19 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             </section>
           )}
 
-          {data.blocking.length > 0 && (
+          {blockingList.length > 0 && (
             <section role="status" aria-label="Potongan Sinergi belum lengkap" className="rounded-motif border border-keep/40 bg-keep/10 p-4">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-keep" />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-keep">
-                    Belum lengkap: {data.blocking.length} barang Sinergi belum ada potongan
+                    Belum lengkap: {blockingList.length} barang Sinergi belum ada potongan
                   </p>
                   <p className="mt-1 text-xs text-foreground/85">
                     Lengkapi potongan aktual per pcs terlebih dahulu agar rekap bisa dikunci.
                   </p>
                   <ul className="mt-2 grid gap-1 text-xs text-foreground">
-                    {data.blocking.map((item, idx) => (
+                    {blockingList.map((item, idx) => (
                       <li key={`${item.order_id}-${idx}`} className="flex items-baseline justify-between gap-2">
                         <span className="wrap-anywhere">{item.store_name} · {item.item_name} ({item.qty} pcs)</span>
                         <a href={`#/pesanan/${item.order_id}`} className="shrink-0 font-semibold text-info">
@@ -576,16 +579,16 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             </section>
           )}
 
-          {data.totals.incomplete_lines > 0 && data.blocking.length === 0 && (
+          {data.totals.incomplete_lines > 0 && blockingList.length === 0 && (
             <p role="status" className="rounded-search border border-border/80 bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
               Terdapat {data.totals.incomplete_lines} baris barang batal/retur tanpa potongan historis. Nilai ditampilkan eksplisit sebagai <strong className="text-foreground">nominal belum lengkap</strong> (bukan Rp0).
             </p>
           )}
 
-          {!isLocked && data.pending_earlier.length > 0 && (
+          {!isLocked && pendingEarlier.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
               <span>Periode sebelumnya yang belum dikunci:</span>
-              {data.pending_earlier.slice(0, 5).map((d) => (
+              {pendingEarlier.slice(0, 5).map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -763,13 +766,13 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
               Rekap Kas Harian
             </SectionLabel>
             {data.cash ? (
-              <div className={cn(!effectiveIncludeCash && "opacity-60")}>
-                <CashBreakdown cash={data.cash} />
+              <div className="grid gap-1.5">
                 {!effectiveIncludeCash && (
-                  <p className="mt-1.5 px-1 text-xs text-muted-foreground">
-                    Rekap kas tidak disertakan dalam teks WhatsApp.
-                  </p>
+                  <div className="px-1">
+                    <StatusDot tone="muted">Tidak disertakan dalam teks WhatsApp</StatusDot>
+                  </div>
                 )}
+                <CashBreakdown cash={data.cash} />
               </div>
             ) : (
               <InsetGroup>
@@ -943,7 +946,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                   <Button
                     type="button"
                     variant="secondary"
-                    className="h-[52px] gap-2 rounded-motif text-base font-medium"
+                    className="h-[52px] gap-2 rounded-motif border border-border/80 bg-card text-base font-medium dark:border-border/50"
                     onClick={() => { void handleCopy(); }}
                   >
                     <Copy aria-hidden="true" className="size-4.5" />

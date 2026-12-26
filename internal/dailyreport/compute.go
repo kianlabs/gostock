@@ -285,6 +285,9 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 	if d.Drift, err = reportlog.DetectDrift(ctx, q); err != nil {
 		return Draft{}, err
 	}
+	if d.Drift == nil {
+		d.Drift = []reportlog.Drift{}
+	}
 	if d.PendingEarlier, err = pendingEarlier(ctx, q, start); err != nil {
 		return Draft{}, err
 	}

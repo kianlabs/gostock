@@ -119,7 +119,7 @@ type Drift struct {
 // DetectDrift hanya membaca. Setiap hasil berarti hook mutasi terlewat atau
 // data diubah di luar aplikasi; tidak ada perbaikan otomatis.
 func DetectDrift(ctx context.Context, q DBTX) ([]Drift, error) {
-	var out []Drift
+	out := []Drift{}
 	collect := func(query, kind, source string, detail func(a, b, c sql.NullInt64) string) error {
 		rows, err := q.QueryContext(ctx, query)
 		if err != nil {
