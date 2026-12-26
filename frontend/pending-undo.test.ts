@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { executePendingUndo, UndoStorageError } from "./src/api/inventory-undo.ts";
+import { isUncertainMutationError } from "./src/api/inventory.ts";
 import {
   listPendingUndos,
   markPendingUndoActive,
@@ -78,4 +80,35 @@ test("PendingRecoveryBanner menampilkan pemulihan pembatalan durabel tanpa tombo
   assert.ok(banner.includes("Pembatalan input belum terkonfirmasi"));
   assert.ok(banner.includes("Ulangi pembatalan"));
   assert.ok(banner.includes("executePendingUndo"));
+});
+
+test("executePendingUndo gagal aman (fail-closed) tanpa mengirim fetch saat storage gagal menulis", async () => {
+  const failingStorage: StorageLike = {
+    getItem: () => null,
+    setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: () => {},
+  };
+  let fetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const fakeClient = { invalidateQueries: async () => {} };
+  try {
+    await assert.rejects(
+      () => executePendingUndo(fakeClient, sampleRecord, failingStorage),
+      (err: unknown) => err instanceof UndoStorageError && !isUncertainMutationError(err),
+    );
+    assert.equal(fetchCalls, 0, "Undo TIDAK boleh dikirim ke server bila localStorage gagal menyimpan");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("MotifCreate mengunci form dan memakai snapshot payload asli saat retry single motif", () => {
+  const src = readFileSync(new URL("./src/components/inventory/motif-create.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("const singleLocked = !bulk && uncertain && !!singlePending"));
+  assert.ok(src.includes("<fieldset disabled={submitting || singleLocked}"));
+  assert.ok(src.includes("submitSave(singlePending)"));
 });

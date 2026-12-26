@@ -50,7 +50,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const [showErrors, setShowErrors] = useState(false);
   const [sheet, setSheet] = useState<CreateSheet>();
   const [review, setReview] = useState<Review>();
-  const [singlePendingKey, setSinglePendingKey] = useState<string>();
+  const [singlePending, setSinglePending] = useState<Review>();
   const [photoError, setPhotoError] = useState("");
   const [preparingPhotos, setPreparingPhotos] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -81,6 +81,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     },
   });
   const uncertain = save.isError && isUncertainMutationError(save.error);
+  const singleLocked = !bulk && uncertain && !!singlePending;
   const releaseDraft = useDraftGuard(dirty || uncertain, uncertain
     ? "Penyimpanan motif belum terkonfirmasi. Jika keluar sekarang, periksa katalog sebelum menyimpan ulang. Tetap keluar?"
     : undefined);
@@ -133,25 +134,34 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
     save.mutate(request, {
       onSuccess: () => {
         releaseDraft();
-        setSinglePendingKey(undefined);
+        setSinglePending(undefined);
         const count = request.motifs.length;
         onSaved(count === 1 ? "Motif berhasil disimpan." : `${count} motif berhasil disimpan.`);
+      },
+      onError: (error) => {
+        if (!isUncertainMutationError(error)) {
+          setSinglePending(undefined);
+        }
       },
       onSettled: () => { busy.current = false; },
     });
   }
 
   function openReview() {
+    if (!bulk && uncertain && singlePending) {
+      if (busy.current) return;
+      // Ulangi persis snapshot payload + Idempotency-Key asli agar replay 201 tidak pernah bentrok 409.
+      submitSave(singlePending);
+      return;
+    }
     setShowErrors(true);
     if (busy.current || preparingPhotos || !rows.length || complete !== rows.length || price === undefined) return;
     const motifs = rows.map(({ name, photo }, index) => ({ name, photo, model_photo_url: modelPhoto, variants: states[index].variants }));
     if (!bulk) {
-      // Mode 1 motif: simpan langsung tanpa round-trip preview ekstra; jika gagal tidak pasti,
-      // pertahankan kunci idempotency yang sama agar retry aman.
-      const key = uncertain && singlePendingKey ? singlePendingKey : generateRequestKey();
-      setSinglePendingKey(key);
-      if (!uncertain) save.reset();
-      submitSave({ motifs, stock: total, key });
+      const request: Review = { motifs, stock: total, key: generateRequestKey() };
+      setSinglePending(request);
+      save.reset();
+      submitSave(request);
       return;
     }
     save.reset();
@@ -188,7 +198,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       </div>
     </header>
 
-    <fieldset disabled={submitting} aria-busy={submitting}>
+    <fieldset disabled={submitting || singleLocked} aria-busy={submitting}>
       <input ref={fileInput} className="hidden" type="file" accept={photoFormats} multiple={bulk} aria-label="Foto dari galeri"
         onChange={(event) => { void addPhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
       {!bulk && <input ref={cameraInput} className="hidden" type="file" accept={photoFormats} capture="environment" aria-label="Ambil foto"
@@ -276,7 +286,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
       {!bulk && save.isError && <div role="alert" className="mt-3 space-y-2 rounded-search bg-card p-3 text-sm text-destructive">
         <p>{uncertain ? "Penyimpanan belum terkonfirmasi. Ketuk Coba lagi untuk memastikan permintaan yang sama." : save.error.message}</p>
         {uncertain && <Button type="button" variant="secondary" className={cn(motifActionClass, "w-full")}
-          onClick={() => { releaseDraft(); void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
+          onClick={() => { setSinglePending(undefined); releaseDraft(); void queryClient.invalidateQueries({ queryKey: productsQueryKey }); onClose(); }}>Periksa katalog</Button>}
       </div>}
 
     </fieldset>

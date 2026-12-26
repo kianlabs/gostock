@@ -56,7 +56,8 @@ try {
   await page.waitForSelector('h1:has-text("Stok")');
   assert.equal(await page.locator('main').locator('text="Model Salah Input"').count(), 0);
 
-  // 4. Create Model -> Direct 1-tap Single Motif save (no preview sheet!) -> 1-step Undo Motif
+  // 4. Create Model -> Direct 1-tap Single Motif save with LOST RESPONSE after 201 commit:
+  //    Verify inputs are locked during uncertain state & retry replays EXACT body+key (201, NOT 409!) -> then 1-step Undo Motif!
   await page.locator('a[aria-label="Tambah model"]').click();
   await page.fill('input[name="name"]', "Model Uji Undo");
   await page.fill('input[name="price"]', "90000");
@@ -67,9 +68,40 @@ try {
   await page.waitForSelector('h1:has-text("Tambah motif")');
   await page.locator('div[role="group"][aria-label="Ukuran"] button:has-text("M")').first().click();
   await page.fill('input[aria-label="Stok fisik Motif 1 M"]', "5");
+
+  let droppedMotifOnce = false;
+  let firstMotifKey = null;
+  let retryMotifKey = null;
+  let retryMotifStatus = null;
+  await page.route("**/api/products/*/motifs", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.continue();
+    if (!droppedMotifOnce) {
+      droppedMotifOnce = true;
+      firstMotifKey = req.headers()["idempotency-key"];
+      const realRes = await page.request.fetch(req);
+      assert.equal(realRes.status(), 201, "real server motif create should have committed 201");
+      await route.abort("failed");
+      return;
+    }
+    retryMotifKey = req.headers()["idempotency-key"];
+    const res = await route.fetch();
+    retryMotifStatus = res.status();
+    await route.fulfill({ response: res });
+  });
+
   await page.locator('button:has-text("Simpan motif")').click();
-  // Single motif saves directly without second confirmation sheet!
+  const retryCreateBtn = page.locator('button:has-text("Coba lagi")');
+  await retryCreateBtn.waitFor();
+  // Form inputs MUST be disabled/locked while uncertain!
+  const qtyDisabled = await page.locator('input[aria-label="Stok fisik Motif 1 M"]').isDisabled();
+  assert.equal(qtyDisabled, true, "single-motif form inputs MUST be locked during uncertain state");
+  await retryCreateBtn.click();
   await page.locator('[role="status"]:has-text("Motif disimpan")').waitFor();
+  assert.equal(retryMotifKey, firstMotifKey, "single-motif retry MUST reuse original Idempotency-Key");
+  assert.equal(retryMotifStatus, 201, `single-motif retry MUST replay 201 cleanly, got ${retryMotifStatus}`);
+  await page.unroute("**/api/products/*/motifs");
+
   await page.locator('[role="status"] button:has-text("Batalkan")').click();
   await page.locator('[role="status"]:has-text("Input motif dibatalkan")').waitFor();
   await page.waitForSelector('h2:has-text("Belum ada motif")');

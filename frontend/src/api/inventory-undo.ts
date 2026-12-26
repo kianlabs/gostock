@@ -1,31 +1,41 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { dashboardKey } from "@/api/dashboard";
-import { apiRequest, generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
-import { productsQueryKey } from "@/api/products";
-import type { StockChangeReceipt } from "@/components/inventory/stock-api";
+import { apiRequest, generateRequestKey, InventoryRequestError, isInventoryConflict, isUncertainMutationError } from "./inventory.ts";
+import type { StockChangeReceipt } from "../components/inventory/stock-api.ts";
 import {
   markPendingUndoActive, markPendingUndoUncertain, removePendingUndo, savePendingUndo,
-  type PendingUndoRecord,
-} from "@/lib/pending-undo";
-import { emitToast } from "@/lib/toast";
-import type { Motif, Product } from "@/types/product";
+  type PendingUndoRecord, type StorageLike,
+} from "../lib/pending-undo.ts";
+import { emitToast } from "../lib/toast.ts";
+import type { Motif, Product } from "../types/product.ts";
 
-function invalidateCatalogState(queryClient: QueryClient) {
+export class UndoStorageError extends InventoryRequestError {
+  constructor() {
+    super(400, "Penyimpanan browser penuh atau diblokir. Pembatalan belum dikirim agar status tetap dapat dipulihkan.");
+    this.name = "UndoStorageError";
+  }
+}
+
+function invalidateCatalogState(queryClient: Pick<QueryClient, "invalidateQueries">) {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: productsQueryKey }),
-    queryClient.invalidateQueries({ queryKey: dashboardKey }),
+    queryClient.invalidateQueries({ queryKey: ["products"] }),
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["stock-history"] }),
   ]);
 }
 
 // Jalankan pembatalan secara durabel: simpan payload + Idempotency-Key sebelum kirim.
+// Fail-closed: jika gagal menulis ke localStorage, JANGAN kirim request ke server.
 // Jika respons hilang/timeout/5xx, rekaman TETAP tersimpan di localStorage agar dapat
 // diulang dari PendingRecoveryBanner meski toast ditutup, berpindah layar, atau reload.
 export async function executePendingUndo(
-  queryClient: QueryClient,
+  queryClient: Pick<QueryClient, "invalidateQueries">,
   record: PendingUndoRecord,
+  storage?: StorageLike,
 ): Promise<{ doneTitle: string; doneDetail?: string }> {
-  savePendingUndo(record);
+  const saved = storage === undefined ? savePendingUndo(record) : savePendingUndo(record, storage);
+  if (!saved) {
+    throw new UndoStorageError();
+  }
   markPendingUndoActive(record.id, true);
   try {
     await apiRequest<unknown>(record.path, {
@@ -33,21 +43,22 @@ export async function executePendingUndo(
       headers: { "Content-Type": "application/json", "Idempotency-Key": record.id },
       body: record.body,
     }, 15_000);
-    removePendingUndo(record.id);
-    await invalidateCatalogState(queryClient);
-    if (record.kind === "product" && window.location.hash.startsWith(`#/stok/${record.productId}`)) {
+    if (storage === undefined) removePendingUndo(record.id);
+    else removePendingUndo(record.id, storage);
+    await invalidateCatalogState(queryClient as QueryClient);
+    if (record.kind === "product" && typeof window !== "undefined" && window.location.hash.startsWith(`#/stok/${record.productId}`)) {
       window.location.replace("#/stok");
     }
     return { doneTitle: record.doneTitle, doneDetail: record.doneDetail };
   } catch (error) {
     if (isUncertainMutationError(error)) {
-      markPendingUndoUncertain(
-        record.id,
-        error instanceof Error ? error.message : "Hasil pembatalan belum terkonfirmasi.",
-      );
+      const msg = error instanceof Error ? error.message : "Hasil pembatalan belum terkonfirmasi.";
+      if (storage === undefined) markPendingUndoUncertain(record.id, msg);
+      else markPendingUndoUncertain(record.id, msg, storage);
     } else {
-      removePendingUndo(record.id);
-      if (isInventoryConflict(error)) void invalidateCatalogState(queryClient);
+      if (storage === undefined) removePendingUndo(record.id);
+      else removePendingUndo(record.id, storage);
+      if (isInventoryConflict(error)) void invalidateCatalogState(queryClient as QueryClient);
     }
     throw error;
   } finally {
