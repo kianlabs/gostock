@@ -13,7 +13,7 @@ import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
-  candidateSnapshotKey, chunkShareBatches, MAX_SHARE_PHOTOS, prepareShareFiles,
+  candidateSnapshotKey, chunkShareBatches, extractFreshCatalog, MAX_SHARE_PHOTOS, prepareShareFiles,
   reconcileSelectedWithCatalog, selectAllReadyIds, shareCandidates, shareCaption, sharePlan,
   toggleModelSelection, type ShareCandidate,
 } from "@/lib/whatsapp-share";
@@ -34,6 +34,7 @@ export function WhatsAppShareScreen() {
   const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
   const [prepared, setPrepared] = useState<{ batchIndex: number; key: string; files: File[] }>();
   const [preparing, setPreparing] = useState(false);
+  const [failedPrepareTarget, setFailedPrepareTarget] = useState<number>();
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<Error>();
   const [notice, setNotice] = useState<string>();
@@ -97,6 +98,7 @@ export function WhatsAppShareScreen() {
   function resetQueueState() {
     prepareAbort.current?.abort();
     setPrepared(undefined);
+    setFailedPrepareTarget(undefined);
     setActiveBatchIndex(0);
     setBatchStates({});
     setCaptionDraft(undefined);
@@ -138,22 +140,25 @@ export function WhatsAppShareScreen() {
     prepareAbort.current?.abort();
     setActiveBatchIndex(index);
     setPrepared(undefined);
+    setFailedPrepareTarget(undefined);
     setError(undefined);
     setNotice(undefined);
   }
 
   // Cek ulang stok ready terbaru dari server lalu siapkan HANYA batch aktif (maks 10 foto).
+  // Jika refetch katalog gagal, JANGAN siapkan foto dari cache lama; pertahankan pilihan untuk Coba Lagi.
   async function prepareBatch(targetIndex = safeBatchIndex) {
     if (preparing || selectedIds.size === 0) return;
     prepareAbort.current?.abort();
     setPreparing(true);
+    setFailedPrepareTarget(undefined);
     setError(undefined);
     setNotice(undefined);
     const controller = new AbortController();
     prepareAbort.current = controller;
     try {
-      const refreshed = await catalog.refetch();
-      const latestProducts = refreshed.data ?? catalog.data ?? [];
+      const refreshed = await catalog.refetch({ cancelRefetch: true });
+      const latestProducts = extractFreshCatalog(refreshed);
       const freshCandidates = shareCandidates(latestProducts);
       const { valid, validIds, removedCount } = reconcileSelectedWithCatalog(selectedIds, freshCandidates);
       if (removedCount > 0) {
@@ -179,6 +184,8 @@ export function WhatsAppShareScreen() {
       setNotice(`Batch ${idx + 1}/${freshBatches.length} siap (${result.length} foto · ${totalKb} KB). Tekan Bagikan lalu pilih grup WhatsApp sendiri.`);
     } catch (caught) {
       if (!(caught instanceof DOMException && caught.name === "AbortError")) {
+        setPrepared(undefined);
+        setFailedPrepareTarget(targetIndex);
         setError(caught instanceof Error ? caught : new Error("Foto batch gagal disiapkan."));
       }
     } finally {
@@ -534,6 +541,16 @@ export function WhatsAppShareScreen() {
       </>}
     <div className="mt-3 grid gap-2">
       <Feedback error={error} pending={preparing} pendingLabel="Mengecek stok & menyiapkan batch…" />
+      {failedPrepareTarget !== undefined && !preparing && selected.length > 0 && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-11 justify-self-start rounded-full px-5 text-sm font-semibold"
+          onClick={() => { void prepareBatch(failedPrepareTarget); }}
+        >
+          Coba Lagi
+        </Button>
+      )}
       {notice && <p role="status" className="rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
     </div>
   </AppLayout>;

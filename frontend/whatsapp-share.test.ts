@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  chunkShareBatches, MAX_SHARE_PHOTOS, reconcileSelectedWithCatalog, resizedDimensions,
-  selectAllReadyIds, shareCandidates, shareCaption, shareFileName, sharePlan, toggleModelSelection,
+  chunkShareBatches, extractFreshCatalog, MAX_SHARE_PHOTOS, reconcileSelectedWithCatalog,
+  resizedDimensions, selectAllReadyIds, shareCandidates, shareCaption, shareFileName, sharePlan,
+  toggleModelSelection,
 } from "./src/lib/whatsapp-share.ts";
 import type { Product } from "./src/types/product.ts";
 
@@ -91,6 +92,28 @@ test("layar Bagikan WA bagikan semua foto tanpa caption menempel dan kirim teks 
   assert.ok(screen.includes("Bagikan Berikutnya"));
   assert.ok(screen.includes("Ulangi Batch"));
   assert.ok(screen.includes("belum bukti terkirim"));
+  assert.ok(screen.includes("extractFreshCatalog(refreshed)"));
+  assert.ok(!screen.includes("refreshed.data ?? catalog.data"));
+  assert.ok(screen.includes("Coba Lagi"));
+});
+
+test("extractFreshCatalog menolak refetch gagal (HTTP 503) walau cache lama masih ada", () => {
+  assert.throws(
+    () => extractFreshCatalog({ status: "error", isError: true, error: new Error("HTTP 503"), data: products }),
+    /Gagal mengecek stok terbaru.*503.*Coba Lagi/,
+  );
+  assert.throws(
+    () => extractFreshCatalog({ isError: true, data: products }),
+    /tidak disiapkan dari cache lama/,
+  );
+  assert.throws(
+    () => extractFreshCatalog({ status: "success", isError: false, data: undefined }),
+    /Coba Lagi/,
+  );
+  assert.deepEqual(
+    extractFreshCatalog({ status: "success", isError: false, error: null, data: products }),
+    products,
+  );
 });
 
 test("Fast Pick mendukung 105+ foto, pilih semua ready, pilih per model, deselect manual, dan antrean batch maks 10", () => {
