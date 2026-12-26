@@ -164,6 +164,25 @@ func TestBackupDR004Schema016InvariantsHealthyDriftedRestoreAndCompat(t *testing
 			},
 		},
 		{
+			name: "window_discontinuity_between_days",
+			setup: func(db *sql.DB) error {
+				// 2026-12-23 berakhir 16:00; sisipkan 2026-12-24 dengan window_start 15:00 (overlap!).
+				wib := time.FixedZone("WIB", 7*3600)
+				start := time.Date(2026, 12, 23, 15, 0, 0, 0, wib).Unix()
+				end := time.Date(2026, 12, 24, 15, 30, 0, 0, wib).Unix()
+				fake := locked
+				fake.Date = "2026-12-24"
+				fake.Cutoff = "15:30"
+				fake.WindowStart = start
+				fake.WindowEnd = end
+				payload, _ := json.Marshal(fake)
+				_, err := db.ExecContext(ctx, `INSERT INTO daily_reports(report_date,window_start,window_end,include_cash,message_text,payload_json,incomplete_count,cash_in,cash_out,cash_entry_count,cash_fingerprint,finalized_at)
+					VALUES('2026-12-24',?,?,1,?,?,0,?,?,1,?,?)`,
+					start, end, fake.MessageText, string(payload), fake.Cash.TotalIn, fake.Cash.TotalOut, fake.Cash.Fingerprint, end)
+				return err
+			},
+		},
+		{
 			name: "invalid_whatsapp_phone_setting",
 			setup: func(db *sql.DB) error {
 				_, err := db.ExecContext(ctx, "UPDATE app_settings SET value='021-invalid' WHERE key='whatsapp_phone'")

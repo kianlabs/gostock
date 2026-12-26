@@ -5,6 +5,8 @@ package dailyreport
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,7 +19,11 @@ import (
 var WIB = time.FixedZone("WIB", 7*60*60)
 
 const (
-	CutoffHour = 16
+	CutoffHour    = 16
+	DefaultCutoff = "16:00"
+	Cutoff1500    = "15:00"
+	Cutoff1530    = "15:30"
+	Cutoff1600    = "16:00"
 
 	StatusDraft      = "draft"
 	StatusIncomplete = "incomplete"
@@ -68,6 +74,7 @@ type LockedInfo struct {
 type Draft struct {
 	Date           string            `json:"date"`
 	Heading        string            `json:"heading"`
+	Cutoff         string            `json:"cutoff"`
 	WindowStart    int64             `json:"window_start"`
 	WindowEnd      int64             `json:"window_end"`
 	ServerNow      int64             `json:"server_now"`
@@ -97,15 +104,88 @@ func parseDate(date string) (time.Time, error) {
 	return t, nil
 }
 
-// Window mengembalikan batas periode: 16.00 WIB hari sebelumnya sampai
-// sebelum 16.00 WIB tanggal laporan.
-func Window(date string) (start, end int64, err error) {
+// ParseCutoff memvalidasi pilihan jam cutoff (15:00, 15:30, atau 16:00 WIB).
+// Nilai kosong menggunakan default 16:00 WIB.
+func ParseCutoff(raw string) (hour, minute int, normalized string, err error) {
+	switch strings.TrimSpace(raw) {
+	case "", Cutoff1600:
+		return 16, 0, Cutoff1600, nil
+	case Cutoff1500:
+		return 15, 0, Cutoff1500, nil
+	case Cutoff1530:
+		return 15, 30, Cutoff1530, nil
+	default:
+		return 0, 0, "", httpapi.InputError("Jam cutoff tidak valid. Pilih 15.00, 15.30, atau 16.00 WIB.")
+	}
+}
+
+// CutoffFromUnix mengembalikan label HH:MM WIB dari timestamp cutoff.
+func CutoffFromUnix(unixSec int64) string {
+	return time.Unix(unixSec, 0).In(WIB).Format("15:04")
+}
+
+// CutoffDisplay memformat "15:30" menjadi "15.30" untuk copy Indonesia.
+func CutoffDisplay(cutoff string) string {
+	return strings.Replace(cutoff, ":", ".", 1)
+}
+
+// IsValidCutoffUnix memeriksa apakah unixSec adalah salah satu jam cutoff valid
+// (15.00, 15.30, atau 16.00 WIB) pada tanggal kalender day.
+func IsValidCutoffUnix(day time.Time, unixSec int64) bool {
+	for _, hm := range [][2]int{{15, 0}, {15, 30}, {16, 0}} {
+		if time.Date(day.Year(), day.Month(), day.Day(), hm[0], hm[1], 0, 0, WIB).Unix() == unixSec {
+			return true
+		}
+	}
+	return false
+}
+
+// WindowForCutoff mengembalikan batas periode standar (awal 16.00 WIB hari
+// sebelumnya hingga sebelum cutoff terpilih pada tanggal laporan).
+func WindowForCutoff(date, cutoff string) (start, end int64, normalized string, err error) {
 	day, err := parseDate(date)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
-	end = time.Date(day.Year(), day.Month(), day.Day(), CutoffHour, 0, 0, 0, WIB).Unix()
-	return end - 24*3600, end, nil
+	hour, minute, normalized, err := ParseCutoff(cutoff)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	prevDay := day.AddDate(0, 0, -1)
+	start = time.Date(prevDay.Year(), prevDay.Month(), prevDay.Day(), CutoffHour, 0, 0, 0, WIB).Unix()
+	end = time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, WIB).Unix()
+	return start, end, normalized, nil
+}
+
+// Window mengembalikan batas periode default: 16.00 WIB hari sebelumnya sampai
+// sebelum 16.00 WIB tanggal laporan.
+func Window(date string) (start, end int64, err error) {
+	start, end, _, err = WindowForCutoff(date, DefaultCutoff)
+	return start, end, err
+}
+
+// resolveWindow memakai cutoff aktual snapshot hari sebelumnya (D-1) bila sudah
+// dikunci agar tidak ada gap atau overlap antarperiode; bila D-1 belum dikunci,
+// awal periode memakai cutoff default 16.00 WIB pada D-1.
+func resolveWindow(ctx context.Context, q reportlog.DBTX, date, cutoff string) (start, end int64, normalized string, err error) {
+	start, end, normalized, err = WindowForCutoff(date, cutoff)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	day, _ := parseDate(date)
+	prevDate := day.AddDate(0, 0, -1).Format("2006-01-02")
+	var prevEnd int64
+	err = q.QueryRowContext(ctx, "SELECT window_end FROM daily_reports WHERE report_date=?", prevDate).Scan(&prevEnd)
+	if err == nil {
+		start = prevEnd
+	} else if !isNoRows(err) {
+		return 0, 0, "", err
+	}
+	return start, end, normalized, nil
+}
+
+func isNoRows(err error) bool {
+	return errors.Is(err, sql.ErrNoRows)
 }
 
 type lineAcc struct {
@@ -229,14 +309,20 @@ func sameUnit(ub int64, okb bool, ua int64, oka bool) bool {
 	return okb == oka && (!okb || ub == ua)
 }
 
-// Compute menghitung rekap tanggal D sebagai selisih keadaan pada cutoff D
-// dan cutoff sebelumnya. q harus satu snapshot baca (atau transaksi tulis).
+// Compute menghitung rekap tanggal D dengan cutoff default 16.00 WIB.
 func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash bool, now int64) (Draft, error) {
-	start, end, err := Window(date)
+	return ComputeWithCutoff(ctx, q, date, DefaultCutoff, includeCash, now)
+}
+
+// ComputeWithCutoff menghitung rekap tanggal D sebagai selisih keadaan pada
+// cutoff terpilih dan cutoff periode sebelumnya. q harus satu snapshot baca
+// (atau transaksi tulis).
+func ComputeWithCutoff(ctx context.Context, q reportlog.DBTX, date, cutoff string, includeCash bool, now int64) (Draft, error) {
+	start, end, normalized, err := resolveWindow(ctx, q, date, cutoff)
 	if err != nil {
 		return Draft{}, err
 	}
-	d := Draft{Date: date, WindowStart: start, WindowEnd: end, ServerNow: now, PeriodClosed: now >= end,
+	d := Draft{Date: date, Cutoff: normalized, WindowStart: start, WindowEnd: end, ServerNow: now, PeriodClosed: now >= end,
 		IncludeCash: includeCash, Status: StatusDraft}
 	day, _ := parseDate(date)
 	d.Heading = Heading(day)
@@ -308,7 +394,11 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 	if d.Drift == nil {
 		d.Drift = []reportlog.Drift{}
 	}
-	if d.PendingEarlier, err = pendingEarlier(ctx, q, start); err != nil {
+	if d.PendingEarlier, err = pendingEarlier(ctx, q, date, start); err != nil {
+		return Draft{}, err
+	}
+	laterDate, err := laterLockedDate(ctx, q, date)
+	if err != nil {
 		return Draft{}, err
 	}
 	if d.Cash, err = LoadCash(ctx, q, day); err != nil {
@@ -318,8 +408,10 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 		d.Status = StatusIncomplete
 	}
 	switch {
+	case laterDate != "":
+		d.LockBlocked = fmt.Sprintf("Rekap periode lebih baru (%s) sudah dikunci.", laterDate)
 	case !d.PeriodClosed:
-		d.LockBlocked = "Periode belum berakhir. Rekap dapat dikunci setelah 16.00 WIB."
+		d.LockBlocked = fmt.Sprintf("Periode belum berakhir. Rekap dapat dikunci setelah %s WIB.", CutoffDisplay(normalized))
 	case len(d.Drift) > 0:
 		d.LockBlocked = fmt.Sprintf("Ditemukan %d ketidaksesuaian data rekap. Penguncian diblokir sampai direkonsiliasi.", len(d.Drift))
 	case len(d.PendingEarlier) > 0:
@@ -383,22 +475,91 @@ func blockingItems(ctx context.Context, q reportlog.DBTX, refs []incompleteRef) 
 	return out, rows.Err()
 }
 
-func pendingEarlier(ctx context.Context, q reportlog.DBTX, start int64) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT d FROM (
-		SELECT DISTINCT date(effective_at,'unixepoch','+15 hours') AS d FROM report_item_events
-		WHERE effective_at < ?) WHERE d NOT IN (SELECT report_date FROM daily_reports)
-		ORDER BY d ASC`, start)
+func laterLockedDate(ctx context.Context, q reportlog.DBTX, date string) (string, error) {
+	var later string
+	err := q.QueryRowContext(ctx, "SELECT report_date FROM daily_reports WHERE report_date > ? ORDER BY report_date ASC LIMIT 1", date).Scan(&later)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return later, err
+}
+
+func pendingEarlier(ctx context.Context, q reportlog.DBTX, date string, start int64) ([]string, error) {
+	type span struct {
+		date       string
+		start, end int64
+	}
+	spanRows, err := q.QueryContext(ctx, `SELECT report_date, window_start, window_end
+		FROM daily_reports WHERE report_date < ? ORDER BY report_date ASC`, date)
+	if err != nil {
+		return nil, err
+	}
+	var locked []span
+	lockedByDate := map[string]span{}
+	for spanRows.Next() {
+		var s span
+		if err := spanRows.Scan(&s.date, &s.start, &s.end); err != nil {
+			spanRows.Close()
+			return nil, err
+		}
+		locked = append(locked, s)
+		lockedByDate[s.date] = s
+	}
+	if err := spanRows.Err(); err != nil {
+		spanRows.Close()
+		return nil, err
+	}
+	spanRows.Close()
+
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT effective_at FROM report_item_events
+		WHERE effective_at < ? ORDER BY effective_at ASC`, start)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+
+	seen := map[string]bool{}
 	out := []string{}
 	for rows.Next() {
-		var d string
-		if err := rows.Scan(&d); err != nil {
+		var at int64
+		if err := rows.Scan(&at); err != nil {
 			return nil, err
 		}
-		out = append(out, d)
+		covered := false
+		for _, s := range locked {
+			if at >= s.start && at < s.end {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		// Pemetaan default cutoff 16.00 WIB (+8 jam menggeser 16:00 ke 00:00 hari berikut).
+		// Bila tanggal hasil sudah terkunci dengan cutoff lebih awal (15.00/15.30) sehingga
+		// event berada pada atau sesudah window_end-nya, event menjadi tanggung jawab hari berikut.
+		cand := time.Unix(at, 0).In(WIB).Add(8 * time.Hour).Format("2006-01-02")
+		for {
+			s, ok := lockedByDate[cand]
+			if !ok || at < s.end {
+				break
+			}
+			d, err := parseDate(cand)
+			if err != nil {
+				break
+			}
+			cand = d.AddDate(0, 0, 1).Format("2006-01-02")
+		}
+		if cand < date && !seen[cand] {
+			if _, ok := lockedByDate[cand]; !ok {
+				seen[cand] = true
+				out = append(out, cand)
+			}
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }

@@ -51,6 +51,37 @@ export interface FinanceSummary {
 
 export const financeKey = ["finance"] as const;
 
+export function todayWibDate(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(now);
+}
+
+export function currentWibTime(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${hour}:${minute}`;
+}
+
+// Default memakai waktu aktual WIB saat simpan (bukan 12.00 hardcoded).
+// Bila admin mengubah tanggal/jam untuk transaksi lampau, konversi eksplisit ke WIB (+07:00).
+export function resolveManualOccurredAt(
+  date: string,
+  time: string,
+  useCurrentTime: boolean,
+  now: Date = new Date(),
+): number | undefined {
+  if (useCurrentTime) return Math.floor(now.getTime() / 1000);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return undefined;
+  const ms = Date.parse(`${date}T${time}:00+07:00`);
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  return Math.floor(ms / 1000);
+}
+
 export function fetchFinance(params: URLSearchParams, signal?: AbortSignal) {
   return apiRequest<FinanceSummary>(`/api/finance?${params}`, { signal }, 15_000);
 }

@@ -5,13 +5,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
+  DAILY_REPORT_CUTOFF_OPTIONS, dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
   reconcileDailyReport, saveWhatsAppPhone, whatsappSettingsKey,
-  type DailyReportCash, type DailyReportDraft, type DailyReportStoreGroup,
+  type DailyReportCash, type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
 } from "@/api/daily-report";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
-import { InsetGroup, QuantityValue, SectionLabel, StatusDot } from "@/components/layout/inset-ui";
+import { InsetGroup, QuantityValue, SectionLabel, SegmentedControl, StatusDot } from "@/components/layout/inset-ui";
 import { Feedback, fieldClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { useWibDay } from "@/components/orders/use-wib-day";
 import { Button } from "@/components/ui/button";
@@ -191,8 +191,12 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const validInitial = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : wibToday;
 
   const [date, setDate] = useState(validInitial);
+  const [cutoff, setCutoff] = useState<DailyReportCutoff>("16:00");
   const [includeCash, setIncludeCash] = useState(true);
   const [openStores, setOpenStores] = useState<Record<string, boolean>>({});
+  const [showStoresSection, setShowStoresSection] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showPhoneSection, setShowPhoneSection] = useState(params?.get("atur") === "wa");
   const [showLiveCash, setShowLiveCash] = useState(false);
   const [editingPhone, setEditingPhone] = useState(params?.get("atur") === "wa");
   const [phoneInput, setPhoneInput] = useState("");
@@ -203,8 +207,8 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const phoneSectionRef = useRef<HTMLElement>(null);
 
   const reportQuery = useQuery({
-    queryKey: [...dailyReportKey, date, includeCash ? "1" : "0"],
-    queryFn: ({ signal }) => fetchDailyReport(date, includeCash, signal),
+    queryKey: [...dailyReportKey, date, includeCash ? "1" : "0", cutoff],
+    queryFn: ({ signal }) => fetchDailyReport(date, includeCash, cutoff, signal),
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -222,11 +226,12 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   }, [wantPhoneSetup]);
 
   const lockMutation = useMutation({
-    mutationFn: () => lockDailyReport(date, includeCash),
+    mutationFn: () => lockDailyReport(date, includeCash, cutoff),
     onSuccess: (locked) => {
       setActionError(undefined);
       setWaNotice(undefined);
-      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0"], locked);
+      setCutoff(locked.cutoff);
+      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0", locked.cutoff], locked);
       void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       emitToast({
         title: "Rekap harian dikunci",
@@ -305,7 +310,10 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   function changeDate(next: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) return;
     setDate(next);
+    setCutoff("16:00");
     setOpenStores({});
+    setShowStoresSection(false);
+    setShowPreview(false);
     setShowLiveCash(false);
     setWaNotice(undefined);
     setActionError(undefined);
@@ -317,9 +325,10 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
 
   async function handleLock() {
     if (!data || !data.can_lock || lockMutation.isPending) return;
+    const cutoffLabel = data.cutoff.replace(":", ".");
     const summaryLine = data.totals.incomplete_lines > 0
-      ? `Terdapat ${data.totals.incomplete_lines} baris dengan label nominal belum lengkap. Rekap yang sudah dikunci tidak dapat diubah lagi.`
-      : `Rekap ${data.heading} akan dikunci permanen sesuai isi saat ini. Koreksi setelah ini akan masuk periode berikutnya.`;
+      ? `Rekap ${data.heading} (cutoff ${cutoffLabel} WIB) memiliki ${data.totals.incomplete_lines} baris dengan label nominal belum lengkap. Rekap yang sudah dikunci tidak dapat diubah lagi.`
+      : `Rekap ${data.heading} (cutoff ${cutoffLabel} WIB) akan dikunci permanen sesuai isi saat ini. Koreksi setelah ini akan masuk periode berikutnya.`;
     const ok = await confirmAction(summaryLine, {
       title: "Kunci Rekap Harian?",
       confirmLabel: "Ya, Kunci Rekap",
@@ -345,6 +354,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
     if (!data || !isLocked) return;
     setActionError(undefined);
     if (!configuredPhone || !waPlan) {
+      setShowPhoneSection(true);
       setEditingPhone(true);
       setPhoneInput("");
       setPhoneError("Atur nomor WhatsApp Mamah terlebih dahulu sebelum mengirim rekap.");
@@ -392,13 +402,14 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
 
   const badge = data ? statusMeta(data.status) : undefined;
   const effectiveIncludeCash = isLocked ? data.include_cash : includeCash;
+  const effectiveCutoff: DailyReportCutoff = isLocked ? data.cutoff : cutoff;
 
   return (
     <AppLayout navigation={{ activeTab: "menu" }} mainClassName="md:max-w-3xl xl:max-w-3xl">
       <ScreenHeader
         title="Rekap Harian"
         back={getSectionReturnHash("rekap", "#/menu")}
-        subtitle="Totalan penjualan (cutoff 16.00 WIB) & kas harian"
+        subtitle="Totalan penjualan & kas harian"
         action={badge && <StatusDot tone={badge.tone} className="shrink-0">{badge.label}</StatusDot>}
       />
 
@@ -440,9 +451,21 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             <ChevronRight aria-hidden="true" className="size-4.5" />
           </Button>
         </div>
+        <div className="mt-3">
+          <SegmentedControl
+            label="Jam cutoff rekap (WIB)"
+            value={effectiveCutoff}
+            disabled={isLocked || lockMutation.isPending}
+            options={DAILY_REPORT_CUTOFF_OPTIONS}
+            onChange={(next) => {
+              setCutoff(next);
+              setActionError(undefined);
+            }}
+          />
+        </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
           <p className="text-xs text-muted-foreground tabular-nums">
-            {data ? formatWibWindow(data.window_start, data.window_end) : "Periode 16.00 WIB kemarin s.d. sebelum 16.00 WIB"}
+            {data ? formatWibWindow(data.window_start, data.window_end) : `Periode sampai sebelum ${effectiveCutoff.replace(":", ".")} WIB`}
           </p>
           {date !== wibToday && (
             <button
@@ -632,11 +655,19 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                   </div>
                 </div>
               </div>
+              {data.own_correction_pcs !== 0 && (
+                <div className="flex items-baseline justify-between gap-2 px-4 py-2.5 text-xs">
+                  <span className="text-muted-foreground">Koreksi stok sendiri periode sebelumnya</span>
+                  <span className="font-semibold text-keep tabular-nums">
+                    {data.own_correction_pcs > 0 ? `+${data.own_correction_pcs}` : data.own_correction_pcs} pcs
+                  </span>
+                </div>
+              )}
               <div className="flex items-baseline justify-between gap-3 px-4 py-3.5">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-foreground">Kewajiban setoran Sinergi</p>
                   <p className="text-xs text-muted-foreground">
-                    Berdasarkan barang masuk rekap · bukan setoran aktual atau settlement
+                    Berdasarkan barang masuk rekap · bukan settlement aktual
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
@@ -651,99 +682,16 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                 </div>
               </div>
               {data.locked && (
-                <div className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5 font-medium text-ready">
                     <Lock aria-hidden="true" className="size-3.5" />
-                    Dikunci {formatWibDateTime(data.locked.finalized_at)} WIB
+                    Cutoff {data.cutoff.replace(":", ".")} WIB · Dikunci {formatWibDateTime(data.locked.finalized_at)} WIB
                   </span>
                   <span>Snapshot permanen</span>
                 </div>
               )}
             </InsetGroup>
           </section>
-
-          {/* Section STOK SENDIRI */}
-          <section aria-label="Stok sendiri">
-            <SectionLabel>STOK SENDIRI</SectionLabel>
-            <InsetGroup>
-              <div className="flex items-baseline justify-between gap-3 px-4 py-3.5">
-                <div className="min-w-0">
-                  <p className="text-[15px] font-medium text-foreground">Barang lunas periode ini</p>
-                  {data.own_correction_pcs !== 0 && (
-                    <p className="mt-0.5 text-xs text-keep tabular-nums">
-                      Koreksi periode sebelumnya: {data.own_correction_pcs > 0 ? `+${data.own_correction_pcs}` : data.own_correction_pcs} pcs
-                    </p>
-                  )}
-                </div>
-                <QuantityValue value={data.own_new_pcs} scale="item" />
-              </div>
-            </InsetGroup>
-          </section>
-
-          {/* Section SINERGI TOKO (disclosure default collapsed) */}
-          <section aria-label="Sinergi toko">
-            <SectionLabel
-              action={
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {data.stores.length} toko
-                </span>
-              }
-            >
-              Sinergi Toko
-            </SectionLabel>
-            {data.stores.length === 0 ? (
-              <InsetGroup>
-                <p className="px-4 py-4 text-sm text-muted-foreground">
-                  Tidak ada barang Sinergi baru pada periode ini.
-                </p>
-              </InsetGroup>
-            ) : (
-              <InsetGroup as="ul" ariaLabel="Daftar toko Sinergi">
-                {data.stores.map((group) => {
-                  const key = `store-${group.store_id}-${group.name}`;
-                  return (
-                    <StoreDisclosureRow
-                      key={key}
-                      group={group}
-                      open={!!openStores[key]}
-                      onToggle={() => toggleStore(key)}
-                    />
-                  );
-                })}
-              </InsetGroup>
-            )}
-          </section>
-
-          {/* Section KOREKSI (hanya bila ada) */}
-          {(data.corrections.length > 0 || data.own_correction_pcs !== 0) && (
-            <section aria-label="Koreksi periode sebelumnya">
-              <SectionLabel>Koreksi Periode Sebelumnya</SectionLabel>
-              <InsetGroup as="ul" ariaLabel="Daftar koreksi">
-                {data.own_correction_pcs !== 0 && (
-                  <li className="flex items-baseline justify-between gap-3 px-4 py-3.5">
-                    <span className="text-[15px] font-medium text-foreground">STOK SENDIRI</span>
-                    <QuantityValue
-                      value={data.own_correction_pcs > 0 ? `+${data.own_correction_pcs}` : data.own_correction_pcs}
-                      scale="group"
-                      tone={data.own_correction_pcs < 0 ? "destructive" : "keep"}
-                    />
-                  </li>
-                )}
-                {data.corrections.map((group) => {
-                  const key = `corr-${group.store_id}-${group.name}`;
-                  return (
-                    <StoreDisclosureRow
-                      key={key}
-                      group={group}
-                      correction
-                      open={!!openStores[key]}
-                      onToggle={() => toggleStore(key)}
-                    />
-                  );
-                })}
-              </InsetGroup>
-            </section>
-          )}
 
           {/* Section KAS HARIAN */}
           <section aria-label="Rekap kas harian">
@@ -782,122 +730,8 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             )}
           </section>
 
-          {/* Pengaturan Nomor WA Mamah */}
-          <section ref={phoneSectionRef} aria-label="Pengaturan nomor WhatsApp Mamah">
-            <SectionLabel
-              action={
-                configuredPhone && !editingPhone && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPhoneInput(configuredPhone);
-                      setPhoneError(undefined);
-                      setEditingPhone(true);
-                    }}
-                    className="app-control min-h-[36px] px-1 text-xs font-semibold text-info"
-                  >
-                    Ubah nomor
-                  </button>
-                )
-              }
-            >
-              Nomor WhatsApp Mamah
-            </SectionLabel>
-            <InsetGroup>
-              {!editingPhone && configuredPhone ? (
-                <div className="flex items-center gap-3 px-4 py-3.5">
-                  <Phone aria-hidden="true" className="size-4.5 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[15px] font-medium text-foreground tabular-nums">
-                      {formatPhoneDisplay(configuredPhone)}
-                    </p>
-                    <p className="text-xs text-muted-foreground">Tujuan tombol Kirim ke WA Mamah</p>
-                  </div>
-                  <StatusDot tone="ready">Tersimpan</StatusDot>
-                </div>
-              ) : (
-                <form onSubmit={handleSavePhone} className="grid gap-3 p-4">
-                  <div className="grid gap-1.5">
-                    <label htmlFor="wa-mamah-phone" className="text-sm font-medium text-foreground">
-                      Nomor seluler Indonesia
-                    </label>
-                    <input
-                      id="wa-mamah-phone"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      placeholder="Contoh: 0812xxxxxxxx"
-                      value={phoneInput}
-                      disabled={phoneMutation.isPending}
-                      onChange={(event) => {
-                        setPhoneInput(event.currentTarget.value);
-                        if (phoneError) setPhoneError(undefined);
-                      }}
-                      className={fieldClass}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Otomatis dinormalisasi ke format internasional 628xxx untuk WhatsApp Click to Chat. Kosongkan lalu simpan untuk menghapus.
-                    </p>
-                  </div>
-                  {phoneError && (
-                    <p role="alert" className="rounded-search bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                      {phoneError}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="submit"
-                      className="h-11 rounded-full px-5 text-sm font-semibold"
-                      disabled={phoneMutation.isPending}
-                    >
-                      <Check aria-hidden="true" className="mr-1.5 size-4" />
-                      {phoneMutation.isPending ? "Menyimpan…" : "Simpan nomor"}
-                    </Button>
-                    {configuredPhone && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="h-11 rounded-full px-4 text-sm"
-                        disabled={phoneMutation.isPending}
-                        onClick={() => {
-                          setEditingPhone(false);
-                          setPhoneError(undefined);
-                        }}
-                      >
-                        Batal
-                      </Button>
-                    )}
-                  </div>
-                </form>
-              )}
-            </InsetGroup>
-          </section>
-
-          {/* Pratinjau Pesan WhatsApp */}
-          <section aria-label="Pratinjau pesan WhatsApp">
-            <SectionLabel
-              action={
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {data.message_text.length} karakter
-                </span>
-              }
-            >
-              Pratinjau Pesan WhatsApp
-            </SectionLabel>
-            <InsetGroup>
-              <pre className="max-h-[420px] overflow-y-auto px-4 py-3.5 font-sans text-[13.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground tabular-nums">
-                {data.message_text}
-              </pre>
-            </InsetGroup>
-            {waPlan?.tooLongForUrl && (
-              <p className="mt-2 px-1 text-xs text-keep">
-                Pesan cukup panjang untuk tautan langsung wa.me. Gunakan <strong>Salin Rekap</strong> lalu tempel manual di WhatsApp agar teks tidak terpotong.
-              </p>
-            )}
-          </section>
-
           {/* Aksi Utama: Kunci Rekap -> Kirim ke WA Mamah + Salin Rekap */}
-          <section aria-label="Aksi rekap harian" className="grid gap-3 pb-2">
+          <section aria-label="Aksi rekap harian" className="grid gap-3">
             {!isLocked ? (
               <>
                 <Button
@@ -955,7 +789,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                   </Button>
                 </div>
                 <p className="px-1 text-xs text-muted-foreground">
-                  WhatsApp akan terbuka dengan teks identik pratinjau. Admin tetap menekan Send secara manual di WhatsApp.
+                  WhatsApp terbuka dengan teks identik pratinjau. Admin tetap menekan Send secara manual.
                 </p>
               </>
             )}
@@ -970,19 +804,224 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
                 {waNotice}
               </p>
             )}
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-11 gap-1.5 rounded-full px-3 text-xs text-muted-foreground"
-                disabled={reportQuery.isFetching}
-                onClick={() => { void reportQuery.refetch(); }}
-              >
-                <RefreshCw aria-hidden="true" className={cn("size-3.5", reportQuery.isFetching && "animate-spin")} />
-                Muat ulang
-              </Button>
-            </div>
           </section>
+
+          {/* Detail Toko Sinergi & Koreksi (buka-tutup) */}
+          <section aria-label="Detail toko Sinergi">
+            <InsetGroup>
+              <button
+                type="button"
+                aria-expanded={showStoresSection}
+                onClick={() => setShowStoresSection((v) => !v)}
+                className="app-control flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold text-foreground">Detail Toko Sinergi</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                    {data.stores.length} toko
+                    {data.corrections.length > 0 ? ` · ${data.corrections.length} toko koreksi` : ""}
+                  </span>
+                </span>
+                <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showStoresSection ? "" : "-rotate-90")} />
+              </button>
+              <div className="app-collapse" data-open={showStoresSection ? "true" : "false"} aria-hidden={!showStoresSection} inert={!showStoresSection}>
+                <div className="border-t border-border/60">
+                  {data.stores.length === 0 && data.corrections.length === 0 ? (
+                    <p className="px-4 py-3.5 text-sm text-muted-foreground">
+                      Tidak ada barang Sinergi pada periode ini.
+                    </p>
+                  ) : (
+                    <>
+                      {data.stores.length > 0 && (
+                        <ul className="divide-y divide-border/60" aria-label="Daftar toko Sinergi">
+                          {data.stores.map((group) => {
+                            const key = `store-${group.store_id}-${group.name}`;
+                            return (
+                              <StoreDisclosureRow
+                                key={key}
+                                group={group}
+                                open={!!openStores[key]}
+                                onToggle={() => toggleStore(key)}
+                              />
+                            );
+                          })}
+                        </ul>
+                      )}
+                      {data.corrections.length > 0 && (
+                        <div className="border-t border-border/60">
+                          <p className="px-4 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                            Koreksi Periode Sebelumnya
+                          </p>
+                          <ul className="divide-y divide-border/60" aria-label="Daftar koreksi">
+                            {data.corrections.map((group) => {
+                              const key = `corr-${group.store_id}-${group.name}`;
+                              return (
+                                <StoreDisclosureRow
+                                  key={key}
+                                  group={group}
+                                  correction
+                                  open={!!openStores[key]}
+                                  onToggle={() => toggleStore(key)}
+                                />
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </InsetGroup>
+          </section>
+
+          {/* Pratinjau Pesan WhatsApp (buka-tutup) */}
+          <section aria-label="Pratinjau pesan WhatsApp">
+            <InsetGroup>
+              <button
+                type="button"
+                aria-expanded={showPreview}
+                onClick={() => setShowPreview((v) => !v)}
+                className="app-control flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold text-foreground">Pratinjau Pesan WhatsApp</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                    {data.message_text.length} karakter
+                  </span>
+                </span>
+                <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showPreview ? "" : "-rotate-90")} />
+              </button>
+              <div className="app-collapse" data-open={showPreview ? "true" : "false"} aria-hidden={!showPreview} inert={!showPreview}>
+                <div className="border-t border-border/60">
+                  <pre className="max-h-[420px] overflow-y-auto px-4 py-3.5 font-sans text-[13.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground tabular-nums">
+                    {data.message_text}
+                  </pre>
+                </div>
+              </div>
+            </InsetGroup>
+            {waPlan?.tooLongForUrl && (
+              <p className="mt-2 px-1 text-xs text-keep">
+                Pesan cukup panjang untuk tautan langsung wa.me. Gunakan <strong>Salin Rekap</strong> lalu tempel manual di WhatsApp agar teks tidak terpotong.
+              </p>
+            )}
+          </section>
+
+          {/* Pengaturan Nomor WA Mamah (buka-tutup) */}
+          <section ref={phoneSectionRef} aria-label="Pengaturan nomor WhatsApp Mamah">
+            <InsetGroup>
+              <button
+                type="button"
+                aria-expanded={showPhoneSection}
+                onClick={() => setShowPhoneSection((v) => !v)}
+                className="app-control flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Phone aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-foreground">Pengaturan Nomor WA Mamah</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                      {configuredPhone ? formatPhoneDisplay(configuredPhone) : "Belum diatur"}
+                    </span>
+                  </span>
+                </span>
+                <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showPhoneSection ? "" : "-rotate-90")} />
+              </button>
+              <div className="app-collapse" data-open={showPhoneSection ? "true" : "false"} aria-hidden={!showPhoneSection} inert={!showPhoneSection}>
+                <div className="border-t border-border/60">
+                  {!editingPhone && configuredPhone ? (
+                    <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[15px] font-medium text-foreground tabular-nums">
+                          {formatPhoneDisplay(configuredPhone)}
+                        </p>
+                        <p className="text-xs text-muted-foreground">Tujuan tombol Kirim ke WA Mamah</p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="h-11 shrink-0 rounded-full px-4 text-xs font-semibold"
+                        onClick={() => {
+                          setPhoneInput(configuredPhone);
+                          setPhoneError(undefined);
+                          setEditingPhone(true);
+                        }}
+                      >
+                        Ubah nomor
+                      </Button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSavePhone} className="grid gap-3 p-4">
+                      <div className="grid gap-1.5">
+                        <label htmlFor="wa-mamah-phone" className="text-sm font-medium text-foreground">
+                          Nomor seluler Indonesia
+                        </label>
+                        <input
+                          id="wa-mamah-phone"
+                          type="tel"
+                          inputMode="tel"
+                          autoComplete="tel"
+                          placeholder="Contoh: 0812xxxxxxxx"
+                          value={phoneInput}
+                          disabled={phoneMutation.isPending}
+                          onChange={(event) => {
+                            setPhoneInput(event.currentTarget.value);
+                            if (phoneError) setPhoneError(undefined);
+                          }}
+                          className={fieldClass}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Otomatis dinormalisasi ke 628xxx untuk WhatsApp Click to Chat. Kosongkan lalu simpan untuk menghapus.
+                        </p>
+                      </div>
+                      {phoneError && (
+                        <p role="alert" className="rounded-search bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                          {phoneError}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="submit"
+                          className="h-11 rounded-full px-5 text-sm font-semibold"
+                          disabled={phoneMutation.isPending}
+                        >
+                          <Check aria-hidden="true" className="mr-1.5 size-4" />
+                          {phoneMutation.isPending ? "Menyimpan…" : "Simpan nomor"}
+                        </Button>
+                        {configuredPhone && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-11 rounded-full px-4 text-sm"
+                            disabled={phoneMutation.isPending}
+                            onClick={() => {
+                              setEditingPhone(false);
+                              setPhoneError(undefined);
+                            }}
+                          >
+                            Batal
+                          </Button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </div>
+            </InsetGroup>
+          </section>
+
+          <div className="flex justify-end pb-2">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 gap-1.5 rounded-full px-3 text-xs text-muted-foreground"
+              disabled={reportQuery.isFetching}
+              onClick={() => { void reportQuery.refetch(); }}
+            >
+              <RefreshCw aria-hidden="true" className={cn("size-3.5", reportQuery.isFetching && "animate-spin")} />
+              Muat ulang
+            </Button>
+          </div>
         </div>
       )}
     </AppLayout>

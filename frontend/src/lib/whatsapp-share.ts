@@ -21,6 +21,70 @@ export interface ShareCandidate {
   sizes: { size: string; ready: number; price: number }[];
 }
 
+export interface ShareBatch {
+  index: number;
+  total: number;
+  items: ShareCandidate[];
+  key: string;
+}
+
+export function candidateSnapshotKey(item: ShareCandidate): string {
+  return `${item.motifId}:${item.productName}:${item.motifName}:${item.photoUrl}:${item.ready}:${item.sizes.map((s) => `${s.size}=${s.ready}@${s.price}`).join(",")}`;
+}
+
+export function selectAllReadyIds(candidates: readonly ShareCandidate[]): Set<number> {
+  return new Set(candidates.map((item) => item.motifId));
+}
+
+export function toggleModelSelection(
+  current: ReadonlySet<number>,
+  modelItems: readonly ShareCandidate[],
+): Set<number> {
+  const next = new Set(current);
+  const allChosen = modelItems.length > 0 && modelItems.every((item) => next.has(item.motifId));
+  for (const item of modelItems) {
+    if (allChosen) next.delete(item.motifId);
+    else next.add(item.motifId);
+  }
+  return next;
+}
+
+// Re-validasi pilihan terhadap katalog terbaru: hanya motif ready > 0 berfoto valid
+// yang dipertahankan dalam urutan katalog, sekaligus melapor jumlah motif yang habis.
+export function reconcileSelectedWithCatalog(
+  selectedIds: ReadonlySet<number>,
+  candidates: readonly ShareCandidate[],
+): { valid: ShareCandidate[]; validIds: Set<number>; removedCount: number } {
+  const valid = candidates.filter((item) => selectedIds.has(item.motifId));
+  const validIds = new Set(valid.map((item) => item.motifId));
+  let removedCount = 0;
+  for (const id of selectedIds) {
+    if (!validIds.has(id)) removedCount++;
+  }
+  return { valid, validIds, removedCount };
+}
+
+// Bagi daftar pilihan (mendukung 100+ foto) menjadi antrean batch maks 10 foto
+// sambil mempertahankan urutan katalog & snapshot key per batch.
+export function chunkShareBatches(
+  selected: readonly ShareCandidate[],
+  batchSize = MAX_SHARE_PHOTOS,
+): ShareBatch[] {
+  if (selected.length === 0 || batchSize <= 0) return [];
+  const total = Math.ceil(selected.length / batchSize);
+  const batches: ShareBatch[] = [];
+  for (let i = 0; i < total; i++) {
+    const items = selected.slice(i * batchSize, (i + 1) * batchSize);
+    batches.push({
+      index: i,
+      total,
+      items,
+      key: items.map(candidateSnapshotKey).join("|"),
+    });
+  }
+  return batches;
+}
+
 export function shareCandidates(products: readonly Product[]): ShareCandidate[] {
   const result: ShareCandidate[] = [];
   for (const product of products) {

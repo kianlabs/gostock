@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DAILY_REPORT_CUTOFF_OPTIONS,
+} from "./src/api/daily-report.ts";
+import {
   buildWhatsAppClickToChat,
   formatPhoneDisplay,
   formatSignedRupiah,
@@ -85,4 +88,15 @@ test("navigasi Rekap Harian aktif di tab Menu dan kembali ke Menu", () => {
   resetNavigationForTests("#/menu");
   recordNavigation("#/rekap");
   assert.equal(getSectionReturnHash("rekap", "#/menu"), "#/menu");
+});
+
+test("pilihan cutoff Rekap Harian tepat 15.00, 15.30, dan 16.00 WIB", () => {
+  assert.deepEqual(
+    DAILY_REPORT_CUTOFF_OPTIONS.map((o) => o.id),
+    ["15:00", "15:30", "16:00"],
+  );
+  assert.deepEqual(
+    DAILY_REPORT_CUTOFF_OPTIONS.map((o) => o.label),
+    ["15.00 WIB", "15.30 WIB", "16.00 WIB"],
+  );
 });

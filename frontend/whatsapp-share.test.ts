@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  resizedDimensions, shareCandidates, shareCaption, shareFileName, sharePlan,
+  chunkShareBatches, MAX_SHARE_PHOTOS, reconcileSelectedWithCatalog, resizedDimensions,
+  selectAllReadyIds, shareCandidates, shareCaption, shareFileName, sharePlan, toggleModelSelection,
 } from "./src/lib/whatsapp-share.ts";
 import type { Product } from "./src/types/product.ts";
 
@@ -85,4 +86,74 @@ test("layar Bagikan WA bagikan semua foto tanpa caption menempel dan kirim teks 
   assert.ok(screen.includes("shareClosingText"));
   assert.ok(!screen.includes("Caption per foto"));
   assert.ok(!screen.includes("shareSinglePhoto("));
+  // Fast pick & antrean batch maks 10 tanpa auto-send.
+  assert.ok(screen.includes("Pilih Semua Ready"));
+  assert.ok(screen.includes("Bagikan Berikutnya"));
+  assert.ok(screen.includes("Ulangi Batch"));
+  assert.ok(screen.includes("belum bukti terkirim"));
+});
+
+test("Fast Pick mendukung 105+ foto, pilih semua ready, pilih per model, deselect manual, dan antrean batch maks 10", () => {
+  // Buat 11 model × 10 motif = 110 motif, di mana 5 motif habis/tanpa foto -> tepat 105 kandidat valid.
+  const catalog: Product[] = [];
+  let motifId = 1;
+  for (let p = 1; p <= 11; p++) {
+    const motifs = [];
+    for (let m = 1; m <= 10; m++) {
+      const isOut = p === 11 && m > 5;
+      motifs.push({
+        id: motifId++,
+        name: `Motif ${String(m).padStart(3, "0")}`,
+        image_url: isOut && m % 2 === 0 ? "" : `/api/photos/p${p}-m${m}`,
+        variants: [{
+          id: motifId * 10,
+          size: "All Size",
+          price: 80000 + p * 5000,
+          stock: isOut ? 0 : 3,
+          reserved: 0,
+          available: isOut ? 0 : 3,
+          uses_default_price: true,
+        }],
+      });
+    }
+    catalog.push({ id: p, name: `Model ${p}`, price: 80000 + p * 5000, motifs });
+  }
+
+  const allCandidates = shareCandidates(catalog);
+  assert.equal(allCandidates.length, 105);
+
+  // Pilih Semua Ready otomatis memilih 105 motif berfoto ready > 0.
+  const allIds = selectAllReadyIds(allCandidates);
+  assert.equal(allIds.size, 105);
+
+  // Deselect manual 2 motif -> 103 foto -> 11 batch (10×10 + 1×3), urutan & caption terjaga.
+  allIds.delete(allCandidates[0].motifId);
+  allIds.delete(allCandidates[50].motifId);
+  const selected = allCandidates.filter((c) => allIds.has(c.motifId));
+  assert.equal(selected.length, 103);
+  const batches = chunkShareBatches(selected, MAX_SHARE_PHOTOS);
+  assert.equal(batches.length, 11);
+  assert.equal(batches[0].items.length, 10);
+  assert.equal(batches[10].items.length, 3);
+  assert.deepEqual(
+    batches.flatMap((b) => b.items.map((i) => i.motifId)),
+    selected.map((i) => i.motifId),
+  );
+  const captionLines = shareCaption(selected).split("\n");
+  assert.equal(captionLines.length, 11);
+  assert.equal(captionLines[0], "Model 1 harga 85");
+  assert.equal(captionLines[10], "Model 11 harga 135");
+
+  // Pilih per Model: toggle on & toggle off.
+  const model2Items = allCandidates.filter((c) => c.productId === 2);
+  let pick = toggleModelSelection(new Set(), model2Items);
+  assert.equal(pick.size, 10);
+  pick = toggleModelSelection(pick, model2Items);
+  assert.equal(pick.size, 0);
+
+  // Cek ulang stok ready: bila 3 motif habis saat refetch, otomatis dilewati dan dilaporkan.
+  const shrunk = allCandidates.slice(3);
+  const reconciled = reconcileSelectedWithCatalog(selectAllReadyIds(allCandidates), shrunk);
+  assert.equal(reconciled.removedCount, 3);
+  assert.equal(reconciled.valid.length, 102);
 });

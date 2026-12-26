@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { synergyTotals } from "./src/api/synergy.ts";
-import { financeCategoryLabels } from "./src/api/finance.ts";
+import { financeCategoryLabels, resolveManualOccurredAt, todayWibDate } from "./src/api/finance.ts";
 import { activeTabFromHash } from "./src/lib/navigation.ts";
 
 test("total Sinergi: share untuk pelanggan, share-potongan untuk setoran", () => {
@@ -37,4 +37,18 @@ test("kategori buku kas manual lengkap dan tab Sinergi/Kas aktif", () => {
   }
   assert.equal(activeTabFromHash("#/sinergi"), "menu");
   assert.equal(activeTabFromHash("#/kas"), "menu");
+});
+
+test("waktu transaksi manual default jam aktual WIB saat simpan dan dapat diedit untuk transaksi lampau", () => {
+  const now = new Date("2026-12-26T08:15:42Z"); // 15:15:42 WIB
+  assert.equal(todayWibDate(now), "2026-12-26");
+  // Default (useCurrentTime=true) memakai timestamp aktual saat simpan, bukan 12.00 WIB.
+  const actual = resolveManualOccurredAt("2026-12-26", "12:00", true, now);
+  assert.equal(actual, Math.floor(now.getTime() / 1000));
+  assert.notEqual(actual, Math.floor(Date.parse("2026-12-26T12:00:00+07:00") / 1000));
+  // Transaksi lampau dengan tanggal & jam WIB eksplisit.
+  const edited = resolveManualOccurredAt("2026-12-25", "14:25", false, now);
+  assert.equal(edited, Math.floor(Date.parse("2026-12-25T14:25:00+07:00") / 1000));
+  assert.equal(resolveManualOccurredAt("bad", "14:25", false, now), undefined);
+  assert.equal(resolveManualOccurredAt("2026-12-25", "99", false, now), undefined);
 });

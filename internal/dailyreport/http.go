@@ -12,6 +12,7 @@ import (
 type lockInput struct {
 	Date        string `json:"date"`
 	IncludeCash bool   `json:"include_cash"`
+	Cutoff      string `json:"cutoff"`
 }
 
 type reconcileInput struct {
@@ -35,7 +36,7 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, httpapi.InputError("Opsi kas tidak valid."))
 			return
 		}
-		result, err := Get(c.Request.Context(), db, date, c.Query("include_cash") != "0")
+		result, err := GetWithCutoff(c.Request.Context(), db, date, c.Query("cutoff"), c.Query("include_cash") != "0")
 		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 	group.POST("/lock", func(c *gin.Context) {
@@ -44,7 +45,7 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		result, err := Lock(c.Request.Context(), db, input.Date, input.IncludeCash)
+		result, err := LockWithCutoff(c.Request.Context(), db, input.Date, input.Cutoff, input.IncludeCash)
 		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 	group.POST("/reconcile", func(c *gin.Context) {
