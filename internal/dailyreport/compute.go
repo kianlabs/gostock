@@ -123,10 +123,12 @@ type storeAcc struct {
 }
 
 type incompleteRef struct {
-	key   int64
-	name  string
-	store string
-	qty   int
+	key         int64
+	name        string
+	store       string
+	qty         int
+	share       int64
+	recoverable bool
 }
 
 type accumulator struct {
@@ -136,7 +138,7 @@ type accumulator struct {
 
 func newAccumulator() *accumulator { return &accumulator{stores: map[string]*storeAcc{}} }
 
-func (a *accumulator) add(storeID int64, store, name string, qty int, unit int64, known bool, order, key int64) {
+func (a *accumulator) add(storeID int64, store, name string, qty int, unit int64, known bool, order, key, share int64, recoverable bool) {
 	if qty == 0 {
 		return
 	}
@@ -157,7 +159,9 @@ func (a *accumulator) add(storeID int64, store, name string, qty int, unit int64
 		l.order = order
 	}
 	if !known {
-		a.incomplete = append(a.incomplete, incompleteRef{key: key, name: name, store: store, qty: qty})
+		a.incomplete = append(a.incomplete, incompleteRef{
+			key: key, name: name, store: store, qty: qty, share: share, recoverable: recoverable,
+		})
 	}
 }
 
@@ -178,7 +182,23 @@ func (a *accumulator) groups() []StoreGroup {
 			if lines[i].order != lines[j].order {
 				return lines[i].order < lines[j].order
 			}
-			return lines[i].name < lines[j].name
+			li, lj := strings.ToLower(lines[i].name), strings.ToLower(lines[j].name)
+			if li != lj {
+				return li < lj
+			}
+			if lines[i].name != lines[j].name {
+				return lines[i].name < lines[j].name
+			}
+			if (lines[i].qty < 0) != (lines[j].qty < 0) {
+				return lines[i].qty < 0
+			}
+			if lines[i].known != lines[j].known {
+				return !lines[i].known
+			}
+			if lines[i].unit != lines[j].unit {
+				return lines[i].unit < lines[j].unit
+			}
+			return lines[i].qty < lines[j].qty
 		})
 		for _, l := range lines {
 			line := Line{Name: l.name, Qty: l.qty, Incomplete: !l.known}
@@ -249,18 +269,18 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 		ua, oka := after.Unit()
 		switch {
 		case before.Qty == 0 && after.Qty > 0:
-			news.add(after.StoreID, after.StoreName, after.ItemName, after.Qty, ua, oka, order, key)
+			news.add(after.StoreID, after.StoreName, after.ItemName, after.Qty, ua, oka, order, key, after.Share, after.Recoverable)
 		case before.Qty > 0:
 			if after.Qty == before.Qty && sameUnit(ub, okb, ua, oka) {
 				continue
 			}
 			if sameUnit(ub, okb, ua, oka) {
-				corrs.add(before.StoreID, before.StoreName, before.ItemName, after.Qty-before.Qty, ub, okb, order, key)
+				corrs.add(before.StoreID, before.StoreName, before.ItemName, after.Qty-before.Qty, ub, okb, order, key, before.Share, before.Recoverable)
 				continue
 			}
-			corrs.add(before.StoreID, before.StoreName, before.ItemName, -before.Qty, ub, okb, order, key)
+			corrs.add(before.StoreID, before.StoreName, before.ItemName, -before.Qty, ub, okb, order, key, before.Share, before.Recoverable)
 			if after.Qty > 0 {
-				corrs.add(after.StoreID, after.StoreName, after.ItemName, after.Qty, ua, oka, order, key)
+				corrs.add(after.StoreID, after.StoreName, after.ItemName, after.Qty, ua, oka, order, key, after.Share, after.Recoverable)
 			}
 		}
 	}
@@ -300,10 +320,12 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 	switch {
 	case !d.PeriodClosed:
 		d.LockBlocked = "Periode belum berakhir. Rekap dapat dikunci setelah 16.00 WIB."
-	case len(d.Blocking) > 0:
-		d.LockBlocked = fmt.Sprintf("Lengkapi potongan %d barang yang masih bisa diisi sebelum mengunci.", len(d.Blocking))
 	case len(d.Drift) > 0:
 		d.LockBlocked = fmt.Sprintf("Ditemukan %d ketidaksesuaian data rekap. Penguncian diblokir sampai direkonsiliasi.", len(d.Drift))
+	case len(d.PendingEarlier) > 0:
+		d.LockBlocked = fmt.Sprintf("Kunci rekap periode sebelumnya terlebih dahulu (%s).", d.PendingEarlier[0])
+	case len(d.Blocking) > 0:
+		d.LockBlocked = fmt.Sprintf("Lengkapi potongan %d barang yang masih bisa diisi sebelum mengunci.", len(d.Blocking))
 	}
 	d.CanLock = d.LockBlocked == ""
 	d.MessageText = BuildMessage(d)
@@ -311,8 +333,9 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 }
 
 // blockingItems: barang dengan potongan belum diketahui yang MASIH dapat
-// diisi lewat aksi existing (belum batal/retur/disetor) memblokir penguncian.
-// Yang sudah tidak bisa diisi dikunci dengan label "nominal belum lengkap".
+// diisi dalam konteks harga historis yang sama (belum batal/retur/disetor dan
+// harga share tidak berubah) memblokir penguncian. Yang sudah tidak dapat
+// dipulihkan dikunci dengan label eksplisit "nominal belum lengkap".
 func blockingItems(ctx context.Context, q reportlog.DBTX, refs []incompleteRef) ([]BlockItem, error) {
 	out := []BlockItem{}
 	if len(refs) == 0 {
@@ -322,6 +345,9 @@ func blockingItems(ctx context.Context, q reportlog.DBTX, refs []incompleteRef) 
 	args := make([]any, 0, len(refs))
 	marks := make([]string, 0, len(refs))
 	for _, r := range refs {
+		if !r.recoverable {
+			continue
+		}
 		if _, ok := byKey[r.key]; ok {
 			continue
 		}
@@ -329,9 +355,13 @@ func blockingItems(ctx context.Context, q reportlog.DBTX, refs []incompleteRef) 
 		args = append(args, r.key)
 		marks = append(marks, "?")
 	}
-	rows, err := q.QueryContext(ctx, `SELECT report_key,order_id FROM synergy_items
+	if len(args) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT report_key,order_id,share_price FROM synergy_items
 		WHERE report_key IN (`+strings.Join(marks, ",")+`)
 		  AND fulfillment_status NOT IN ('cancelled','returned') AND settlement_status='unsettled'
+		  AND deduction_per_pcs IS NULL AND share_price IS NOT NULL
 		ORDER BY report_key`, args...)
 	if err != nil {
 		return nil, err
@@ -340,10 +370,14 @@ func blockingItems(ctx context.Context, q reportlog.DBTX, refs []incompleteRef) 
 	for rows.Next() {
 		var key int64
 		var order int
-		if err := rows.Scan(&key, &order); err != nil {
+		var share int64
+		if err := rows.Scan(&key, &order, &share); err != nil {
 			return nil, err
 		}
 		r := byKey[key]
+		if share != r.share {
+			continue
+		}
 		out = append(out, BlockItem{OrderID: order, StoreName: r.store, ItemName: r.name, Qty: r.qty})
 	}
 	return out, rows.Err()
@@ -353,7 +387,7 @@ func pendingEarlier(ctx context.Context, q reportlog.DBTX, start int64) ([]strin
 	rows, err := q.QueryContext(ctx, `SELECT d FROM (
 		SELECT DISTINCT date(effective_at,'unixepoch','+15 hours') AS d FROM report_item_events
 		WHERE effective_at < ?) WHERE d NOT IN (SELECT report_date FROM daily_reports)
-		ORDER BY d DESC LIMIT 14`, start)
+		ORDER BY d ASC`, start)
 	if err != nil {
 		return nil, err
 	}

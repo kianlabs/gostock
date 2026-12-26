@@ -161,6 +161,27 @@ func TestStateAtDeductionBackfillNeverOverridesKnownHistory(t *testing.T) {
 	}
 }
 
+func TestStateAtRejectsDeductionFromDifferentShareContextDR001(t *testing.T) {
+	// Share 85k dengan potongan NULL pada t=100; sesudah cutoff t=150 share naik 100k (t=200)
+	// lalu potongan diisi 90k (t=300). Konteks 85k tidak boleh mengambil potongan 90k (-5k).
+	events := []reportlog.Event{
+		{ID: 1, Qty: 1, Share: sql.NullInt64{Int64: 85000, Valid: true}, At: 100},
+		{ID: 2, Qty: 1, Share: sql.NullInt64{Int64: 100000, Valid: true}, At: 200},
+		{ID: 3, Qty: 1, Share: sql.NullInt64{Int64: 100000, Valid: true}, Deduction: sql.NullInt64{Int64: 90000, Valid: true}, At: 300},
+	}
+	at150 := reportlog.StateAt(events, 150)
+	if at150.DeductionKnown || at150.Recoverable {
+		t.Fatalf("at 150 must be irrecoverably incomplete, got %+v", at150)
+	}
+	if u, ok := at150.Unit(); ok || u != 0 {
+		t.Fatalf("at 150 Unit() = (%d, %v), want (0, false)", u, ok)
+	}
+	at350 := reportlog.StateAt(events, 350)
+	if u, ok := at350.Unit(); !ok || u != 10000 {
+		t.Fatalf("at 350 Unit() = (%d, %v), want (10000, true)", u, ok)
+	}
+}
+
 func TestWindowBoundariesWIB(t *testing.T) {
 	start, end, err := Window("2026-12-23")
 	if err != nil {

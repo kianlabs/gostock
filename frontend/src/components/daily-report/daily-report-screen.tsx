@@ -581,13 +581,13 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
 
           {data.totals.incomplete_lines > 0 && blockingList.length === 0 && (
             <p role="status" className="rounded-search border border-border/80 bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
-              Terdapat {data.totals.incomplete_lines} baris barang batal/retur tanpa potongan historis. Nilai ditampilkan eksplisit sebagai <strong className="text-foreground">nominal belum lengkap</strong> (bukan Rp0).
+              Terdapat {data.totals.incomplete_lines} baris dengan nominal historis tidak dapat dipulihkan (barang batal/retur atau konteks harga berubah). Nilai ditampilkan eksplisit sebagai <strong className="text-foreground">nominal belum lengkap</strong> (bukan Rp0).
             </p>
           )}
 
           {!isLocked && pendingEarlier.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
-              <span>Periode sebelumnya yang belum dikunci:</span>
+            <div className="flex flex-wrap items-center gap-2 rounded-search border border-keep/40 bg-keep/10 px-3.5 py-2.5 text-xs text-foreground">
+              <span className="font-medium text-keep">Kunci periode sebelumnya terlebih dahulu:</span>
               {pendingEarlier.slice(0, 5).map((d) => (
                 <button
                   key={d}

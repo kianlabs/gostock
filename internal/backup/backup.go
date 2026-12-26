@@ -3,15 +3,19 @@ package backup
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/privatefile"
+	"github.com/kianlabs/gostock/internal/reportlog"
 )
 
 // Create snapshot konsisten; sesi dan pengiriman pending dibuang dari salinan.
@@ -143,6 +147,11 @@ func Verify(ctx context.Context, path string) error {
 	}
 	if err := verifySchema(ctx, db, version); err != nil {
 		return err
+	}
+	if version >= 16 {
+		if err := verifyDailyReport(ctx, db); err != nil {
+			return err
+		}
 	}
 	if version >= 14 {
 		var invalid bool
@@ -426,6 +435,156 @@ func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 		return fmt.Errorf("unexpected object in snapshot schema %03d", version)
 	}
 	return actual.Err()
+}
+
+var waPhonePattern = regexp.MustCompile(`^628[0-9]{8,12}$`)
+var fingerprintHexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// verifyDailyReport menegakkan seluruh invariant logis schema 016 (DR-004):
+// konsistensi report_item_keys, monotonicity & sumber report_item_events,
+// bebas drift antara log dan tabel bisnis, keutuhan payload daily_reports,
+// serta validitas pengaturan whatsapp_phone.
+func verifyDailyReport(ctx context.Context, db *sql.DB) error {
+	checks := []struct {
+		name  string
+		query string
+	}{
+		{
+			"report_key order_items bukan sumber own",
+			`SELECT EXISTS(
+				SELECT 1 FROM order_items i JOIN report_item_keys k ON k.key=i.report_key
+				WHERE k.source<>'own'
+			)`,
+		},
+		{
+			"report_key synergy_items bukan sumber synergy",
+			`SELECT EXISTS(
+				SELECT 1 FROM synergy_items s JOIN report_item_keys k ON k.key=s.report_key
+				WHERE k.source<>'synergy'
+			)`,
+		},
+		{
+			"sumber report_item_events tidak cocok dengan report_item_keys",
+			`SELECT EXISTS(
+				SELECT 1 FROM report_item_events e JOIN report_item_keys k ON k.key=e.item_key
+				WHERE e.source<>k.source
+			)`,
+		},
+		{
+			"report_item_keys yatim tanpa event",
+			`SELECT EXISTS(
+				SELECT 1 FROM report_item_keys k
+				WHERE NOT EXISTS (SELECT 1 FROM report_item_events e WHERE e.item_key=k.key)
+			)`,
+		},
+		{
+			"event sinergi tidak valid (store_id/potongan)",
+			`SELECT EXISTS(
+				SELECT 1 FROM report_item_events
+				WHERE source='synergy' AND (
+					store_id IS NULL
+					OR (share_price IS NOT NULL AND share_price <= 0)
+					OR (deduction_per_pcs IS NOT NULL AND deduction_per_pcs < 0)
+					OR (share_price IS NOT NULL AND deduction_per_pcs IS NOT NULL AND deduction_per_pcs > share_price)
+				)
+			)`,
+		},
+		{
+			"effective_at tidak valid atau tidak monotonik",
+			`SELECT EXISTS(
+				SELECT 1 FROM report_item_events WHERE effective_at <= 0
+			) OR EXISTS(
+				SELECT 1 FROM (
+					SELECT effective_at, LAG(effective_at) OVER (ORDER BY id) AS prev_at
+					FROM report_item_events
+				) WHERE prev_at IS NOT NULL AND effective_at < prev_at
+			)`,
+		},
+	}
+	for _, check := range checks {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, check.query).Scan(&invalid); err != nil || invalid {
+			return fmt.Errorf("snapshot daily report check failed: %s", check.name)
+		}
+	}
+
+	drifts, err := reportlog.DetectDrift(ctx, db)
+	if err != nil {
+		return fmt.Errorf("snapshot daily report drift check failed: %w", err)
+	}
+	if len(drifts) > 0 {
+		return fmt.Errorf("snapshot daily report drift detected (%d items, first order #%d: %s)",
+			len(drifts), drifts[0].OrderID, drifts[0].Detail)
+	}
+
+	// Validasi keutuhan seluruh snapshot daily_reports.
+	wib := time.FixedZone("WIB", 7*3600)
+	rows, err := db.QueryContext(ctx, `SELECT report_date,window_start,window_end,include_cash,
+		message_text,payload_json,incomplete_count,cash_in,cash_out,cash_entry_count,cash_fingerprint,finalized_at
+		FROM daily_reports ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("read daily_reports: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var date, text, payloadJSON, fp string
+		var wStart, wEnd, cashIn, cashOut, finalized int64
+		var includeCash, incomplete, cashCount int
+		if err := rows.Scan(&date, &wStart, &wEnd, &includeCash, &text, &payloadJSON,
+			&incomplete, &cashIn, &cashOut, &cashCount, &fp, &finalized); err != nil {
+			return fmt.Errorf("scan daily_reports: %w", err)
+		}
+		day, err := time.ParseInLocation("2006-01-02", date, wib)
+		if err != nil || day.Format("2006-01-02") != date {
+			return fmt.Errorf("snapshot daily_reports invalid report_date: %q", date)
+		}
+		wantEnd := time.Date(day.Year(), day.Month(), day.Day(), 16, 0, 0, 0, wib).Unix()
+		if wEnd != wantEnd || wStart != wantEnd-24*3600 || finalized < wEnd {
+			return fmt.Errorf("snapshot daily_reports invalid window/finalized_at for %s", date)
+		}
+		if text == "" || !fingerprintHexPattern.MatchString(fp) {
+			return fmt.Errorf("snapshot daily_reports invalid text/fingerprint for %s", date)
+		}
+		var payload struct {
+			Date        string `json:"date"`
+			WindowStart int64  `json:"window_start"`
+			WindowEnd   int64  `json:"window_end"`
+			IncludeCash bool   `json:"include_cash"`
+			MessageText string `json:"message_text"`
+			Totals      struct {
+				Incomplete int `json:"incomplete_lines"`
+			} `json:"totals"`
+			Cash *struct {
+				TotalIn     int64  `json:"total_in"`
+				TotalOut    int64  `json:"total_out"`
+				EntryCount  int    `json:"entry_count"`
+				Fingerprint string `json:"fingerprint"`
+			} `json:"cash"`
+		}
+		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
+			return fmt.Errorf("snapshot daily_reports invalid payload_json for %s: %w", date, err)
+		}
+		if payload.Date != date || payload.WindowStart != wStart || payload.WindowEnd != wEnd ||
+			payload.IncludeCash != (includeCash == 1) || payload.MessageText != text ||
+			payload.Totals.Incomplete != incomplete || payload.Cash == nil ||
+			payload.Cash.TotalIn != cashIn || payload.Cash.TotalOut != cashOut ||
+			payload.Cash.EntryCount != cashCount || payload.Cash.Fingerprint != fp {
+			return fmt.Errorf("snapshot daily_reports payload mismatch for %s", date)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	var phone string
+	err = db.QueryRowContext(ctx, "SELECT value FROM app_settings WHERE key='whatsapp_phone'").Scan(&phone)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read whatsapp_phone setting: %w", err)
+	}
+	if err == nil && !waPhonePattern.MatchString(phone) {
+		return errors.New("snapshot app_settings whatsapp_phone is invalid")
+	}
+	return nil
 }
 
 func verifyMotifSequence(ctx context.Context, db *sql.DB) error {

@@ -56,12 +56,16 @@ type State struct {
 	// Deduction hanya valid bila DeductionKnown.
 	Deduction      int64
 	DeductionKnown bool
+	// Recoverable=true bila DeductionKnown=false dan konteks harga historis
+	// (Share) masih utuh tanpa perubahan harga/keluar, sehingga pengisian
+	// potongan via aksi existing masih dapat melengkapi nominalnya.
+	Recoverable bool
 }
 
 // Unit adalah harga setoran satuan (harga jual - potongan aktual); ok=false
-// bila potongan belum diketahui sehingga nominal belum lengkap.
+// bila potongan belum diketahui atau di luar rentang valid harga jual.
 func (s State) Unit() (int64, bool) {
-	if s.Qty == 0 || !s.DeductionKnown {
+	if s.Qty == 0 || !s.DeductionKnown || s.Deduction < 0 || s.Deduction > s.Share {
 		return 0, false
 	}
 	return s.Share - s.Deduction, true
@@ -69,20 +73,25 @@ func (s State) Unit() (int64, bool) {
 
 // StateAt menghitung keadaan pada waktu t = event terakhir dengan At < t
 // (ketat: tepat pada t masuk periode berikutnya). Potongan efektif: nilai
-// non-NULL terakhir sampai t; bila belum pernah terisi sampai t, nilai
-// non-NULL PERTAMA sesudahnya (pelengkap nilai yang belum diketahui). Nilai
-// yang sudah diketahui tidak pernah digantikan oleh nilai yang lebih baru,
-// dan mengosongkan potongan tidak menghapus nilai yang sudah diketahui.
+// non-NULL terakhir dalam konteks Share yang sama sampai t; bila belum pernah
+// terisi sampai t, nilai non-NULL PERTAMA sesudahnya selama konteks Share
+// belum berubah dan barang belum keluar (Qty > 0) serta potongan <= Share.
+// Nilai yang sudah diketahui tidak pernah digantikan oleh nilai lebih baru.
 func StateAt(events []Event, t int64) State {
 	var sel *Event
+	selIdx := -1
 	var known sql.NullInt64
 	for i := range events {
 		e := &events[i]
 		if e.At >= t {
 			break
 		}
+		if sel != nil && e.Share != sel.Share {
+			known = sql.NullInt64{}
+		}
 		sel = e
-		if e.Deduction.Valid {
+		selIdx = i
+		if e.Deduction.Valid && (!e.Share.Valid || (e.Deduction.Int64 >= 0 && e.Deduction.Int64 <= e.Share.Int64)) {
 			known = e.Deduction
 		}
 	}
@@ -93,13 +102,25 @@ func StateAt(events []Event, t int64) State {
 	if sel.StoreID.Valid {
 		st.StoreID = sel.StoreID.Int64
 	}
-	if !known.Valid {
-		for i := range events {
-			if events[i].Deduction.Valid {
-				known = events[i].Deduction
+	if !known.Valid && sel.Qty > 0 {
+		recoverable := true
+		for i := selIdx + 1; i < len(events); i++ {
+			e := &events[i]
+			if e.Qty == 0 || e.Share != sel.Share {
+				recoverable = false
+				break
+			}
+			if e.Deduction.Valid {
+				if e.Deduction.Int64 >= 0 && e.Deduction.Int64 <= sel.Share.Int64 {
+					known = e.Deduction
+					recoverable = false
+				} else {
+					recoverable = false
+				}
 				break
 			}
 		}
+		st.Recoverable = !known.Valid && recoverable
 	}
 	if known.Valid {
 		st.Deduction, st.DeductionKnown = known.Int64, true
