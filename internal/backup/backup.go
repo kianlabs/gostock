@@ -707,7 +707,8 @@ func warnInvariantMismatch(ctx context.Context, db *sql.DB, version int) {
 	subtotalQuery := `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
 		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`
 	if version >= 12 {
-		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.subtotal <>
+		// Saat seluruh pesanan batal, subtotal historis tetap ada meski barang Sinergi dibatalkan.
+		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.status <> 'cancelled' AND o.subtotal <>
 			COALESCE((SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0) +
 			COALESCE((SELECT SUM(s.quantity*s.share_price) FROM synergy_items s
 				WHERE s.order_id=o.id AND s.share_price IS NOT NULL
