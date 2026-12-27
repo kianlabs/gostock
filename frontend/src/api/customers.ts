@@ -45,11 +45,11 @@ export function fetchCustomer(id: number, signal?: AbortSignal) {
   return apiRequest<Customer>(`/api/customers/${id}`, { signal }, 15_000);
 }
 
-export function saveCustomer(input: CustomerInput, expected?: Customer) {
+export function saveCustomer(input: CustomerInput, expected: Customer | undefined, key: string) {
   const id = expected?.id;
   return apiRequest<Customer>(id ? `/api/customers/${id}` : "/api/customers", {
     method: id ? "PATCH" : "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(id ? {} : { "Idempotency-Key": key }) },
     body: JSON.stringify(toCustomerPayload(input, expected)),
   });
 }
