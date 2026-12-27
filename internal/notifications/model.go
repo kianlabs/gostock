@@ -10,6 +10,7 @@ import (
 // peristiwa. ModelName boleh kosong bila VariantID diisi; nama model lalu
 // dibaca dari katalog di dalam transaksi yang sama.
 type ItemDelta struct {
+	Synergy   bool
 	VariantID int
 	ModelName string
 	Quantity  int
@@ -20,7 +21,7 @@ type Event struct {
 	Type         EventType
 	CustomerName string
 	// Items adalah delta aktual untuk order_created/order_items_added/
-	// order_items_reduced. Kosong berarti ringkasan dibaca dari order_items
+	// order_items_reduced. Kosong berarti ringkasan dibaca dari stok sendiri dan Sinergi
 	// saat peristiwa dicatat (pembatalan dan pembayaran).
 	Items []ItemDelta
 	// SourceDeviceID adalah X-Device-ID perangkat yang melakukan mutasi.
@@ -114,7 +115,11 @@ func buildPayload(event Event) Payload {
 // summarizeItems menggabungkan pcs per nama model. Satu model disebut dengan
 // jumlahnya; banyak model disebut namanya (maksimal dua) plus total pcs.
 func summarizeItems(items []ItemDelta) string {
-	perModel := map[string]int{}
+	type model struct {
+		name    string
+		synergy bool
+	}
+	perModel := map[model]int{}
 	total := 0
 	for _, item := range items {
 		if item.Quantity <= 0 {
@@ -124,26 +129,28 @@ func summarizeItems(items []ItemDelta) string {
 		if name == "" {
 			name = "Barang"
 		}
-		perModel[name] += item.Quantity
+		perModel[model{name, item.Synergy}] += item.Quantity
 		total += item.Quantity
 	}
 	if total == 0 {
 		return "barang pesanan"
 	}
-	names := make([]string, 0, len(perModel))
+	names := make([]model, 0, len(perModel))
 	for name := range perModel {
 		names = append(names, name)
 	}
-	// Urutan stabil: pcs terbanyak dulu, lalu nama, agar snapshot tidak
-	// bergantung pada urutan map.
+	// Dahulukan Sinergi agar jumlahnya tetap terlihat saat nama dibatasi dua.
 	sort.Slice(names, func(i, j int) bool {
+		if names[i].synergy != names[j].synergy {
+			return names[i].synergy
+		}
 		if perModel[names[i]] != perModel[names[j]] {
 			return perModel[names[i]] > perModel[names[j]]
 		}
-		return names[i] < names[j]
+		return names[i].name < names[j].name
 	})
 	if len(names) == 1 {
-		return fmt.Sprintf("%s %d pcs", names[0], total)
+		return fmt.Sprintf("%s %d pcs", names[0].name, total)
 	}
 	shown := names
 	suffix := ""
@@ -151,7 +158,15 @@ func summarizeItems(items []ItemDelta) string {
 		shown = names[:2]
 		suffix = fmt.Sprintf(" dan %d model lain", len(names)-2)
 	}
-	return fmt.Sprintf("%s%s · total %d pcs", strings.Join(shown, ", "), suffix, total)
+	labels := make([]string, 0, len(shown))
+	for _, item := range shown {
+		label := item.name
+		if item.synergy {
+			label = fmt.Sprintf("%s %d pcs (Sinergi)", item.name, perModel[item])
+		}
+		labels = append(labels, label)
+	}
+	return fmt.Sprintf("%s%s · total %d pcs", strings.Join(labels, ", "), suffix, total)
 }
 
 func formatRupiah(amount int64) string {

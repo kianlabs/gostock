@@ -174,3 +174,22 @@ func TestNotificationEndpointsRequireAuth(t *testing.T) {
 		t.Fatalf("disable tidak mengembalikan enabled=false: %s", response.Body)
 	}
 }
+
+func TestPaymentMentionsSynergyQuantity(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		e := newReportEnv(t, "Uji")
+		input := synergyOrder(e.customer, orders.SynergyInput{StoreID: e.stores["Uji"].ID, ItemName: "Blus", Quantity: 3, SharePrice: i64(85000)})
+		if mixed {
+			input.Items = []orders.OrderSelection{{VariantID: e.variantID, Quantity: 2}}
+		}
+		id := createMVPOrder(t, e.f, input, nextKey("mixed")).ID
+		e.pay(t, id)
+		var payload string
+		if err := e.f.db.QueryRow("SELECT payload FROM notification_outbox WHERE order_id=? AND event_type=?", id, notifications.PaymentReceived).Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(payload, "Blus 3 pcs") || (mixed && !strings.Contains(payload, "5 pcs")) {
+			t.Errorf("jumlah Sinergi salah, campuran=%t", mixed)
+		}
+	}
+}
