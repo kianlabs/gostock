@@ -118,15 +118,16 @@ func TestOrderListGroupsByFulfillmentDateWIBAndPreservesHistory(t *testing.T) {
 		}
 	}
 
-	// Reschedule memindahkan pesanan dari grup besok ke grup lusa tanpa mengubah created_at maupun keep_until.
+	// Reschedule memindahkan pesanan dari grup besok ke grup lusa tanpa mengubah created_at; batas Keep ikut jadwal baru.
 	detail := mvpOrderDetail(t, f, recordedTodayForTomorrow)
 	sendOrderAction(t, f, recordedTodayForTomorrow, "reschedule-day-after", orders.OrderAction{
 		Action: "edit_info", FulfillmentAt: &dayAfterEnd, ExpectedRevision: detail.Revision,
 	}, http.StatusOK)
 	afterResched := mvpOrderDetail(t, f, recordedTodayForTomorrow)
-	if afterResched.CreatedAt != origCreated || afterResched.KeepUntil != origKeepUntil {
-		t.Fatalf("reschedule altered created_at/keep_until: got %d/%d want %d/%d",
-			afterResched.CreatedAt, afterResched.KeepUntil, origCreated, origKeepUntil)
+	wantKeep := time.Unix(origKeepUntil, 0).In(orders.WIB).AddDate(0, 0, 1).Unix()
+	if afterResched.CreatedAt != origCreated || afterResched.KeepUntil != wantKeep || afterResched.KeepInitialUntil != wantKeep {
+		t.Fatalf("reschedule created_at/keep_until: got %d/%d want %d/%d",
+			afterResched.CreatedAt, afterResched.KeepUntil, origCreated, wantKeep)
 	}
 	dayAfterKey := "date:" + now.AddDate(0, 0, 2).Format("2006-01-02")
 	reschedList := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders?date="+now.AddDate(0, 0, 2).Format("2006-01-02"), "", ""))
