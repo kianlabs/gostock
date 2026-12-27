@@ -17,6 +17,7 @@ import {
   appendReconcileItems,
   beginPhotoImport,
   buildReconcileStockRequest,
+  checkedSizes,
   clearReconcileSession,
   confirmPhotosComplete,
   createReconcileItems,
@@ -27,6 +28,7 @@ import {
   removeReconcileItem,
   subscribeReconcileSession,
   updateReconcileItem,
+  withCheckedSize,
   type ReconcileItemGuard,
   summarizeReconcileProgress,
   type ReconcileItem,
@@ -35,8 +37,8 @@ import {
 } from "@/lib/reconcile-store";
 import { useOverlayBack } from "@/lib/use-overlay-back";
 import { cn } from "@/lib/utils";
-import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
-import type { Product, Variant } from "@/types/product";
+import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, retireForeignRequest, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
+import type { Motif, Product, Variant } from "@/types/product";
 import { inventoryInteger } from "./motif-draft";
 import { maxStock, type StockResult } from "./stock-api";
 import { StockQuantity } from "./stock-controls";
@@ -296,6 +298,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
           const nextId = nextPendingItemId(nextSession.items, activeItem.id);
           setActiveItemId(nextId);
         }}
+        onSkipSizes={() => setActiveItemId(nextPendingItemId(items, activeItem.id))}
         onRefreshCatalog={refreshCatalog}
       />
     );
@@ -453,6 +456,11 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   );
 }
 
+function uncheckedVariants(motif: Motif, item: ReconcileItem): Variant[] {
+  const done = checkedSizes(item);
+  return motif.variants.filter((variant) => !done.includes(variant.id));
+}
+
 function ReconcileThumbTile({
   item,
   index,
@@ -525,6 +533,7 @@ function ReconcileItemView({
   onBack,
   onSaveItem,
   onDoneAndNext,
+  onSkipSizes,
   onRefreshCatalog,
 }: {
   item: ReconcileItem;
@@ -536,6 +545,7 @@ function ReconcileItemView({
   onBack: () => void;
   onSaveItem: (updater: (item: ReconcileItem) => ReconcileItem, guard: ReconcileItemGuard) => Promise<ReconcileSession | undefined>;
   onDoneAndNext: (nextSession: ReconcileSession) => void;
+  onSkipSizes: () => void;
   onRefreshCatalog: () => Promise<Product[]>;
 }) {
   const url = useBlobUrl(item.photoBlob);
@@ -544,7 +554,8 @@ function ReconcileItemView({
   const [motifSearch, setMotifSearch] = useState("");
   const [productId, setProductId] = useState<number | undefined>(item.pendingRequest?.productId ?? item.matchedProductId);
   const [motifId, setMotifId] = useState<number | undefined>(item.matchedMotifId);
-  const [variantId, setVariantId] = useState<number | undefined>(item.pendingRequest?.variantId ?? item.matchedVariantId);
+  const [variantId, setVariantId] = useState<number | undefined>(
+    item.pendingRequest?.variantId ?? (item.status === "pending" ? item.matchedVariantId : undefined));
   const [physicalText, setPhysicalText] = useState<string>(
     item.pendingRequest
       ? String(item.pendingRequest.nextPhysical)
@@ -590,6 +601,9 @@ function ReconcileItemView({
   const itemChanged = Boolean(variantId && draftRevision !== item.revision);
   const needsReview = conflict || baselineChanged || itemChanged;
 
+  const doneSizes = selectedMotif && item.matchedMotifId === selectedMotif.id ? checkedSizes(item) : [];
+  const remainingSizes = selectedMotif && doneSizes.length ? uncheckedVariants(selectedMotif, item).length : 0;
+
   function selectProduct(nextId: number) {
     setProductId(nextId);
     setMotifId(undefined);
@@ -628,6 +642,20 @@ function ReconcileItemView({
     setError(undefined);
   }
 
+  // Ukuran lain dari motif yang sama dicek di layar ini juga sebelum pindah foto.
+  function continueAfter(saved: ReconcileSession, latest: readonly Product[]) {
+    const current = saved.items.find((entry) => entry.id === item.id);
+    const motif = latest.find((entry) => entry.id === current?.matchedProductId)
+      ?.motifs.find((entry) => entry.id === current?.matchedMotifId);
+    const next = current && motif && uncheckedVariants(motif, current)[0];
+    if (!next) { onDoneAndNext(saved); return; }
+    setVariantId(next.id);
+    setBaseline(next);
+    setDraftRevision(current.revision);
+    setPhysicalText(String(next.stock));
+    setConflict(false);
+  }
+
   async function executeRequest(req: ReconcilePendingRequest, retry: boolean) {
     setError(undefined);
     setConflict(false);
@@ -636,8 +664,14 @@ function ReconcileItemView({
       // Never replay into another DB instance. For drafts from old releases
       // without identity, resolve by key/fence instead of re-sending a write.
       const { db_instance_id } = await fetchDbInstanceId();
-      if (!db_instance_id || (req.dbInstanceId && req.dbInstanceId !== db_instance_id)) {
-        throw new Error("Database sudah berubah. Jangan ulangi koreksi ini; periksa riwayat stok.");
+      if (!db_instance_id) throw new Error("Identitas database belum tersedia. Coba lagi.");
+      if (req.dbInstanceId && req.dbInstanceId !== db_instance_id) {
+        const ok = await confirmAction("Database sudah diganti, jadi koreksi ini tidak dapat dilanjutkan. Lepas koreksi lama lalu cek ulang dengan stok sekarang?", { title: "Lepas koreksi lama?", confirmLabel: "Lepas & cek ulang", cancelLabel: "Kembali" });
+        if (!ok) return;
+        await retireForeignRequest(`stock:${req.productId}`, req.key, db_instance_id);
+        await onSaveItem((current) => ({ ...current, pendingRequest: undefined }), { pendingKey: req.key });
+        setConflict(true);
+        throw new Error("Koreksi lama dilepas. Muat ulang stok dan periksa jumlah fisik lagi.");
       }
       if (!req.dbInstanceId) {
         const ok = await confirmAction("Koreksi dari versi lama akan diperiksa. Jika belum tercatat, permintaan lama dibatalkan agar tidak terlambat masuk.", { title: "Periksa koreksi lama?", confirmLabel: "Periksa", cancelLabel: "Kembali" });
@@ -687,12 +721,13 @@ function ReconcileItemView({
     const saved = await onSaveItem((current) => ({
       ...current, status: "adjusted", matchedProductId: req.productId,
       matchedMotifId: current.matchedMotifId, matchedVariantId: req.variantId,
+      checkedVariantIds: withCheckedSize(current, current.matchedMotifId, req.variantId),
       notedPhysical: req.nextPhysical, serverMovementId: movementId,
       pendingRequest: undefined, updatedAt: Date.now(),
     }), { pendingKey: req.key });
     try {
-      await onRefreshCatalog();
-      if (saved) onDoneAndNext(saved);
+      const latest = await onRefreshCatalog();
+      if (saved) continueAfter(saved, latest);
     } catch {
       setConflict(true);
       throw new Error("Koreksi sudah tersimpan, tetapi stok terbaru gagal dimuat. Muat ulang sebelum lanjut.");
@@ -725,6 +760,7 @@ function ReconcileItemView({
       await onSaveItem((current) => ({
         ...current, status: "pending", matchedProductId: selectedProduct.id,
         matchedMotifId: selectedMotif.id, matchedVariantId: baseline.id,
+        checkedVariantIds: current.matchedMotifId === selectedMotif.id ? checkedSizes(current) : [],
         notedPhysical: parsedPhysical, pendingRequest: req, updatedAt: Date.now(),
       }), { revision: draftRevision });
       await executeRequest(req, false);
@@ -743,9 +779,10 @@ function ReconcileItemView({
       const saved = await onSaveItem((current) => ({
         ...current, status: "checked", matchedProductId: selectedProduct.id,
         matchedMotifId: selectedMotif.id, matchedVariantId: selectedVariant.id,
+        checkedVariantIds: withCheckedSize(current, selectedMotif.id, selectedVariant.id),
         notedPhysical: selectedVariant.stock, pendingRequest: undefined, updatedAt: Date.now(),
       }), { revision: draftRevision });
-      if (saved) onDoneAndNext(saved);
+      if (saved) continueAfter(saved, products);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Status sudah dicek gagal disimpan.");
     } finally { sending.current = false; setBusy(false); }
@@ -899,6 +936,7 @@ function ReconcileItemView({
             <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Pilih ukuran">
               {selectedMotif.variants.map((variant) => {
                 const active = selectedVariant?.id === variant.id;
+                const done = doneSizes.includes(variant.id);
                 return (
                   <Button
                     key={variant.id}
@@ -910,10 +948,16 @@ function ReconcileItemView({
                     onClick={() => selectVariant(variant.id)}
                   >
                     {variant.size} · {variant.available} ready
+                    {done && <CheckCircle2 aria-label="sudah dicek" className="size-3.5" />}
                   </Button>
                 );
               })}
             </div>
+            {remainingSizes > 0 && (
+              <p role="status" className="mt-2 text-xs text-muted-foreground">
+                {doneSizes.length} ukuran sudah dicek, {remainingSizes} belum.
+              </p>
+            )}
 
             {selectedVariant && (
               <div className="mt-3 border-t border-border/70 pt-3">
@@ -1015,6 +1059,18 @@ function ReconcileItemView({
             Konfirmasi sudah dicek (tanpa perubahan)
           </Button>
         ) : null}
+
+        {!pending && item.status !== "pending" && remainingSizes > 0 && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-11 w-full rounded-full text-sm font-medium"
+            disabled={busy}
+            onClick={onSkipSizes}
+          >
+            Lewati ukuran lain
+          </Button>
+        )}
 
         <Button
           type="button"

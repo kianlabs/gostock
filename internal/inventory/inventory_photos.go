@@ -195,7 +195,8 @@ func deleteUnusedPhoto(ctx context.Context, tx *sql.Tx, photoID sql.NullString) 
 	return nil
 }
 
-const photoCacheControl = "private, max-age=300, must-revalidate"
+// ID foto adalah hash isinya, jadi satu URL tidak pernah berganti gambar.
+const photoCacheControl = "private, max-age=2592000, immutable"
 
 func (r *ProductRepository) photoMeta(ctx context.Context, id string, thumbnail bool) (string, int, error) {
 	query := "SELECT mime_type, length(original) FROM inventory_photos WHERE id = ?"

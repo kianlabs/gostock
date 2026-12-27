@@ -385,5 +385,13 @@ export function reconcileOperation(
   });
 }
 
+// Permintaan dari database lain (misalnya setelah pemulihan backup) tidak boleh
+// dikirim ulang. Kuncinya ditutup di database sekarang agar kiriman yang
+// terlambat pun ditolak, lalu draft lokal boleh dilepas.
+export async function retireForeignRequest(scope: string, key: string, currentDbInstanceId: string) {
+  const outcome = await reconcileOperation(scope, key, currentDbInstanceId);
+  if (outcome.status !== "aborted" && outcome.status !== "committed") throw new Error("Permintaan lama belum dapat dilepas. Coba lagi.");
+}
+
 // Sanitasi segera saat bundle dimuat (termasuk sebelum login / layar PIN).
 sanitizePendingStorage();

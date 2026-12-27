@@ -71,7 +71,7 @@ test("API mutasi meneruskan kunci dan payload apa adanya", async (t) => {
   await createManualFinance({ category: "salary", amount: 1, account_id: 1, occurred_at: 1, note: "" }, "k-manual");
   await correctFinanceEntry(7, "salah", "k-koreksi");
   await synergyItemAction(3, { action: "pickup" }, "k-item");
-  await bulkDeduction([1, 2], 10000, "k-bulk");
+  await bulkDeduction([1, 2], 10000, [5000, null], "k-bulk");
   await createSettlement(2, 5, [{ account_id: 1, amount: 5 }], "catatan", "k-settle");
   await createPartnerStore("Toko Uji", "k-toko");
   await createPaymentAccount({ label: "Uji", bank_name: "", holder_name: "", kind: "bank" }, "k-rekening");
