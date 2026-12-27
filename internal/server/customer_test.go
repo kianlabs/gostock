@@ -240,3 +240,21 @@ func TestCustomerOptionalPhoneLifecycleOrdersSearchAndBackup(t *testing.T) {
 		t.Fatalf("backup.Verify gagal: %v", err)
 	}
 }
+
+func TestCustomerCreateRetry(t *testing.T) {
+	f := newInventoryFixture(t)
+	create := func(key string) int {
+		res := f.json("POST", "/api/customers", `{"name":"Uji"}`, key)
+		requireInventoryStatus(t, res, 201)
+		return decodeInventoryResponse[customers.Customer](t, res).ID
+	}
+	id := create("first")
+	if create("first") != id {
+		t.Fatal("retry membuat pelanggan baru")
+	}
+	requireInventoryStatus(t, f.json("POST", "/api/customers", `{"name":"Lain"}`, "first"), 409)
+	if create("second") == id {
+		t.Fatal("nama sama boleh dipakai pelanggan berbeda")
+	}
+	f.count("SELECT count(*) FROM customers", 2)
+}

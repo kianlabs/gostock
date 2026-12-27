@@ -59,7 +59,11 @@ func seedSchema016Healthy(t *testing.T, path string) dailyreport.Draft {
 		t.Fatal(err)
 	}
 	reportlog.Now = func() time.Time { return t17 }
-	locked, err := dailyreport.Lock(ctx, db, "2026-12-23", true)
+	draft, err := dailyreport.Get(ctx, db, "2026-12-23", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked, err := dailyreport.Lock(ctx, db, "2026-12-23", true, draft.ReviewFingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}

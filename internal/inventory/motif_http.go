@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kianlabs/gostock/internal/database"
 	"github.com/kianlabs/gostock/internal/httpapi"
 )
 
@@ -178,7 +179,15 @@ func (h inventoryHTTP) saveVariant(c *gin.Context) {
 		httpapi.WriteError(c, httpapi.InputError("Isi stok awal saat membuat ukuran. Gunakan Atur stok untuk koreksi."))
 		return
 	}
-	variant, err := h.repo.SaveVariant(c.Request.Context(), productID, motifID, variantID, input)
+	var op database.Operation
+	if variantID == 0 {
+		op, err = httpapi.Operation(c, fmt.Sprintf("variant:create:%d:%d", productID, motifID), input, nil)
+		if err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+	}
+	variant, err := h.repo.SaveVariant(c.Request.Context(), productID, motifID, variantID, input, op)
 	if err != nil {
 		httpapi.WriteError(c, err)
 		return

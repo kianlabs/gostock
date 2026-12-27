@@ -129,9 +129,12 @@ func (r *repository) customer(ctx context.Context, id int) (Customer, error) {
 	return customer, err
 }
 
-func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput) (Customer, error) {
+func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput, op database.Operation) (Customer, error) {
 	var result Customer
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		if replayed, err := op.Replay(ctx, tx, &result); replayed || err != nil {
+			return err
+		}
 		if id != 0 {
 			var current CustomerInput
 			if err := tx.QueryRowContext(ctx, "SELECT name, phone, address, notes FROM customers WHERE id=?", id).
@@ -172,7 +175,7 @@ func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInp
 			}
 		}
 		result = Customer{ID: id, CustomerInput: input}
-		return nil
+		return op.Save(ctx, tx, result)
 	})
 	return result, err
 }
@@ -234,7 +237,16 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected)
+		var op database.Operation
+		if id == 0 {
+			var err error
+			op, err = httpapi.Operation(c, "customer:create", request.CustomerInput, nil)
+			if err != nil {
+				httpapi.WriteError(c, err)
+				return
+			}
+		}
+		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected, op)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}

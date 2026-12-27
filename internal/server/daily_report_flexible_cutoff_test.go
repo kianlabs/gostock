@@ -31,7 +31,11 @@ func (e *reportEnv) reportWithCutoff(t *testing.T, date, cutoff string) dailyrep
 
 func (e *reportEnv) lockWithCutoff(t *testing.T, date, cutoff string, want int) dailyreport.Draft {
 	t.Helper()
-	body := fmt.Sprintf(`{"date":%q,"include_cash":true,"cutoff":%q}`, date, cutoff)
+	var reviewed string
+	if want != http.StatusBadRequest {
+		reviewed = e.reportWithCutoff(t, date, cutoff).ReviewFingerprint
+	}
+	body := fmt.Sprintf(`{"date":%q,"include_cash":true,"cutoff":%q,"review_fingerprint":%q}`, date, cutoff, reviewed)
 	res := e.f.json(http.MethodPost, "/api/daily-report/lock", body, "")
 	requireInventoryStatus(t, res, want)
 	if want != http.StatusOK {
@@ -262,6 +266,10 @@ func TestDailyReportConcurrentLockWithDifferentCutoffsProducesSingleSnapshot(t *
 
 	clockAt(t, dayD, 16, 5, 0)
 	cutoffs := []string{"15:00", "15:30", "16:00", "15:00", "15:30", "16:00", "15:30", "16:00"}
+	reviewed := map[string]string{}
+	for _, c := range cutoffs {
+		reviewed[c] = e.reportWithCutoff(t, dayD, c).ReviewFingerprint
+	}
 	results := make([]dailyreport.Draft, len(cutoffs))
 	var wg sync.WaitGroup
 	for i, c := range cutoffs {
@@ -269,7 +277,7 @@ func TestDailyReportConcurrentLockWithDifferentCutoffsProducesSingleSnapshot(t *
 		go func(idx int, cutoff string) {
 			defer wg.Done()
 			res := e.f.json(http.MethodPost, "/api/daily-report/lock",
-				fmt.Sprintf(`{"date":%q,"include_cash":true,"cutoff":%q}`, dayD, cutoff), "")
+				fmt.Sprintf(`{"date":%q,"include_cash":true,"cutoff":%q,"review_fingerprint":%q}`, dayD, cutoff, reviewed[cutoff]), "")
 			if res.Code == http.StatusOK {
 				results[idx] = decodeInventoryResponse[dailyreport.Draft](t, res)
 			}

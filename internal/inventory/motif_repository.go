@@ -317,9 +317,12 @@ func siblingSizes(ctx context.Context, tx *sql.Tx, motifID, exceptID int) ([]str
 	return sizes, rows.Err()
 }
 
-func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID, variantID int, input VariantInput) (Variant, error) {
+func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID, variantID int, input VariantInput, op database.Operation) (Variant, error) {
 	var variant Variant
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		if replayed, err := op.Replay(ctx, tx, &variant); replayed || err != nil {
+			return err
+		}
 		defaultPrice, err := activeMotifPrice(ctx, tx, productID, motifID)
 		if err != nil {
 			return err
@@ -333,7 +336,10 @@ func (r *ProductRepository) SaveVariant(ctx context.Context, productID, motifID,
 		}
 		if variantID == 0 {
 			variant, err = createVariant(ctx, tx, motifID, defaultPrice, input)
-			return err
+			if err != nil {
+				return err
+			}
+			return op.Save(ctx, tx, variant)
 		}
 		var current Variant
 		if err := tx.QueryRowContext(ctx, `SELECT size, CASE WHEN uses_default_price THEN ? ELSE price END, uses_default_price, stock, reserved

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { customerKey, saveCustomer, toCustomerInput, type Customer, type CustomerInput } from "@/api/customers";
-import { isInventoryConflict } from "@/api/inventory";
+import { generateRequestKey, isInventoryConflict } from "@/api/inventory";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
 import { ActionBar, actionClass, Feedback, Field, fieldClass } from "@/components/layout/mvp-ui";
@@ -24,10 +24,11 @@ export function CustomerForm({ customer, onSaved, onCancel, fixedSubmit = false 
     draft.address !== original.address || draft.notes !== original.notes;
   const releaseDraft = useDraftGuard(dirty);
   const query = useQueryClient();
+  const [createKey] = useState(generateRequestKey);
   const sending = useRef(false);
   const mutation = useMutation({
     networkMode: "always",
-    mutationFn: (input: CustomerInput) => saveCustomer(input, baseline),
+    mutationFn: (input: CustomerInput) => saveCustomer(input, baseline, createKey),
     onError: async (error) => {
       if (baseline && isInventoryConflict(error)) await query.invalidateQueries({ queryKey: [...customerKey, baseline.id] });
     },

@@ -49,3 +49,10 @@ func TestBuildPayloadOrderCreatedSatuKalimat(t *testing.T) {
 		})
 	}
 }
+
+func TestSynergyQuantitySeparateFromSameNamedStock(t *testing.T) {
+	got := summarizeItems([]ItemDelta{{ModelName: "Blus", Quantity: 2}, {ModelName: "Blus", Quantity: 3, Synergy: true}})
+	if got != "Blus 3 pcs (Sinergi), Blus · total 5 pcs" {
+		t.Fatal(got)
+	}
+}

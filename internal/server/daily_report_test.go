@@ -105,12 +105,7 @@ func (e *reportEnv) report(t *testing.T, date string) dailyreport.Draft {
 
 func (e *reportEnv) lock(t *testing.T, date string, want int) dailyreport.Draft {
 	t.Helper()
-	response := e.f.json(http.MethodPost, "/api/daily-report/lock", fmt.Sprintf(`{"date":%q,"include_cash":true}`, date), "")
-	requireInventoryStatus(t, response, want)
-	if want != http.StatusOK {
-		return dailyreport.Draft{}
-	}
-	return decodeInventoryResponse[dailyreport.Draft](t, response)
+	return e.lockWithCutoff(t, date, "", want)
 }
 
 func storeLines(d dailyreport.Draft, store string) []dailyreport.Line {
@@ -277,13 +272,14 @@ func TestDailyReportConcurrentLockProducesSingleSnapshot(t *testing.T) {
 	e.pickup(t, item)
 	e.pay(t, order)
 	clockAt(t, dayD, 17, 0, 0)
+	reviewed := e.report(t, dayD).ReviewFingerprint
 	var wg sync.WaitGroup
 	texts := make([]string, 8)
 	for i := range texts {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			response := e.f.json(http.MethodPost, "/api/daily-report/lock", fmt.Sprintf(`{"date":%q,"include_cash":true}`, dayD), "")
+			response := e.f.json(http.MethodPost, "/api/daily-report/lock", fmt.Sprintf(`{"date":%q,"include_cash":true,"review_fingerprint":%q}`, dayD, reviewed), "")
 			if response.Code == http.StatusOK {
 				texts[i] = decodeInventoryResponse[dailyreport.Draft](t, response).MessageText
 			}

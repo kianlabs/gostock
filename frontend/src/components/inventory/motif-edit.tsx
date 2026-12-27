@@ -4,7 +4,7 @@ import { ArrowLeft, Images, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { dashboardKey } from "@/api/dashboard";
 import { saveMotifVariant, updateMotif } from "@/api/motifs";
-import { isInventoryConflict } from "@/api/inventory";
+import { generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
 import { productsQueryKey } from "@/api/products";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -140,6 +140,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const [createKey] = useState(generateRequestKey);
   const [size, setSize] = useState(variant?.size ?? "");
   const [price, setPrice] = useState(variant && !variant.uses_default_price ? String(variant.price) : "");
   const [stock, setStock] = useState("");
@@ -154,7 +155,7 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
         size: normalizeSize(size),
         price: inventoryInteger(price) ?? null,
         ...(variant ? { expected: { size: variant.size, price: variant.price, uses_default_price: variant.uses_default_price, stock: variant.stock } } : { stock: inventoryInteger(stock) }),
-      }, variant?.id);
+      }, variant?.id, createKey);
     },
     networkMode: "always",
     onError: async (error) => {
@@ -175,9 +176,11 @@ function VariantEditor({ product, motif, variant, onClose, onSaved }: {
     const normalized = normalizeSize(size);
     const others = motif.variants.filter((item) => item.id !== variant?.id);
     if (busy.current || isInventoryConflict(mutation.error)) return;
+    // Setelah respons hilang, katalog mungkin sudah memuat ukuran yang baru disimpan.
+    const retryCreate = !variant && isUncertainMutationError(mutation.error);
     if (!normalized || [...normalized].length > 40) setValidation("Isi ukuran, maksimal 40 karakter.");
-    else if (others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
-    else if (others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
+    else if (!retryCreate && others.some((item) => sameSize(item.size, normalized))) setValidation("Ukuran ini sudah ada pada motif.");
+    else if (!retryCreate && others.length && (sameSize(normalized, "All Size") || others.some((item) => sameSize(item.size, "All Size")))) {
       setValidation("All Size harus menjadi satu-satunya ukuran pada motif.");
     } else if (price.trim() && !inventoryInteger(price)) setValidation("Harga jual harus lebih dari Rp0.");
     else if (!variant && inventoryInteger(stock) === undefined) setValidation("Isi stok fisik. Gunakan 0 bila ukuran belum tersedia.");

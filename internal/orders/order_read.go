@@ -331,8 +331,11 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
 		pageArgs = append(pageArgs, cursor.Rank, cursor.Rank, cursor.Sort, cursor.Rank, cursor.Sort, cursor.NegID)
 	}
-	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(pageTests, " AND ") +
-		" ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id LIMIT 31"
+	// Pilih ID halaman dan satu penanda halaman berikutnya sebelum menghitung
+	// pembayaran dan rincian barang. IN tidak menjamin urutan hasil.
+	sortOrder := " ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id"
+	pageIDs := "SELECT o.id FROM orders o WHERE " + strings.Join(pageTests, " AND ") + sortOrder + " LIMIT 31"
+	query := "SELECT " + orderColumns + " FROM orders o WHERE o.id IN (" + pageIDs + ")" + sortOrder
 	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
