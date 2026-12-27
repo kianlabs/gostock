@@ -64,6 +64,9 @@ var customerOptionalPhoneSchema string
 //go:embed migrations/019_refund_compensation.sql
 var refundCompensationSchema string
 
+//go:embed migrations/020_refund_split_reference.sql
+var refundSplitReferenceSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -84,6 +87,7 @@ var Migrations = [...]string{
 	financeManualCashInSchema,
 	customerOptionalPhoneSchema,
 	refundCompensationSchema,
+	refundSplitReferenceSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

@@ -106,6 +106,9 @@ func recordPaymentEntries(ctx context.Context, tx *sql.Tx, orderID int, kind str
 	}
 	var details []string
 	methods := map[string]bool{}
+	// Satu refund boleh dibagi ke beberapa akun dengan referensi yang sama;
+	// hanya referensi dari pencatatan sebelumnya yang dianggap duplikat.
+	checked := map[string]bool{}
 	for _, entry := range entries {
 		var label, accountKind string
 		var active int
@@ -125,7 +128,8 @@ func recordPaymentEntries(ctx context.Context, tx *sql.Tx, orderID int, kind str
 			method = "cash"
 		}
 		methods[method] = true
-		if entry.Reference != "" {
+		if entry.Reference != "" && !checked[entry.Reference] {
+			checked[entry.Reference] = true
 			var exists bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_payments WHERE order_id=? AND kind=? AND reference=?)",
 				orderID, kind, entry.Reference).Scan(&exists); err != nil {
