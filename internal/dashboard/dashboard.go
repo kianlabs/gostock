@@ -34,7 +34,7 @@ func summary(ctx context.Context, db *sql.DB, now time.Time) (Dashboard, error) 
         ), counts AS (
             SELECT count(*) FILTER (WHERE status IN ('keep','prepared') AND NOT refund_only) active,
                 count(*) FILTER (WHERE payment_status='unpaid' AND status<>'cancelled' AND NOT refund_only) unpaid,
-                COALESCE(SUM(subtotal+shipping_fee-net_paid)
+                COALESCE(SUM(subtotal+shipping_fee-net_paid-compensation_amount)
                     FILTER (WHERE payment_status='unpaid' AND status<>'cancelled' AND NOT refund_only),0) unpaid_amount,
                 count(*) FILTER (WHERE refund_only AND net_paid>0) refund_due,
                 COALESCE(SUM(net_paid) FILTER (WHERE refund_only AND net_paid>0),0) refund_due_amount,

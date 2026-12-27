@@ -79,8 +79,11 @@ type Order struct {
 	AmountPaid        int64  `json:"amount_paid"`
 	AmountRefunded    int64  `json:"amount_refunded"`
 	OutstandingAmount int64  `json:"outstanding_amount"`
+	// CompensationAmount bagian refund yang tidak ditagih ulang karena barang
+	// tetap di pelanggan. Selalu pilihan eksplisit, bukan tebakan nominal.
+	CompensationAmount int64 `json:"compensation_amount,omitempty"`
 	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang (NEW03-FIN01).
-	RefundDue       int64 `json:"refund_due,omitempty"`
+	RefundDue       int64    `json:"refund_due,omitempty"`
 	Quantity        int64    `json:"quantity"`
 	SynergyQuantity int64    `json:"synergy_quantity"`
 	StoreNames      []string `json:"store_names,omitempty"`
@@ -124,8 +127,11 @@ type OrderAction struct {
 	PaidConfirmed   bool                `json:"paid_confirmed,omitempty"`
 	Payments        []PaymentEntryInput `json:"payments,omitempty"`
 	RefundReason    string              `json:"refund_reason,omitempty"`
-	ItemID          int                 `json:"item_id,omitempty"`
-	RemoveQuantity  int                 `json:"remove_quantity,omitempty"`
+	// RefundKind wajib untuk refund sebagian pada pesanan lunas yang sudah
+	// diserahkan: compensation (tagihan tetap lunas) atau correction (sisa dibuka).
+	RefundKind     string `json:"refund_kind,omitempty"`
+	ItemID         int    `json:"item_id,omitempty"`
+	RemoveQuantity int    `json:"remove_quantity,omitempty"`
 	// Prepared wajib diisi pada set_item_prepared; pointer membedakan
 	// nilai false dari field yang tidak dikirim.
 	Prepared         *bool   `json:"prepared,omitempty"`

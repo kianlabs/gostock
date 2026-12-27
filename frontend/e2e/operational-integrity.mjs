@@ -334,6 +334,36 @@ try {
   await q.waitForFunction(() => !document.body.innerText.includes("Konfirmasi settlement"));
   assert.equal((await storePreview()).credit_balance, 100000);
   console.log("P2-3 PASS; changed total rejected, reviewed total settled");
+
+  // P2-2: compensation for delivered goods keeps the bill paid and the store obligation intact.
+  await deliverItem(80000);
+  const orderId = (await (await q.request.get("/api/orders?customer=" + buyer.id)).json()).orders.find((order) => order.subtotal === 80000).id;
+  const orderNow = async () => (await q.request.get("/api/orders/" + orderId)).json();
+  const dueBefore = (await storePreview()).total_due;
+  await q.goto("/#/pesanan/" + orderId);
+  const refund = async (amount, kind) => {
+    await q.getByRole("button", { name: "Refund sebagian / penuh" }).click();
+    await q.getByLabel("Penerima 1").selectOption("1");
+    assert.equal(await q.getByRole("group", { name: "Jenis refund" }).count(), 0, "full refund needs no choice");
+    await q.getByLabel("Nominal (Rp)").fill(String(amount));
+    await q.getByLabel("Alasan refund").fill("Jahitan lepas");
+    await q.getByText("Pilih jenis refund.").waitFor();
+    assert.equal(await q.getByRole("button", { name: "Catat refund" }).isEnabled(), false);
+    await q.getByRole("group", { name: "Jenis refund" }).getByRole("button", { name: kind }).click();
+    if (process.env.SHOT_REFUND) await q.screenshot({ path: process.env.SHOT_REFUND });
+    await q.getByRole("button", { name: "Catat refund" }).click();
+    await q.getByRole("button", { name: "Catat refund" }).waitFor({ state: "detached" });
+  };
+  await refund(5000, /^Kompensasi/);
+  await q.getByText("Kompensasi, tidak ditagih ulang").waitFor();
+  assert.equal(await q.getByRole("button", { name: /Catat pembayaran/ }).count(), 0, "compensation must not be billed again");
+  const compensated = await orderNow();
+  assert.deepEqual([compensated.payment_status, compensated.outstanding_amount, compensated.compensation_amount], ["paid", 0, 5000]);
+  assert.equal((await storePreview()).total_due, dueBefore, "store obligation unchanged");
+  await refund(3000, /^Koreksi/);
+  await q.getByRole("button", { name: /Catat pembayaran Rp\s?3\.000/ }).waitFor();
+  assert.equal((await storePreview()).total_due, dueBefore - 70000, "correction still holds settlement");
+  console.log("P2-2 PASS; compensation keeps bill and settlement, correction reopens only its amount");
   await settlement.close();
   assert.deepEqual(errors, [], "Unexpected page errors");
   console.log("OPERATIONAL_INTEGRITY_E2E_PASS");

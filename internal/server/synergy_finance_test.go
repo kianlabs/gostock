@@ -485,7 +485,7 @@ func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
 	for _, orderID := range []int{first, second} {
 		detail := mvpOrderDetail(t, f, orderID)
 		sendOrderAction(t, f, orderID, fmt.Sprintf("guard-refund-%d", orderID), orders.OrderAction{Action: "refund",
-			ExpectedRevision: detail.Revision, RefundReason: "kompensasi",
+			ExpectedRevision: detail.Revision, RefundReason: "koreksi", RefundKind: "correction",
 			Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 5000, Reference: "RF"}}}, http.StatusOK)
 	}
 	deliver("pengganti", 50000)

@@ -41,7 +41,14 @@ func (o Order) outstanding() int64 {
 	if o.Status == "cancelled" || o.isFullyRefundedClosed() {
 		return 0
 	}
-	return o.totalAmount() - o.netPaid()
+	return o.totalAmount() - o.netPaid() - o.CompensationAmount
+}
+
+// ClampCompensation: kompensasi tidak boleh melebihi selisih total dan dana
+// bersih. Setelah retur, bagian yang sudah tertutup pengurangan tagihan gugur
+// agar koreksi berikutnya tidak ikut terbebas.
+func ClampCompensation(compensation, total, netPaid int64) int64 {
+	return min(compensation, max(0, total-netPaid))
 }
 
 // Status pembayaran selalu turunan ledger agar sisa tagihan tidak basi.
