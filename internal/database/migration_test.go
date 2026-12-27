@@ -588,3 +588,38 @@ func TestMigrationV17ToV18OptionalCustomerPhonePreservesOrdersAndIDs(t *testing.
 		t.Fatal("orders.customer_id fiktif seharusnya ditolak FK constraint")
 	}
 }
+
+// Refund lama tidak boleh ditebak sebagai kompensasi oleh migrasi.
+func TestMigrationV18ToV19DoesNotReclassifyRefunds(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for i := 0; i < 18; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 18;
+		INSERT INTO customers(id,name,phone,address,notes) VALUES (1,'Uji','6281234567890','','');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at) VALUES
+			(7,1,'Uji','6281234567890','Mama','btc',0,'completed','unpaid','cash',100000,2000,2000,1000,2000,1500);
+		INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,created_at) VALUES
+			(7,'payment',100000,1,'Kas tunai','cash','','',1000),
+			(7,'refund',5000,1,'Kas tunai','cash','kompensasi','R-1',1100);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var compensation, revision int
+	if err := db.QueryRow("SELECT payment_status,compensation_amount,revision FROM orders WHERE id=7").Scan(&status, &compensation, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if status != "unpaid" || compensation != 0 || revision != 1 {
+		t.Fatalf("refund lama berubah: %s %d revisi=%d", status, compensation, revision)
+	}
+}

@@ -61,6 +61,9 @@ var financeManualCashInSchema string
 //go:embed migrations/018_customer_optional_phone.sql
 var customerOptionalPhoneSchema string
 
+//go:embed migrations/019_refund_compensation.sql
+var refundCompensationSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -80,6 +83,7 @@ var Migrations = [...]string{
 	dailyReportSchema,
 	financeManualCashInSchema,
 	customerOptionalPhoneSchema,
+	refundCompensationSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

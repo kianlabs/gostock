@@ -232,10 +232,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		}
 		order := Order{ID: id}
 		err = tx.QueryRowContext(ctx, `SELECT customer_name,status,payment_status,payment_method,channel,delivery_address,notes,subtotal,shipping_fee,fulfillment_at,revision,
-			keep_until,keep_initial_until,COALESCE(keep_extended_at,0),keep_extension_count
+			keep_until,keep_initial_until,COALESCE(keep_extended_at,0),keep_extension_count,compensation_amount
 			FROM orders WHERE id=?`, id).
 			Scan(&order.CustomerName, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Channel, &order.Address, &order.Notes, &order.Subtotal, &order.ShippingFee, &order.FulfillmentAt, &order.Revision,
-				&order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount)
+				&order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount, &order.CompensationAmount)
 		if err != nil {
 			return err
 		}
@@ -313,15 +313,17 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			eventDetail = detail
 			notification = &notifications.Event{Type: notifications.PaymentReceived}
 		case "refund":
+			compensation := action.RefundKind == "compensation"
 			// Barang Sinergi yang sudah disetor ke toko hanya boleh
 			// direfund lewat retur agar kredit/uang toko ikut tercatat.
+			// Kompensasi tidak mengubah barang maupun kewajiban ke toko.
 			var settledSynergy bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM synergy_items
 				WHERE order_id=? AND settlement_status='settled'
 				AND fulfillment_status IN ('delivered','return_pending'))`, id).Scan(&settledSynergy); err != nil {
 				return err
 			}
-			if settledSynergy {
+			if settledSynergy && !compensation {
 				return orderConflict("Barang Sinergi sudah disetor ke toko. Gunakan retur barang Sinergi agar pengembalian toko tercatat.")
 			}
 			if order.netPaid() <= 0 {
@@ -337,12 +339,19 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			if sum > order.netPaid() {
 				return orderConflict(fmt.Sprintf("Refund melebihi dana yang diterima Rp%d.", order.netPaid()))
 			}
+			if err := checkRefundKind(ctx, tx, order, action.RefundKind, sum); err != nil {
+				return err
+			}
 			detail, _, err := recordPaymentEntries(ctx, tx, id, "refund", action.Payments, action.RefundReason, now)
 			if err != nil {
 				return err
 			}
 			order.AmountRefunded += sum
 			eventDetail = fmt.Sprintf("%s · %s", detail, strings.TrimSpace(action.RefundReason))
+			if compensation {
+				order.CompensationAmount += sum
+				eventDetail = "Kompensasi, barang tetap di pelanggan · " + eventDetail
+			}
 			if order.Status == "keep" || order.Status == "prepared" {
 				activeItems, err := countActiveOrderItems(ctx, tx, id)
 				if err != nil {
@@ -665,10 +674,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			extendedAt = order.KeepExtendedAt
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
-			keep_until=?,keep_extended_at=?,keep_extension_count=?,
+			keep_until=?,keep_extended_at=?,keep_extension_count=?,compensation_amount=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
 			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(),
-			order.KeepUntil, extendedAt, order.KeepExtensionCount, id, action.ExpectedRevision).Scan(&receipt.ID)
+			order.KeepUntil, extendedAt, order.KeepExtensionCount, order.CompensationAmount, id, action.ExpectedRevision).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
 		}
@@ -700,6 +709,41 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		r.notifier.Wake()
 	}
 	return receipt, err
+}
+
+// checkRefundKind: nominal saja tidak membedakan kompensasi dari koreksi atau
+// barang kembali, jadi kasus ambigu ditolak sampai pengguna memilih.
+func checkRefundKind(ctx context.Context, tx *sql.Tx, order Order, kind string, sum int64) error {
+	settledOrder := order.Status == "completed" && order.outstanding() <= 0
+	switch kind {
+	case "":
+		if settledOrder && sum < order.netPaid() {
+			return orderConflict("Pilih jenis refund: kompensasi (barang tetap di pelanggan) atau koreksi (sisa tagihan dibuka lagi). Muat ulang GoStock bila pilihannya belum muncul.")
+		}
+	case "correction":
+	case "compensation":
+		if !settledOrder {
+			return orderConflict("Kompensasi hanya untuk pesanan yang sudah lunas dan diserahkan.")
+		}
+		if sum >= order.netPaid() {
+			return orderConflict("Kompensasi harus lebih kecil dari dana diterima. Untuk mengembalikan seluruh dana, catat sebagai refund penuh.")
+		}
+		active, err := countActiveOrderItems(ctx, tx, order.ID)
+		if err != nil {
+			return err
+		}
+		var returning bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM synergy_items WHERE order_id=? AND fulfillment_status='return_pending')",
+			order.ID).Scan(&returning); err != nil {
+			return err
+		}
+		if active == 0 || returning {
+			return orderConflict("Selesaikan retur barang dulu. Kompensasi hanya untuk barang yang tetap di pelanggan.")
+		}
+	default:
+		return httpapi.InputError("Jenis refund tidak valid.")
+	}
+	return nil
 }
 
 // countActiveOrderItems menghitung total pcs aktif (stok sendiri + Sinergi

@@ -196,6 +196,16 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot payment ledger check failed")
 		}
 	}
+	if version >= 19 {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM orders o WHERE o.compensation_amount>0 AND (
+			o.status<>'completed' OR o.compensation_amount > o.subtotal+o.shipping_fee
+				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+				+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+			OR o.compensation_amount > COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)))`).Scan(&invalid); err != nil || invalid {
+			return errors.New("snapshot refund compensation check failed")
+		}
+	}
 	if version >= 12 {
 		// Rekonsiliasi logis finansial penuh (NEW11): tidak cukup integrity_check.
 		// Setiap mismatch relasi pembayaran/settlement/kredit/buku kas/koreksi

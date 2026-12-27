@@ -15,10 +15,14 @@ import { sortProductsAZ } from "@/lib/catalog-view-data";
 import { confirmAction } from "@/lib/confirm";
 import {
   appendReconcileItems,
+  beginPhotoImport,
   buildReconcileStockRequest,
   clearReconcileSession,
+  confirmPhotosComplete,
   createReconcileItems,
+  isMatchEvidence,
   loadReconcileSession,
+  newFailedPhoto,
   nextPendingItemId,
   removeReconcileItem,
   subscribeReconcileSession,
@@ -29,6 +33,7 @@ import {
   type ReconcilePendingRequest,
   type ReconcileSession,
 } from "@/lib/reconcile-store";
+import { useOverlayBack } from "@/lib/use-overlay-back";
 import { cn } from "@/lib/utils";
 import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
 import type { Product, Variant } from "@/types/product";
@@ -57,6 +62,8 @@ function useBlobUrl(blob: Blob | undefined): string | undefined {
 export function StockReconcileScreen({ products, backLink, onFinished }: StockReconcileScreenProps) {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const retryInputRef = useRef<HTMLInputElement>(null);
+  const retryPhotoId = useRef<string>(undefined);
   const sortedProducts = useMemo(() => sortProductsAZ(products), [products]);
 
   const [session, setSession] = useState<ReconcileSession>();
@@ -65,6 +72,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   const [importing, setImporting] = useState<{ current: number; total: number }>();
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [activeItemId, setActiveItemId] = useState<string>();
+  const [detailBusy, setDetailBusy] = useState(false);
 
   // Reuse Blob identity so an unrelated status update does not recreate every
   // thumbnail object URL. Ignore asynchronous snapshots older than our last read.
@@ -118,10 +126,11 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     }
   }
 
-  async function handleFilesSelected(fileList: FileList | null) {
+  async function handleFilesSelected(fileList: FileList | null, retryId?: string) {
     if (!fileList || fileList.length === 0 || session?.missingPending) return;
     const files = Array.from(fileList).filter((file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name));
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (retryInputRef.current) retryInputRef.current.value = "";
     if (!files.length) {
       setStorageError("Pilih berkas foto (JPG, PNG, WebP, atau HEIC).");
       return;
@@ -129,12 +138,30 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     setStorageError(undefined);
     setImporting({ current: 0, total: files.length });
     try {
-      const added = await createReconcileItems(files, (current, total) => setImporting({ current, total }));
-      await applySavedSession(appendReconcileItems(session?.id, added));
+      const selected = retryId ? [] : files.map(newFailedPhoto);
+      const current = retryId ? session : await applySavedSession(beginPhotoImport(session?.id, selected));
+      const attempted = retryId ? [retryId] : selected.map((photo) => photo.id);
+      const { items: added, failed } = await createReconcileItems(files, (done, total) => setImporting({ current: done, total }));
+      await applySavedSession(appendReconcileItems(current?.id, added, attempted, failed));
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Gagal menyiapkan foto antrean.");
     } finally {
       setImporting(undefined);
+    }
+  }
+
+  async function confirmComplete() {
+    if (!session?.failedPhotos?.length) return;
+    const photos = session.failedPhotos;
+    const ok = await confirmAction(
+      `${photos.length} foto gagal tidak akan dicocokkan. Lanjutkan hanya jika semua motif di foto itu sudah ada di foto lain; motif yang tidak muncul dapat ditandai habis.`,
+      { title: "Daftar foto sudah lengkap?", confirmLabel: "Ya, sudah lengkap", cancelLabel: "Kembali" },
+    );
+    if (!ok) return;
+    try {
+      await applySavedSession(confirmPhotosComplete(session.id, photos.map((photo) => photo.id)));
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Konfirmasi belum tersimpan.");
     }
   }
 
@@ -146,7 +173,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   async function removeItem(itemId: string) {
     if (!session || session.missingPending) return;
     const item = session.items.find((entry) => entry.id === itemId);
-    if (!item || item.pendingRequest) return;
+    if (!item || item.pendingRequest || isMatchEvidence(item)) return;
     const ok = await confirmAction(
       "Foto ini hanya dihapus dari antrean lokal, tidak mengubah stok atau katalog.",
       { title: "Hapus foto dari antrean?", confirmLabel: "Hapus", cancelLabel: "Batal" },
@@ -208,11 +235,49 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     />
   );
 
+  const failedPhotos = importing ? [] : session?.failedPhotos ?? [];
+  const failedPanel = failedPhotos.length > 0 && (
+    <section role="alert" aria-label="Foto gagal diimpor" className="mt-3 rounded-[14px] border border-destructive/40 bg-card p-4 text-sm">
+      <input
+        ref={retryInputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        aria-label="Pilih ulang foto gagal"
+        onChange={(event) => { void handleFilesSelected(event.currentTarget.files, retryPhotoId.current); }}
+      />
+      <h2 className="font-semibold text-destructive">{failedPhotos.length} foto gagal diimpor</h2>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+        Motif habis belum dapat dikoreksi. Simpan ulang foto sebagai JPG atau PNG (maks 20 MB), lalu pilih ulang.
+      </p>
+      <ul className="mt-2 grid max-h-60 gap-1 overflow-y-auto">
+        {failedPhotos.map((photo) => (
+          <li key={photo.id} className="flex items-center justify-between gap-3">
+            <span className="min-w-0 truncate">{photo.fileName}</span>
+            <Button type="button" variant="outline" className="h-11 shrink-0 rounded-full text-xs"
+              aria-label={`Pilih ulang ${photo.fileName}`} disabled={Boolean(session?.missingPending)}
+              onClick={() => { retryPhotoId.current = photo.id; retryInputRef.current?.click(); }}>Pilih ulang</Button>
+          </li>
+        ))}
+      </ul>
+      <Button type="button" variant="secondary" className="mt-3 h-11 w-full rounded-full text-xs"
+        disabled={Boolean(session?.missingPending)} onClick={() => { void confirmComplete(); }}>Daftar foto sudah lengkap tanpa foto ini</Button>
+    </section>
+  );
   const items = session?.items ?? [];
   const progress = summarizeReconcileProgress(items);
   const activeItem = activeItemId ? items.find((item) => item.id === activeItemId) : undefined;
 
-  if (activeItem && !session?.missingPending) {
+  const detailOpen = Boolean(activeItem && !session?.missingPending);
+  // Satu entri riwayat untuk seluruh detail foto: Back kembali ke antrean, juga
+  // setelah otomatis pindah ke foto berikutnya.
+  useOverlayBack(async () => {
+    if (detailBusy) return false;
+    setActiveItemId(undefined);
+    return true;
+  }, detailOpen);
+
+  if (activeItem && detailOpen) {
     const activeIndex = items.findIndex((item) => item.id === activeItem.id);
     return (
       <ReconcileItemView
@@ -221,6 +286,8 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
         index={activeIndex}
         total={items.length}
         products={sortedProducts}
+        busy={detailBusy}
+        setBusy={setDetailBusy}
         onBack={() => setActiveItemId(undefined)}
         onSaveItem={async (updater, guard) => {
           return updateItem(activeItem.id, updater, guard);
@@ -258,6 +325,8 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
           {storageError}
         </p>
       )}
+
+      {failedPanel}
 
       {loadingSession ? (
         <div className="mt-4"><CatalogState status={{ kind: "loading" }} /></div>
@@ -307,6 +376,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
 
           <p className="mt-2.5 px-1 text-xs leading-relaxed text-muted-foreground">
             Draft foto tersimpan lokal di perangkat ini. Motif yang tidak muncul baru ditandai habis setelah kamu konfirmasi daftar lengkap per model.
+            Foto yang sudah dicocokkan disimpan sebagai bukti sampai sesi selesai.
           </p>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -353,7 +423,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
             </Button>
           </div>
 
-          {session && (progress.pending === 0 || session.missingPending) && (
+          {session && ((progress.pending === 0 && !session.failedPhotos?.length) || session.missingPending) && (
             <ReconcileMissingPanel session={session} products={sortedProducts} refresh={refreshCatalog} apply={applySavedSession} />
           )}
           {visibleItems.length === 0 ? (
@@ -431,7 +501,7 @@ function ReconcileThumbTile({
           {item.status !== "pending" && <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-ready" />}
         </div>
       </button>
-      {!item.pendingRequest && (
+      {!item.pendingRequest && !isMatchEvidence(item) && (
         <button
           type="button"
           onClick={onRemove}
@@ -450,6 +520,8 @@ function ReconcileItemView({
   index,
   total,
   products,
+  busy,
+  setBusy,
   onBack,
   onSaveItem,
   onDoneAndNext,
@@ -459,6 +531,8 @@ function ReconcileItemView({
   index: number;
   total: number;
   products: readonly Product[];
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onBack: () => void;
   onSaveItem: (updater: (item: ReconcileItem) => ReconcileItem, guard: ReconcileItemGuard) => Promise<ReconcileSession | undefined>;
   onDoneAndNext: (nextSession: ReconcileSession) => void;
@@ -478,7 +552,6 @@ function ReconcileItemView({
         ? String(item.notedPhysical)
         : "",
   );
-  const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const [baseline, setBaseline] = useState<Pick<Variant, "id" | "stock" | "size" | "reserved">>();
   const [draftRevision, setDraftRevision] = useState(item.revision);
