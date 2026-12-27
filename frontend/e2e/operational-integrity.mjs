@@ -1,0 +1,297 @@
+// Run against a FRESH synthetic local database only.
+// PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs FIXTURE_PIN=123456 node e2e/operational-integrity.mjs chromium http://127.0.0.1:18747
+import assert from "node:assert/strict";
+import process from "node:process";
+const [engine = "chromium", baseURL] = process.argv.slice(2);
+assert.match(baseURL ?? "", /^http:\/\/127\.0\.0\.1:\d+$/, "Synthetic loopback server required");
+const { [engine]: browserType } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const browser = await browserType.launch();
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGM4YRQARwzEcQAgEhShzNVBzAAAAABJRU5ErkJggg==", "base64");
+const photos = (n) => Array.from({ length: n }, (_, i) => ({ name: `foto${i + 1}.png`, mimeType: "image/png", buffer: png }));
+const reconcileRoute = "/#/stok?aksi=cocokkan";
+const errors = [];
+async function context(options = {}) {
+  return browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: "block", ...options });
+}
+async function pageOf(ctx) {
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  return page;
+}
+async function login(page) {
+  assert.equal((await page.request.post("/api/auth/login", { data: { pin: process.env.FIXTURE_PIN || "123456" } })).status(), 200);
+}
+async function currentProduct(page, id) {
+  return (await (await page.request.get("/api/products")).json()).find((p) => p.id === id);
+}
+async function physical(page, product, variant) {
+  return (await currentProduct(page, product.id)).motifs[0].variants.find((v) => v.id === variant.id).stock;
+}
+async function openMatch(page, product, index, size) {
+  await page.getByRole("button", { name: new RegExp("Buka foto " + index) }).click();
+  await page.locator("#reconcile-model-select").selectOption(String(product.id));
+  await page.getByRole("list", { name: "Pilihan motif katalog" }).getByRole("button").first().click();
+  await page.getByRole("group", { name: "Pilih ukuran" }).getByRole("button", { name: new RegExp("^" + size + " ·") }).click();
+}
+async function startQueue(page, n) {
+  await page.goto(reconcileRoute);
+  await page.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
+  await page.locator("input[type=file]").setInputFiles(photos(n));
+  await page.getByRole("button", { name: new RegExp("Buka foto " + n) }).waitFor();
+}
+try {
+  const first = await context();
+  const page = await pageOf(first);
+  await login(page);
+  assert.equal((await page.request.get("/api/products").then(r => r.json())).length, 0, "Use a fresh synthetic DB");
+  const create = await page.request.post("/api/products", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Audit Synthetic", price: 85000, initial_motif: { name: "Motif Uji", variants: [{ size: "M", stock: 5 }, { size: "L", stock: 4 }] } },
+  });
+  assert.equal(create.status(), 201, await create.text());
+  const product = await create.json();
+  const variant = product.motifs[0].variants.find((v) => v.size === "M");
+
+  // GS-01 & GS-04: untouched draft remains blocked after an actual concurrent restock.
+  await startQueue(page, 1);
+  await openMatch(page, product, 1, "M");
+  const check = page.getByRole("button", { name: /Konfirmasi sudah dicek/ });
+  assert.equal(await check.isEnabled(), true);
+  await page.getByRole("textbox", { name: "jumlah fisik M" }).fill("");
+  assert.equal(await check.isEnabled(), false, "blank quantity must not be marked checked");
+  await page.getByRole("textbox", { name: "jumlah fisik M" }).fill("5");
+  const restock = await page.request.post(`/api/products/${product.id}/stock`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { reason: "barang_masuk", changes: [{ variant_id: variant.id, quantity: 4 }] },
+  });
+  assert.equal(restock.status(), 200, await restock.text());
+  await page.clock.setFixedTime(new Date(Date.now() + 60000));
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    window.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.getByRole("button", { name: "Muat ulang stok" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /Konfirmasi koreksi/ }).count(), 0);
+  assert.equal(await physical(page, product, variant), 9);
+
+  // A failed refresh cannot clear the conflict guard; a successful one resets input to 9.
+  await page.route("**/api/products", r => r.fulfill({ status: 503, body: "unavailable" }), { times: 1 });
+  await page.getByRole("button", { name: "Muat ulang stok" }).click();
+  await page.getByRole("alert").filter({ hasText: /gagal|unavailable/i }).first().waitFor();
+  await page.getByRole("button", { name: "Muat ulang stok" }).click();
+  await check.waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "jumlah fisik M" }).inputValue(), "9");
+  await page.getByRole("textbox", { name: "jumlah fisik M" }).fill("8");
+  let catalogGets = 0;
+  page.on("request", r => { if (r.method() === "GET" && r.url().endsWith("/api/products")) catalogGets++; });
+  await page.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
+  await page.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
+  assert.equal(catalogGets, 1, "one successful correction needs one catalog GET");
+  assert.equal(await physical(page, product, variant), 8);
+  console.log("GS-01 and GS-04 PASS; catalog refresh=1");
+  await first.close();
+
+  // GS-02: independent tabs update different items while one commit loses its HTTP response.
+  const shared = await context();
+  const a = await pageOf(shared);
+  await login(a);
+  await startQueue(a, 2);
+  const b = await pageOf(shared);
+  await b.goto(reconcileRoute);
+  await b.getByRole("button", { name: /Buka foto 2/ }).waitFor();
+  await openMatch(b, product, 2, "L");
+  await openMatch(a, product, 1, "M");
+  await a.getByRole("textbox", { name: "jumlah fisik M" }).fill("9");
+  let originalKey;
+  await a.route("**/api/products/*/stock", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    originalKey = route.request().headers()["idempotency-key"];
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.abort("failed");
+  });
+  await a.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
+  await a.getByRole("button", { name: "Coba lagi" }).waitFor();
+  await b.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await b.getByRole("heading", { name: /Foto #1/ }).waitFor();
+  await a.reload();
+  await a.getByRole("button", { name: /Buka foto 1.*Perlu retry/ }).waitFor();
+  await a.getByRole("button", { name: /Buka foto 2.*Dicek/ }).waitFor();
+  assert.equal(await physical(a, product, variant), 9);
+  await a.getByRole("button", { name: "Selesai & hapus foto" }).click();
+  await a.getByRole("alert").filter({ hasText: /hasilnya belum pasti/ }).waitFor();
+  await a.getByRole("button", { name: /Buka foto 1.*Perlu retry/ }).waitFor();
+  await a.unroute("**/api/products/*/stock");
+  await a.getByRole("button", { name: /Buka foto 1.*Perlu retry/ }).click();
+  const retry = a.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/stock"));
+  await a.getByRole("button", { name: "Coba lagi" }).click();
+  assert.equal((await retry).headers()["idempotency-key"], originalKey);
+  await a.getByRole("button", { name: /Buka foto 1.*Dikoreksi/ }).waitFor();
+  await a.getByText(/2 \/ 2 selesai/).waitFor();
+  assert.equal(await physical(a, product, variant), 9);
+  console.log("GS-02 PASS; exact key replay, both photos retained, stock=9");
+  await shared.close();
+
+  // Upgrade from v1: preserve IDB photos and unresolved operation from old production client.
+  if (engine === "webkit") {
+    console.log("Legacy Blob migration fixture skipped in WPE WebKit (Blob storage unsupported); Chromium tests preservation.");
+  } else {
+    const migration = await context();
+    const m = await pageOf(migration);
+    await login(m);
+    await m.goto("/health");
+    await m.evaluate(async () => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open("gostock-reconcile", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("sessions");
+        request.onerror = reject;
+        request.onsuccess = () => {
+          const db = request.result, tx = db.transaction("sessions", "readwrite");
+          tx.objectStore("sessions").put({ id: "legacy", createdAt: 1, updatedAt: 1, items: [{
+            id: "legacy-1", fileName: "legacy.jpg", photoBlob: new Blob(["legacy-photo"]), status: "pending", updatedAt: 1,
+            pendingRequest: { productId: 1, variantId: 1, expectedPhysical: 5, expectedSize: "M", nextPhysical: 6, body: "{}", key: "legacy-pending" },
+          }] }, "current");
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = reject;
+        };
+      });
+    });
+    await m.goto(reconcileRoute);
+    await m.getByRole("button", { name: /legacy.jpg.*Perlu retry/ }).waitFor();
+    const legacy = await m.evaluate(async () => new Promise((resolve, reject) => {
+      const request = indexedDB.open("gostock-reconcile", 2);
+      request.onerror = reject;
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction("items", "readonly");
+        const row = tx.objectStore("items").get("legacy-1");
+        row.onsuccess = () => resolve({ key: row.result.pendingRequest.key, bytes: row.result.photoBlob.size });
+        tx.oncomplete = () => db.close();
+      };
+    }));
+    assert.deepEqual(legacy, { key: "legacy-pending", bytes: 12 });
+    console.log("IDB upgrade v1→v2 preserves retry and photo PASS");
+    await migration.close();
+  
+  }
+
+  // Owner requirement: a complete list per selected model, not entire catalog.
+  const multi = await context();
+  const z = await pageOf(multi);
+  await login(z);
+  const addMissing = await z.request.post(`/api/products/${product.id}/motifs`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: [{ name: "Tidak muncul", variants: [{ size: "M", stock: 5 }] }],
+  });
+  assert.equal(addMissing.status(), 201, await addMissing.text());
+  const missing = (await currentProduct(z, product.id)).motifs.at(-1).variants[0];
+  const customer = await z.request.post("/api/customers", { data: { name: "Synthetic customer" } });
+  assert.equal(customer.status(), 201, await customer.text());
+  const order = await z.request.post("/api/orders", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { customer_id: (await customer.json()).id, owner: "Kyan", channel: "btc", payment_status: "unpaid",
+      payment_method: "cash", confirmed_total: 170000, items: [{ variant_id: missing.id, quantity: 2, expected_size: "M" }] },
+  });
+  assert.equal(order.status(), 201, await order.text());
+  const otherRes = await z.request.post("/api/products", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Model Lain", price: 85000, initial_motif: { name: "Motif lain", variants: [{ size: "M", stock: 7 }] } },
+  });
+  assert.equal(otherRes.status(), 201, await otherRes.text());
+  const other = await otherRes.json();
+  await startQueue(z, 2);
+  await openMatch(z, product, 1, "M");
+  await z.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await z.getByRole("heading", { name: /Foto #2/ }).waitFor();
+  // Second photo: same queue, another model.
+  await z.locator("#reconcile-model-select").selectOption(String(other.id));
+  await z.getByRole("list", { name: "Pilihan motif katalog" }).getByRole("button").first().click();
+  await z.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await z.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
+  await z.locator("#missing-model").selectOption(String(product.id));
+  await z.getByRole("button", { name: "Tinjau motif tidak muncul" }).click();
+  await z.getByRole("list", { name: "Motif tidak muncul di WA" }).getByText(/Keep 2 tetap/).waitFor();
+  assert.equal(await z.getByRole("list", { name: "Motif tidak muncul di WA" }).locator("li").count(), 1);
+  let bulkKey;
+  await z.route("**/api/products/*/stock", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    bulkKey = route.request().headers()["idempotency-key"];
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.abort("failed");
+  });
+  await z.getByRole("button", { name: "Konfirmasi motif habis" }).click();
+  await z.getByRole("button", { name: "Ya, tandai habis" }).click();
+  await z.getByRole("button", { name: "Coba lagi koreksi model" }).waitFor();
+  await z.reload();
+  await z.getByRole("button", { name: "Coba lagi koreksi model" }).waitFor();
+  const afterMissing = (await currentProduct(z, product.id)).motifs.at(-1).variants[0];
+  assert.deepEqual([afterMissing.stock, afterMissing.reserved, afterMissing.available], [2, 2, 0]);
+  assert.equal((await currentProduct(z, other.id)).motifs[0].variants[0].stock, 7);
+  assert.equal(await physical(z, product, variant), 9);
+  await z.unroute("**/api/products/*/stock");
+  const bulkRetry = z.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/stock"));
+  await z.getByRole("button", { name: "Coba lagi koreksi model" }).click();
+  assert.equal((await bulkRetry).headers()["idempotency-key"], bulkKey);
+  await z.getByText("1 model sudah selesai.").waitFor();
+  assert.equal(await z.locator("#missing-model option").count(), 2); // placeholder + only the other model
+  console.log("COMPLETE_MODEL PASS; 3 ready→0, Keep=2; matched + other model unchanged, replay safe");
+  await multi.close();
+
+  // GS-03: stock change in an already opened batch must not shift next payload.
+  const whatsapp = await context();
+  const w = await pageOf(whatsapp);
+  await login(w);
+  await w.addInitScript(() => {
+    window.shared = [];
+    Object.defineProperty(navigator, "share", { value: async data => window.shared.push(data.files?.map(f => f.name) ?? []) });
+    Object.defineProperty(navigator, "canShare", { value: () => true });
+  });
+  let removeFirst = false;
+  const catalog = () => [{ id: 100, name: "Audit WA", price: 85000, motifs: Array.from({ length: 13 }, (_, i) => ({
+    id: i + 1, name: "Motif " + String(i + 1).padStart(2, "0"), image_url: "/api/photos/" + String(i + 1).padStart(64, "0"),
+    variants: [{ id: i + 1, size: "M", price: 85000, stock: removeFirst && i === 0 ? 0 : 2, reserved: 0,
+      available: removeFirst && i === 0 ? 0 : 2, uses_default_price: true }],
+  })) }];
+  await w.route("**/api/products", r => r.fulfill({ json: catalog() }));
+  await w.route("**/api/photos/*", r => r.fulfill({ contentType: "image/png", body: png }));
+  await w.goto("/#/bagikan");
+  await w.getByRole("button", { name: /Pilih Semua Ready/ }).click();
+  await w.getByRole("button", { name: /Siapkan Batch 1\/2/ }).click();
+  await w.getByRole("button", { name: /Bagikan Batch 1\/2/ }).click();
+  await w.getByText("10/13 foto dibuka di share sheet / ditandai manual").waitFor();
+  removeFirst = true;
+  await w.getByRole("button", { name: /Bagikan Berikutnya/ }).click();
+  await w.getByRole("button", { name: /Bagikan Batch 2\/2/ }).click();
+  await w.getByText("13/13 foto dibuka di share sheet / ditandai manual").waitFor();
+  const sent = await w.evaluate(() => window.shared);
+  assert.equal(sent[0].length, 10);
+  assert.equal(sent[1].length, 3);
+  assert.equal(sent[1].filter(name => sent[0].includes(name)).length, 0);
+  console.log("GS-03 PASS; 10+3 photos, zero duplicates");
+  await whatsapp.close();
+
+  // iOS UA, actual browser history event. Not a physical iPhone gesture test.
+  const ios = await context({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1" });
+  const i = await pageOf(ios);
+  await i.addInitScript(() => {
+    window.transitions = 0;
+    const original = document.startViewTransition?.bind(document);
+    if (original) document.startViewTransition = (...args) => { window.transitions++; return original(...args); };
+  });
+  await login(i);
+  await i.goto("/#/stok");
+  await i.getByText(product.name, { exact: true }).click();
+  await i.getByRole("list", { name: "Daftar motif" }).waitFor();
+  await i.goBack();
+  await i.getByRole("list", { name: "Daftar model" }).waitFor();
+  assert.equal(await i.evaluate(() => window.transitions), 0);
+  assert.equal(await i.locator(".app-list-enter").first().evaluate(el => getComputedStyle(el).animationName), "none");
+  assert.equal(await i.locator("main").getAttribute("data-enter-from"), null);
+  console.log("iOS simulated history: no app transition/list fade PASS");
+  await ios.close();
+  assert.deepEqual(errors, [], "Unexpected page errors");
+  console.log("OPERATIONAL_INTEGRITY_E2E_PASS");
+} finally { await browser.close(); }

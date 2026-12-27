@@ -10,11 +10,12 @@ import { InsetGroup, QuantityValue } from "@/components/layout/inset-ui";
 import { Feedback, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { getSectionReturnHash } from "@/lib/navigation";
+import { confirmAction } from "@/lib/confirm";
 import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
-  candidateSnapshotKey, chunkShareBatches, extractFreshCatalog, MAX_SHARE_PHOTOS, prepareShareFiles,
-  reconcileSelectedWithCatalog, selectAllReadyIds, shareCandidates, shareCaption, sharePlan,
+  candidateSnapshotKey, stableShareBatches, extractFreshCatalog, MAX_SHARE_PHOTOS, prepareShareFiles,
+  selectAllReadyIds, shareCandidates, shareCaption, sharePlan,
   toggleModelSelection, type ShareCandidate,
 } from "@/lib/whatsapp-share";
 
@@ -29,12 +30,15 @@ export function WhatsAppShareScreen() {
   const [search, setSearch] = useState("");
   const [openedModels, setOpenedModels] = useState<Record<number, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [activeBatchIndex, setActiveBatchIndex] = useState(0);
-  const [batchStates, setBatchStates] = useState<Record<number, BatchState>>({});
+  const [activeQueueId, setActiveQueueId] = useState<string>();
+  const [openedIds, setOpenedIds] = useState<Set<number>>(new Set());
+  const [openedSnapshots, setOpenedSnapshots] = useState<Map<number, ShareCandidate>>(new Map());
+  const [manualSavedKey, setManualSavedKey] = useState<string>();
+  const [batchStates, setBatchStates] = useState<Record<string, BatchState>>({});
   const [captionDraft, setCaptionDraft] = useState<{ key: string; text: string }>();
-  const [prepared, setPrepared] = useState<{ batchIndex: number; key: string; files: File[] }>();
+  const [prepared, setPrepared] = useState<{ queueId: string; key: string; files: File[] }>();
   const [preparing, setPreparing] = useState(false);
-  const [failedPrepareTarget, setFailedPrepareTarget] = useState<number>();
+  const [failedPrepareTarget, setFailedPrepareTarget] = useState<string>();
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<Error>();
   const [notice, setNotice] = useState<string>();
@@ -70,36 +74,43 @@ export function WhatsAppShareScreen() {
     () => candidates.filter((item) => selectedIds.has(item.motifId)),
     [candidates, selectedIds],
   );
-  const batches = useMemo(() => chunkShareBatches(selected, MAX_SHARE_PHOTOS), [selected]);
-  const safeBatchIndex = batches.length === 0 ? 0 : Math.min(activeBatchIndex, batches.length - 1);
-  const activeBatch = batches[safeBatchIndex];
+  const batches = useMemo(() => stableShareBatches(selectedIds, candidates, openedIds), [selectedIds, candidates, openedIds]);
+  const activeBatch = batches.find((batch) => batch.queueId === activeQueueId) ?? batches.find((batch) => !batch.opened) ?? batches[0];
+  const safeBatchIndex = activeBatch?.index ?? 0;
 
   // Ikat foto dan caption yang diubah ke snapshot katalog lengkap (foto, ready,
   // ukuran, dan harga) agar refetch yang mengubah stok/harga langsung
   // membatalkan payload dan caption lama tanpa mengirim stale diam-diam (NEW13).
-  const selectionKey = selected.map((item) =>
+  const captionCandidates = [...selected, ...[...openedSnapshots.values()].filter((item) => selectedIds.has(item.motifId) && !selected.some((ready) => ready.motifId === item.motifId))];
+  const selectionKey = captionCandidates.map((item) =>
     `${item.motifId}:${item.productName}:${item.motifName}:${item.photoUrl}:${item.ready}:${candidateSnapshotKey(item)}`,
   ).join("|");
   const captionOverride = captionDraft?.key === selectionKey ? captionDraft.text : undefined;
   const staleCaption = !!captionDraft && captionDraft.key !== selectionKey && selected.length > 0;
-  const caption = captionOverride ?? shareCaption(selected);
+  const caption = captionOverride ?? shareCaption(captionCandidates);
 
-  const files = activeBatch && prepared?.batchIndex === safeBatchIndex && prepared?.key === activeBatch.key
+  const files = activeBatch && prepared?.queueId === activeBatch.queueId && prepared?.key === activeBatch.key
     ? prepared.files
     : undefined;
-  const stalePrepared = !!prepared && !!activeBatch && prepared.batchIndex === safeBatchIndex && prepared.key !== activeBatch.key;
+  const stalePrepared = !!prepared && !!activeBatch && prepared.queueId === activeBatch.queueId && prepared.key !== activeBatch.key;
   const plan = files ? sharePlan(navigator, files, "") : undefined;
   const secure = window.isSecureContext;
   const allReadySelected = candidates.length > 0 && candidates.every((item) => selectedIds.has(item.motifId));
-  const openedBatchCount = batches.filter((b) => batchStates[b.index] === "sheet_closed").length;
-  const activeBatchState: BatchState = activeBatch ? (batchStates[activeBatch.index] ?? "pending") : "pending";
-  const hasNextBatch = !!activeBatch && safeBatchIndex + 1 < batches.length;
+  const openedPhotoCount = [...openedIds].filter((id) => selectedIds.has(id)).length;
+  const activeBatchState: BatchState = activeBatch
+    ? activeBatch.opened ? "sheet_closed" : batchStates[activeBatch.queueId] === "sheet_closed" ? "pending" : batchStates[activeBatch.queueId] ?? "pending"
+    : "pending";
+  const nextBatch = activeBatch && (batches.find((batch) => batch.index > safeBatchIndex && !batch.opened)
+    ?? batches.find((batch) => batch.queueId !== activeBatch.queueId && !batch.opened));
+  const hasNextBatch = Boolean(nextBatch);
 
-  function resetQueueState() {
+  function resetQueueState(resetOpened = false) {
     prepareAbort.current?.abort();
     setPrepared(undefined);
     setFailedPrepareTarget(undefined);
-    setActiveBatchIndex(0);
+    setActiveQueueId(undefined);
+    setManualSavedKey(undefined);
+    if (resetOpened) { setOpenedIds(new Set()); setOpenedSnapshots(new Map()); }
     setBatchStates({});
     setCaptionDraft(undefined);
     setError(undefined);
@@ -117,7 +128,7 @@ export function WhatsAppShareScreen() {
   }
 
   function toggleAllReady() {
-    resetQueueState();
+    resetQueueState(allReadySelected);
     if (allReadySelected) {
       setSelectedIds(new Set());
       return;
@@ -138,7 +149,8 @@ export function WhatsAppShareScreen() {
   function selectBatch(index: number) {
     if (preparing || sharing || index < 0 || index >= batches.length) return;
     prepareAbort.current?.abort();
-    setActiveBatchIndex(index);
+    setActiveQueueId(batches[index].queueId);
+    setManualSavedKey(undefined);
     setPrepared(undefined);
     setFailedPrepareTarget(undefined);
     setError(undefined);
@@ -147,10 +159,11 @@ export function WhatsAppShareScreen() {
 
   // Cek ulang stok ready terbaru dari server lalu siapkan HANYA batch aktif (maks 10 foto).
   // Jika refetch katalog gagal, JANGAN siapkan foto dari cache lama; pertahankan pilihan untuk Coba Lagi.
-  async function prepareBatch(targetIndex = safeBatchIndex) {
-    if (preparing || selectedIds.size === 0) return;
+  async function prepareBatch(targetQueueId = activeBatch?.queueId) {
+    if (preparing || sharing || selectedIds.size === 0 || !targetQueueId) return;
     prepareAbort.current?.abort();
     setPreparing(true);
+    setManualSavedKey(undefined);
     setFailedPrepareTarget(undefined);
     setError(undefined);
     setNotice(undefined);
@@ -160,32 +173,27 @@ export function WhatsAppShareScreen() {
       const refreshed = await catalog.refetch({ cancelRefetch: true });
       const latestProducts = extractFreshCatalog(refreshed);
       const freshCandidates = shareCandidates(latestProducts);
-      const { valid, validIds, removedCount } = reconcileSelectedWithCatalog(selectedIds, freshCandidates);
-      if (removedCount > 0) {
-        setSelectedIds(validIds);
+      const freshBatches = stableShareBatches(selectedIds, freshCandidates, openedIds);
+      const targetOrdinal = batches.find((batch) => batch.queueId === targetQueueId)?.ordinal ?? 0;
+      const batch = freshBatches.find((entry) => entry.queueId === targetQueueId)
+        ?? freshBatches.find((entry) => !entry.opened && entry.ordinal >= targetOrdinal)
+        ?? freshBatches.find((entry) => !entry.opened);
+      const availableIds = new Set(freshCandidates.map(({ motifId }) => motifId));
+      const unavailable = [...selectedIds].filter((id) => !availableIds.has(id) && !openedIds.has(id)).length;
+      if (!batch) {
         setPrepared(undefined);
-        setBatchStates({});
-        setActiveBatchIndex(0);
-        setNotice(
-          valid.length === 0
-            ? "Seluruh motif yang dipilih sudah tidak ready. Pilih motif lain yang masih tersedia."
-            : `${removedCount} motif sudah habis/tidak ready dan dilewati. Antrean diperbarui menjadi ${valid.length} foto — tekan Siapkan lagi.`,
-        );
+        setNotice("Tidak ada foto ready yang tersisa untuk batch ini. Foto yang sudah dibuka tetap tercatat.");
         return;
       }
-      const freshBatches = chunkShareBatches(valid, MAX_SHARE_PHOTOS);
-      const idx = Math.min(targetIndex, freshBatches.length - 1);
-      const batch = freshBatches[idx];
-      if (!batch) return;
-      setActiveBatchIndex(idx);
+      setActiveQueueId(batch.queueId);
       const result = await prepareShareFiles(batch.items, controller.signal);
-      setPrepared({ batchIndex: idx, key: batch.key, files: result });
+      setPrepared({ queueId: batch.queueId, key: batch.key, files: result });
       const totalKb = Math.round(result.reduce((sum, file) => sum + file.size, 0) / 1024);
-      setNotice(`Batch ${idx + 1}/${freshBatches.length} siap (${result.length} foto · ${totalKb} KB). Tekan Bagikan lalu pilih grup WhatsApp sendiri.`);
+      setNotice(`${unavailable ? `${unavailable} motif belum ready dilewati. ` : ""}Batch ${batch.index + 1}/${batch.total} siap (${result.length} foto · ${totalKb} KB). Tekan Bagikan lalu pilih grup WhatsApp sendiri.`);
     } catch (caught) {
       if (!(caught instanceof DOMException && caught.name === "AbortError")) {
         setPrepared(undefined);
-        setFailedPrepareTarget(targetIndex);
+        setFailedPrepareTarget(targetQueueId);
         setError(caught instanceof Error ? caught : new Error("Foto batch gagal disiapkan."));
       }
     } finally {
@@ -209,7 +217,8 @@ export function WhatsAppShareScreen() {
     setSharing(true);
     navigator.share({ files })
       .then(() => {
-        setBatchStates((prev) => ({ ...prev, [activeBatch.index]: "sheet_closed" }));
+        markBatchOpened(activeBatch.items);
+        setBatchStates((prev) => ({ ...prev, [activeBatch.queueId]: "sheet_closed" }));
         setNotice(
           totalBatches > 1
             ? `Share sheet Batch ${batchNum}/${totalBatches} selesai dibuka (tanpa caption menempel). Ini belum bukti terkirim — pastikan sudah terkirim manual di WhatsApp, lalu lanjut ke batch berikutnya.`
@@ -219,10 +228,10 @@ export function WhatsAppShareScreen() {
       })
       .catch((caught: unknown) => {
         if (caught instanceof DOMException && caught.name === "AbortError") {
-          setBatchStates((prev) => ({ ...prev, [activeBatch.index]: "cancelled" }));
+          setBatchStates((prev) => ({ ...prev, [activeBatch.queueId]: "cancelled" }));
           setNotice(`Batch ${batchNum}/${totalBatches} dibatalkan. Foto masih siap — tekan Ulangi batch bila ingin mencoba lagi.`);
         } else {
-          setBatchStates((prev) => ({ ...prev, [activeBatch.index]: "failed" }));
+          setBatchStates((prev) => ({ ...prev, [activeBatch.queueId]: "failed" }));
           setError(new Error(`Batch ${batchNum}/${totalBatches} gagal dibagikan. Ulangi batch atau simpan foto lalu kirim manual dari WhatsApp.`));
         }
       })
@@ -261,8 +270,22 @@ export function WhatsAppShareScreen() {
     }
   }
 
+  function markBatchOpened(items: readonly ShareCandidate[]) {
+    setOpenedIds((prev) => new Set([...prev, ...items.map(({ motifId }) => motifId)]));
+    setOpenedSnapshots((prev) => new Map([...prev, ...items.map((item) => [item.motifId, item] as const)]));
+  }
+
+  async function confirmManualBatch() {
+    if (!activeBatch || manualSavedKey !== activeBatch.key || !files || sharing || preparing) return;
+    const ok = await confirmAction("Pastikan foto batch ini sudah kamu kirim sendiri melalui WhatsApp. GoStock tidak bisa memverifikasi pengiriman.", { title: "Tandai batch selesai?", confirmLabel: "Sudah dikirim manual", cancelLabel: "Kembali" });
+    if (!ok) return;
+    markBatchOpened(activeBatch.items);
+    setBatchStates((prev) => ({ ...prev, [activeBatch.queueId]: "sheet_closed" }));
+    setNotice("Batch ditandai selesai berdasarkan konfirmasi kamu. Lanjutkan batch berikutnya.");
+  }
+
   function savePhotos() {
-    if (!files) return;
+    if (!files || !activeBatch) return;
     for (const file of files) {
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
@@ -271,6 +294,7 @@ export function WhatsAppShareScreen() {
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }
+    setManualSavedKey(activeBatch.key);
     setNotice("Foto batch aktif disimpan. Buka WhatsApp, pilih grup, lalu lampirkan foto dari galeri/unduhan.");
   }
 
@@ -313,7 +337,7 @@ export function WhatsAppShareScreen() {
                 disabled={preparing || sharing}
                 className="h-11 rounded-full px-3 text-xs text-muted-foreground"
                 onClick={() => {
-                  resetQueueState();
+                  resetQueueState(true);
                   setSelectedIds(new Set());
                 }}
               >
@@ -420,13 +444,13 @@ export function WhatsAppShareScreen() {
                   Batch {activeBatch.index + 1} dari {activeBatch.total} ({activeBatch.items.length} foto)
                 </p>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {openedBatchCount}/{batches.length} dibuka di share sheet
+                  {openedPhotoCount}/{selectedIds.size} foto dibuka di share sheet / ditandai manual
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                 <div
                   className="h-full rounded-full bg-primary transition-[width] duration-200 motion-reduce:transition-none"
-                  style={{ width: `${Math.round((openedBatchCount / batches.length) * 100)}%` }}
+                  style={{ width: `${Math.round((openedPhotoCount / Math.max(1, selectedIds.size)) * 100)}%` }}
                 />
               </div>
               <p className="text-xs text-muted-foreground wrap-anywhere">
@@ -436,17 +460,17 @@ export function WhatsAppShareScreen() {
               {batches.length > 1 && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5" role="group" aria-label="Pilih batch aktif">
                   {batches.map((batch) => {
-                    const state = batchStates[batch.index] ?? "pending";
+                    const state = batch.opened ? "sheet_closed" : batchStates[batch.queueId] === "sheet_closed" ? "pending" : batchStates[batch.queueId] ?? "pending";
                     const isActive = batch.index === safeBatchIndex;
                     return (
                       <button
-                        key={batch.index}
+                        key={batch.queueId}
                         type="button"
                         disabled={preparing || sharing}
                         aria-current={isActive ? "step" : undefined}
                         onClick={() => selectBatch(batch.index)}
                         className={cn(
-                          "app-control inline-flex min-h-9 min-w-9 items-center justify-center rounded-full border px-2.5 text-xs font-semibold tabular-nums",
+                          "app-control inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-2.5 text-xs font-semibold tabular-nums",
                           isActive
                             ? "border-primary bg-primary text-primary-foreground"
                             : state === "sheet_closed"
@@ -476,7 +500,7 @@ export function WhatsAppShareScreen() {
           <div className="grid gap-2 sm:grid-cols-2">
             {!files
               ? <Button type="button" className="h-[54px] rounded-motif text-base font-semibold"
-                  disabled={preparing} onClick={() => { void prepareBatch(safeBatchIndex); }}>
+                  disabled={preparing} onClick={() => { void prepareBatch(activeBatch.queueId); }}>
                   {preparing
                     ? "Cek stok & siapkan…"
                     : batches.length > 1
@@ -504,17 +528,20 @@ export function WhatsAppShareScreen() {
                 type="button"
                 variant={activeBatchState === "sheet_closed" ? "default" : "secondary"}
                 className="h-[54px] rounded-motif text-base font-semibold"
-                disabled={preparing || sharing}
-                onClick={() => { void prepareBatch(safeBatchIndex + 1); }}
+                disabled={preparing || sharing || activeBatchState !== "sheet_closed"}
+                onClick={() => { if (nextBatch) void prepareBatch(nextBatch.queueId); }}
               >
-                Bagikan Berikutnya (Batch {safeBatchIndex + 2}/{batches.length})
+                Bagikan Berikutnya (Batch {(nextBatch?.index ?? 0) + 1}/{batches.length})
               </Button>
             )}
 
             {files && <Button type="button" variant="secondary" className="h-[54px] gap-2 rounded-motif text-base"
-              onClick={savePhotos}>
+              disabled={sharing || preparing} onClick={savePhotos}>
               <Download aria-hidden="true" className="size-5" /> Simpan foto batch
             </Button>}
+            {files && activeBatchState !== "sheet_closed" && manualSavedKey === activeBatch.key &&
+              <Button type="button" variant="outline" className="h-12 rounded-motif text-sm" disabled={sharing || preparing}
+                onClick={() => { void confirmManualBatch(); }}>Sudah kirim manual</Button>}
           </div>
 
           <label className="grid gap-1.5 text-sm text-muted-foreground">
@@ -539,6 +566,15 @@ export function WhatsAppShareScreen() {
           </div>
         </section>}
       </>}
+    {!activeBatch && captionCandidates.length > 0 && <InsetGroup>
+      <div className="grid gap-2 p-4">
+        <p className="text-sm font-semibold">Teks penutup foto yang sudah dibuka</p>
+        <p className="text-xs text-muted-foreground">Stok ready berubah; periksa isi sebelum menyalin ke WhatsApp.</p>
+        <textarea value={caption} onChange={(event) => setCaptionDraft({ key: selectionKey, text: event.currentTarget.value })}
+          className="min-h-20 rounded-search bg-secondary p-3 text-base" />
+        <Button type="button" disabled={!caption} onClick={() => { void copyText(caption, "Teks penutup"); }}>Salin teks</Button>
+      </div>
+    </InsetGroup>}
     <div className="mt-3 grid gap-2">
       <Feedback error={error} pending={preparing} pendingLabel="Mengecek stok & menyiapkan batch…" />
       {failedPrepareTarget !== undefined && !preparing && selected.length > 0 && (

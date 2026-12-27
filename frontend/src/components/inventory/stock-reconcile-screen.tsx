@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ImagePlus, RefreshCw, Tr
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dashboardKey } from "@/api/dashboard";
 import { apiRequest, generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
-import { productsQueryKey } from "@/api/products";
+import { fetchProducts, productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { CatalogBackButton, CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
@@ -14,23 +14,28 @@ import type { CatalogLink } from "@/lib/catalog-navigation";
 import { sortProductsAZ } from "@/lib/catalog-view-data";
 import { confirmAction } from "@/lib/confirm";
 import {
+  appendReconcileItems,
   buildReconcileStockRequest,
   clearReconcileSession,
   createReconcileItems,
   loadReconcileSession,
   nextPendingItemId,
-  saveReconcileSession,
-  stampReconcileSession,
+  removeReconcileItem,
+  subscribeReconcileSession,
+  updateReconcileItem,
+  type ReconcileItemGuard,
   summarizeReconcileProgress,
   type ReconcileItem,
   type ReconcilePendingRequest,
   type ReconcileSession,
 } from "@/lib/reconcile-store";
 import { cn } from "@/lib/utils";
-import type { Product } from "@/types/product";
+import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
+import type { Product, Variant } from "@/types/product";
 import { inventoryInteger } from "./motif-draft";
 import { maxStock, type StockResult } from "./stock-api";
 import { StockQuantity } from "./stock-controls";
+import { ReconcileMissingPanel } from "./reconcile-missing-panel";
 
 type QueueFilter = "all" | "pending" | "done";
 
@@ -61,30 +66,60 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [activeItemId, setActiveItemId] = useState<string>();
 
+  // Reuse Blob identity so an unrelated status update does not recreate every
+  // thumbnail object URL. Ignore asynchronous snapshots older than our last read.
+  const sessionRead = useRef(0);
+  function publishSession(next: ReconcileSession | undefined) {
+    setSession((previous) => {
+      if (!next || previous?.id !== next.id) return next;
+      if (previous.revision > next.revision) return previous;
+      const old = new Map(previous.items.map((item) => [item.id, item]));
+      return { ...next, items: next.items.map((item) => {
+        const before = old.get(item.id);
+        return before ? { ...item, photoBlob: before.photoBlob } : item;
+      }) };
+    });
+  }
+
   useEffect(() => {
     let active = true;
-    loadReconcileSession()
-      .then((loaded) => {
-        if (!active) return;
-        setSession(loaded);
-        setLoadingSession(false);
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setStorageError(error instanceof Error ? error.message : "Gagal memuat draft foto.");
-        setLoadingSession(false);
-      });
-    return () => { active = false; };
+    const reload = () => {
+      const serial = ++sessionRead.current;
+      void loadReconcileSession()
+        .then((loaded) => {
+          if (!active || serial !== sessionRead.current) return;
+          publishSession(loaded);
+          setLoadingSession(false);
+        })
+        .catch((error: unknown) => {
+          if (!active || serial !== sessionRead.current) return;
+          setStorageError(error instanceof Error ? error.message : "Gagal memuat draft foto.");
+          setLoadingSession(false);
+        });
+    };
+    reload();
+    const unsubscribe = subscribeReconcileSession(reload);
+    return () => { active = false; unsubscribe(); };
   }, []);
 
-  async function persistSession(next: ReconcileSession) {
-    await saveReconcileSession(next);
-    setSession(next);
-    setStorageError(undefined);
+  async function applySavedSession(operation: Promise<ReconcileSession | undefined>) {
+    try {
+      const next = await operation;
+      ++sessionRead.current;
+      publishSession(next);
+      setStorageError(undefined);
+      return next;
+    } catch (error) {
+      // A rejected stale action also needs the latest queue for recovery.
+      const serial = ++sessionRead.current;
+      const latest = await loadReconcileSession().catch(() => session);
+      if (serial === sessionRead.current) publishSession(latest);
+      throw error;
+    }
   }
 
   async function handleFilesSelected(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return;
+    if (!fileList || fileList.length === 0 || session?.missingPending) return;
     const files = Array.from(fileList).filter((file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name));
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (!files.length) {
@@ -95,11 +130,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     setImporting({ current: 0, total: files.length });
     try {
       const added = await createReconcileItems(files, (current, total) => setImporting({ current, total }));
-      const now = Date.now();
-      const next: ReconcileSession = session
-        ? { ...session, updatedAt: now, items: [...session.items, ...added] }
-        : { id: `session-${now}`, createdAt: now, updatedAt: now, items: added };
-      await persistSession(next);
+      await applySavedSession(appendReconcileItems(session?.id, added));
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Gagal menyiapkan foto antrean.");
     } finally {
@@ -107,44 +138,31 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     }
   }
 
-  async function updateItem(itemId: string, updater: (item: ReconcileItem) => ReconcileItem) {
-    if (!session) return;
-    const next: ReconcileSession = {
-      ...session,
-      updatedAt: Date.now(),
-      items: session.items.map((item) => (item.id === itemId ? updater(item) : item)),
-    };
-    await persistSession(next);
-    return next;
+  async function updateItem(itemId: string, updater: (item: ReconcileItem) => ReconcileItem, guard: ReconcileItemGuard) {
+    if (!session) throw new Error("Sesi foto sudah ditutup.");
+    return applySavedSession(updateReconcileItem(session.id, itemId, guard, updater));
   }
 
   async function removeItem(itemId: string) {
-    if (!session) return;
+    if (!session || session.missingPending) return;
     const item = session.items.find((entry) => entry.id === itemId);
-    if (item?.pendingRequest) return;
+    if (!item || item.pendingRequest) return;
     const ok = await confirmAction(
       "Foto ini hanya dihapus dari antrean lokal, tidak mengubah stok atau katalog.",
-      {
-        title: "Hapus foto dari antrean?",
-        confirmLabel: "Hapus",
-        cancelLabel: "Batal",
-      },
+      { title: "Hapus foto dari antrean?", confirmLabel: "Hapus", cancelLabel: "Batal" },
     );
     if (!ok) return;
-    const nextItems = session.items.filter((entry) => entry.id !== itemId);
-    if (!nextItems.length) {
-      await clearReconcileSession();
-      setSession(undefined);
-      setActiveItemId(undefined);
-      return;
+    try {
+      await applySavedSession(removeReconcileItem(session.id, itemId, item.revision));
+      if (activeItemId === itemId) setActiveItemId(undefined);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Foto belum bisa dihapus.");
     }
-    const next = stampReconcileSession(session, nextItems);
-    await persistSession(next);
-    if (activeItemId === itemId) setActiveItemId(undefined);
   }
 
   async function finishSession() {
     if (!session) return;
+    if (session.missingPending) { setStorageError("Selesaikan koreksi model belum terkonfirmasi dulu."); return; }
     const progress = summarizeReconcileProgress(session.items);
     if (progress.uncertain > 0) {
       setStorageError("Masih ada koreksi stok yang hasilnya belum pasti. Selesaikan atau coba lagi dulu sebelum menutup sesi.");
@@ -160,13 +178,22 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     });
     if (!ok) return;
     try {
-      await clearReconcileSession();
-      setSession(undefined);
+      await applySavedSession(clearReconcileSession(session.id, session.revision));
       setActiveItemId(undefined);
       onFinished(`Cocokkan stok selesai: ${progress.adjusted} dikoreksi, ${progress.checked} sudah dicek.`);
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Draft foto belum bisa dihapus.");
     }
+  }
+
+  async function refreshCatalog(): Promise<Product[]> {
+    await queryClient.cancelQueries({ queryKey: productsQueryKey, exact: true });
+    const latest = await fetchProducts();
+    if (!Array.isArray(latest)) throw new Error("Katalog terbaru tidak valid.");
+    queryClient.setQueryData(productsQueryKey, latest);
+    void queryClient.invalidateQueries({ queryKey: dashboardKey });
+    void queryClient.invalidateQueries({ queryKey: ["stock-history"] });
+    return latest;
   }
 
   const filePicker = (
@@ -185,7 +212,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   const progress = summarizeReconcileProgress(items);
   const activeItem = activeItemId ? items.find((item) => item.id === activeItemId) : undefined;
 
-  if (activeItem) {
+  if (activeItem && !session?.missingPending) {
     const activeIndex = items.findIndex((item) => item.id === activeItem.id);
     return (
       <ReconcileItemView
@@ -195,20 +222,14 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
         total={items.length}
         products={sortedProducts}
         onBack={() => setActiveItemId(undefined)}
-        onSaveItem={async (updater) => {
-          return updateItem(activeItem.id, updater);
+        onSaveItem={async (updater, guard) => {
+          return updateItem(activeItem.id, updater, guard);
         }}
         onDoneAndNext={(nextSession) => {
           const nextId = nextPendingItemId(nextSession.items, activeItem.id);
           setActiveItemId(nextId);
         }}
-        onRefreshCatalog={async () => {
-          await queryClient.invalidateQueries({ queryKey: productsQueryKey });
-          await queryClient.refetchQueries({ queryKey: productsQueryKey });
-          await queryClient.invalidateQueries({ queryKey: dashboardKey });
-          await queryClient.invalidateQueries({ queryKey: ["stock-history"] });
-          return queryClient.getQueryData<Product[]>(productsQueryKey) ?? [];
-        }}
+        onRefreshCatalog={refreshCatalog}
       />
     );
   }
@@ -247,12 +268,12 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
             Pilih foto yang sudah disimpan dari WhatsApp (mis. 20 foto). Foto hanya disimpan sementara di perangkat ini sebagai thumbnail ringan dan akan dihapus saat sesi selesai.
           </p>
           <p className="mt-2 rounded-search bg-secondary px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-            Motif yang tidak muncul di foto WhatsApp tidak otomatis dianggap habis.
+            Motif yang tidak muncul dapat ditandai habis setelah konfirmasi daftar lengkap per model.
           </p>
           <Button
             type="button"
             className="mt-4 h-12 w-full rounded-full text-sm font-semibold"
-            disabled={Boolean(importing)}
+            disabled={Boolean(importing) || Boolean(session?.missingPending)}
             onClick={() => fileInputRef.current?.click()}
           >
             <ImagePlus aria-hidden="true" className="size-4" />
@@ -285,7 +306,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
           </InsetGroup>
 
           <p className="mt-2.5 px-1 text-xs leading-relaxed text-muted-foreground">
-            Draft foto tersimpan lokal di perangkat ini. Motif yang tidak ada di foto WA tidak otomatis dianggap habis.
+            Draft foto tersimpan lokal di perangkat ini. Motif yang tidak muncul baru ditandai habis setelah kamu konfirmasi daftar lengkap per model.
           </p>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -314,7 +335,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
               type="button"
               variant="secondary"
               className="h-11 flex-1 rounded-full border border-border/80 bg-card text-xs font-semibold dark:border-border/50"
-              disabled={Boolean(importing)}
+              disabled={Boolean(importing) || Boolean(session?.missingPending)}
               onClick={() => fileInputRef.current?.click()}
             >
               <ImagePlus aria-hidden="true" className="size-4" />
@@ -324,7 +345,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
               type="button"
               variant={progress.pending === 0 ? "default" : "outline"}
               className="h-11 flex-1 rounded-full text-xs font-semibold"
-              disabled={Boolean(importing)}
+              disabled={Boolean(importing) || Boolean(session?.missingPending)}
               onClick={() => { void finishSession(); }}
             >
               <Trash2 aria-hidden="true" className="size-4" />
@@ -332,6 +353,9 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
             </Button>
           </div>
 
+          {session && (progress.pending === 0 || session.missingPending) && (
+            <ReconcileMissingPanel session={session} products={sortedProducts} refresh={refreshCatalog} apply={applySavedSession} />
+          )}
           {visibleItems.length === 0 ? (
             <div className="mt-4">
               <CatalogState status={{ kind: "empty", message: "Tidak ada foto pada filter ini." }} />
@@ -345,7 +369,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
                     <ReconcileThumbTile
                       item={item}
                       index={index}
-                      onOpen={() => setActiveItemId(item.id)}
+                      onOpen={() => { if (!session?.missingPending) setActiveItemId(item.id); }}
                       onRemove={() => { void removeItem(item.id); }}
                     />
                   </li>
@@ -412,7 +436,7 @@ function ReconcileThumbTile({
           type="button"
           onClick={onRemove}
           aria-label={`Hapus foto ${index + 1}`}
-          className="absolute right-0.5 bottom-0.5 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-destructive"
+          className="absolute right-0.5 bottom-0.5 grid size-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-destructive"
         >
           <Trash2 aria-hidden="true" className="size-3.5" />
         </button>
@@ -436,7 +460,7 @@ function ReconcileItemView({
   total: number;
   products: readonly Product[];
   onBack: () => void;
-  onSaveItem: (updater: (item: ReconcileItem) => ReconcileItem) => Promise<ReconcileSession | undefined>;
+  onSaveItem: (updater: (item: ReconcileItem) => ReconcileItem, guard: ReconcileItemGuard) => Promise<ReconcileSession | undefined>;
   onDoneAndNext: (nextSession: ReconcileSession) => void;
   onRefreshCatalog: () => Promise<Product[]>;
 }) {
@@ -455,6 +479,9 @@ function ReconcileItemView({
         : "",
   );
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [baseline, setBaseline] = useState<Pick<Variant, "id" | "stock" | "size" | "reserved">>();
+  const [draftRevision, setDraftRevision] = useState(item.revision);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -476,20 +503,25 @@ function ReconcileItemView({
   }, [selectedProduct, motifSearch]);
 
   const selectedMotif = selectedProduct?.motifs.find((motif) => motif.id === motifId);
-  const selectedVariant = selectedMotif?.variants.find((variant) => variant.id === variantId)
-    ?? (selectedMotif?.variants.length === 1 ? selectedMotif.variants[0] : undefined);
+  const selectedVariant = selectedMotif?.variants.find((variant) => variant.id === variantId);
+  const baselineChanged = Boolean(variantId && (!selectedVariant || !baseline ||
+    baseline.id !== selectedVariant.id || baseline.stock !== selectedVariant.stock ||
+    baseline.size !== selectedVariant.size || baseline.reserved !== selectedVariant.reserved));
 
   const parsedPhysical = inventoryInteger(physicalText);
   const validPhysical = selectedVariant !== undefined
     && parsedPhysical !== undefined
     && parsedPhysical >= selectedVariant.reserved
     && parsedPhysical <= maxStock;
-  const hasChange = Boolean(selectedVariant && parsedPhysical !== undefined && parsedPhysical !== selectedVariant.stock);
+  const hasChange = Boolean(baseline && parsedPhysical !== undefined && parsedPhysical !== baseline.stock);
+  const itemChanged = Boolean(variantId && draftRevision !== item.revision);
+  const needsReview = conflict || baselineChanged || itemChanged;
 
   function selectProduct(nextId: number) {
     setProductId(nextId);
     setMotifId(undefined);
     setVariantId(undefined);
+    setBaseline(undefined);
     setPhysicalText("");
     setMotifSearch("");
     setConflict(false);
@@ -503,9 +535,12 @@ function ReconcileItemView({
     setError(undefined);
     if (motif?.variants.length === 1) {
       setVariantId(motif.variants[0].id);
+      setBaseline(motif.variants[0]);
+      setDraftRevision(item.revision);
       setPhysicalText(String(motif.variants[0].stock));
     } else {
       setVariantId(undefined);
+      setBaseline(undefined);
       setPhysicalText("");
     }
   }
@@ -513,108 +548,134 @@ function ReconcileItemView({
   function selectVariant(nextVariantId: number) {
     const variant = selectedMotif?.variants.find((entry) => entry.id === nextVariantId);
     setVariantId(nextVariantId);
+    setBaseline(variant);
+    setDraftRevision(item.revision);
     setPhysicalText(variant ? String(variant.stock) : "");
     setConflict(false);
     setError(undefined);
   }
 
-  async function executeRequest(req: ReconcilePendingRequest) {
-    setBusy(true);
+  async function executeRequest(req: ReconcilePendingRequest, retry: boolean) {
     setError(undefined);
     setConflict(false);
+    let movementId: number | undefined;
+    if (retry) {
+      // Never replay into another DB instance. For drafts from old releases
+      // without identity, resolve by key/fence instead of re-sending a write.
+      const { db_instance_id } = await fetchDbInstanceId();
+      if (!db_instance_id || (req.dbInstanceId && req.dbInstanceId !== db_instance_id)) {
+        throw new Error("Database sudah berubah. Jangan ulangi koreksi ini; periksa riwayat stok.");
+      }
+      if (!req.dbInstanceId) {
+        const ok = await confirmAction("Koreksi dari versi lama akan diperiksa. Jika belum tercatat, permintaan lama dibatalkan agar tidak terlambat masuk.", { title: "Periksa koreksi lama?", confirmLabel: "Periksa", cancelLabel: "Kembali" });
+        if (!ok) return;
+        const result = await reconcileOperation(`stock:${req.productId}`, req.key, db_instance_id);
+        if (result.status === "aborted") {
+          await onSaveItem((current) => ({ ...current, pendingRequest: undefined }), { pendingKey: req.key });
+          setConflict(true);
+          setError("Permintaan lama dibatalkan. Muat ulang dan periksa stok.");
+          return;
+        }
+        if (result.status !== "committed") throw new Error("Koreksi lama belum dapat dipastikan.");
+      }
+    }
+    if (!retry || req.dbInstanceId) {
+      try {
+        const result = await apiRequest<StockResult>(`/api/products/${req.productId}/stock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": req.key },
+          body: req.body,
+        });
+        movementId = result.receipts?.[0]?.movement_id;
+      } catch (caught) {
+        if (isUncertainMutationError(caught)) {
+          throw new Error("Hasil koreksi stok belum terkonfirmasi. Ketuk Coba lagi untuk memeriksa permintaan yang sama.", { cause: caught });
+        }
+        // A retry may have committed before a later 404/409; keep the
+        // idempotency key until the server returns a terminal outcome.
+        if (retry) {
+          const outcome = await reconcileOperation(`stock:${req.productId}`, req.key, req.dbInstanceId);
+          if (outcome.status === "committed") {
+            // Continue to mark the item adjusted without another write.
+          } else if (outcome.status === "aborted") {
+            await onSaveItem((current) => ({ ...current, pendingRequest: undefined }), { pendingKey: req.key });
+            setConflict(true);
+            throw new Error("Koreksi belum tercatat dan permintaan lama dibatalkan. Muat ulang stok.", { cause: caught });
+          } else throw new Error("Koreksi belum dapat dipastikan. Pertahankan antrean.", { cause: caught });
+        } else {
+          await onSaveItem((current) => ({ ...current, pendingRequest: undefined }), { pendingKey: req.key });
+          if (isInventoryConflict(caught)) setConflict(true);
+          throw caught;
+        }
+      }
+    }
+    // Storage failure after HTTP success MUST not erase the pending request or
+    // be confused with a failed business mutation. Retrying uses the same key.
+    const saved = await onSaveItem((current) => ({
+      ...current, status: "adjusted", matchedProductId: req.productId,
+      matchedMotifId: current.matchedMotifId, matchedVariantId: req.variantId,
+      notedPhysical: req.nextPhysical, serverMovementId: movementId,
+      pendingRequest: undefined, updatedAt: Date.now(),
+    }), { pendingKey: req.key });
     try {
-      const result = await apiRequest<StockResult>(`/api/products/${req.productId}/stock`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": req.key },
-        body: req.body,
-      });
-      const movementId = result.receipts?.[0]?.movement_id;
-      const saved = await onSaveItem((current) => ({
-        ...current,
-        status: "adjusted",
-        matchedProductId: req.productId,
-        matchedMotifId: motifId ?? current.matchedMotifId,
-        matchedVariantId: req.variantId,
-        notedPhysical: req.nextPhysical,
-        serverMovementId: movementId,
-        pendingRequest: undefined,
-        updatedAt: Date.now(),
-      }));
       await onRefreshCatalog();
       if (saved) onDoneAndNext(saved);
-    } catch (caught) {
-      if (isUncertainMutationError(caught)) {
-        setError("Hasil koreksi stok belum terkonfirmasi. Ketuk Coba lagi untuk memeriksa permintaan yang sama.");
-      } else if (isInventoryConflict(caught)) {
-        await onSaveItem((current) => ({ ...current, pendingRequest: undefined, updatedAt: Date.now() }));
-        await onRefreshCatalog();
-        setConflict(true);
-        setError(caught instanceof Error ? caught.message : "Stok atau Keep sudah berubah di perangkat lain. Muat ulang stok terbaru.");
-      } else {
-        await onSaveItem((current) => ({ ...current, pendingRequest: undefined, updatedAt: Date.now() }));
-        setError(caught instanceof Error ? caught.message : "Koreksi stok gagal disimpan.");
-      }
-    } finally {
-      setBusy(false);
+    } catch {
+      setConflict(true);
+      throw new Error("Koreksi sudah tersimpan, tetapi stok terbaru gagal dimuat. Muat ulang sebelum lanjut.");
     }
   }
 
   async function handleConfirmAdjustment() {
-    if (pending) {
-      await executeRequest(pending);
-      return;
-    }
-    if (!selectedProduct || !selectedMotif || !selectedVariant || !validPhysical || parsedPhysical === undefined) return;
-    const payload = buildReconcileStockRequest(selectedVariant, parsedPhysical);
-    const req: ReconcilePendingRequest = {
-      productId: selectedProduct.id,
-      variantId: selectedVariant.id,
-      expectedPhysical: selectedVariant.stock,
-      expectedSize: selectedVariant.size,
-      nextPhysical: parsedPhysical,
-      body: JSON.stringify(payload),
-      key: generateRequestKey(),
-    };
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError(undefined);
     try {
-      // Simpan payload & idempotency key ke IndexedDB SEBELUM mengirim request
-      // agar retry setelah reload/koneksi putus memakai permintaan yang sama persis.
+      if (pending) {
+        await executeRequest(pending, true);
+        return;
+      }
+      if (!selectedProduct || !selectedMotif || !selectedVariant || !baseline || needsReview ||
+          !validPhysical || !hasChange || parsedPhysical === undefined) return;
+      // Reuse the instance identity already loaded by the recovery banner.
+      const db_instance_id = getCurrentDbInstanceId() || (await fetchDbInstanceId()).db_instance_id;
+      if (!db_instance_id) throw new Error("Identitas database belum tersedia. Coba lagi.");
+      setCurrentDbInstanceId(db_instance_id);
+      const payload = buildReconcileStockRequest(baseline, parsedPhysical);
+      const req: ReconcilePendingRequest = {
+        productId: selectedProduct.id, variantId: baseline.id,
+        expectedPhysical: baseline.stock, expectedSize: baseline.size,
+        nextPhysical: parsedPhysical, body: JSON.stringify(payload),
+        key: generateRequestKey(), dbInstanceId: db_instance_id,
+      };
       await onSaveItem((current) => ({
-        ...current,
-        matchedProductId: selectedProduct.id,
-        matchedMotifId: selectedMotif.id,
-        matchedVariantId: selectedVariant.id,
-        notedPhysical: parsedPhysical,
-        pendingRequest: req,
-        updatedAt: Date.now(),
-      }));
+        ...current, status: "pending", matchedProductId: selectedProduct.id,
+        matchedMotifId: selectedMotif.id, matchedVariantId: baseline.id,
+        notedPhysical: parsedPhysical, pendingRequest: req, updatedAt: Date.now(),
+      }), { revision: draftRevision });
+      await executeRequest(req, false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Gagal menyimpan permintaan koreksi di perangkat.");
-      return;
-    }
-    await executeRequest(req);
+      setError(caught instanceof Error ? caught.message : "Koreksi stok gagal diproses.");
+    } finally { sending.current = false; setBusy(false); }
   }
 
   async function handleConfirmChecked() {
-    if (!selectedProduct || !selectedMotif || !selectedVariant || pending) return;
+    if (sending.current || !selectedProduct || !selectedMotif || !selectedVariant || !baseline ||
+        pending || needsReview || !validPhysical || hasChange) return;
+    sending.current = true;
     setBusy(true);
     setError(undefined);
     try {
       const saved = await onSaveItem((current) => ({
-        ...current,
-        status: "checked",
-        matchedProductId: selectedProduct.id,
-        matchedMotifId: selectedMotif.id,
-        matchedVariantId: selectedVariant.id,
-        notedPhysical: selectedVariant.stock,
-        pendingRequest: undefined,
-        updatedAt: Date.now(),
-      }));
+        ...current, status: "checked", matchedProductId: selectedProduct.id,
+        matchedMotifId: selectedMotif.id, matchedVariantId: selectedVariant.id,
+        notedPhysical: selectedVariant.stock, pendingRequest: undefined, updatedAt: Date.now(),
+      }), { revision: draftRevision });
       if (saved) onDoneAndNext(saved);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Status sudah dicek gagal disimpan.");
-    } finally {
-      setBusy(false);
-    }
+    } finally { sending.current = false; setBusy(false); }
   }
 
   async function handleReloadStock() {
@@ -622,14 +683,20 @@ function ReconcileItemView({
     setError(undefined);
     try {
       const freshProducts = await onRefreshCatalog();
-      setConflict(false);
       const latestVariant = freshProducts
         .find((p) => p.id === productId)
         ?.motifs.find((m) => m.id === motifId)
         ?.variants.find((v) => v.id === variantId);
-      if (latestVariant) setPhysicalText(String(latestVariant.stock));
-    } catch {
-      setError("Stok terbaru gagal dimuat. Coba lagi.");
+      if (!latestVariant) {
+        setVariantId(undefined); setBaseline(undefined); setPhysicalText("");
+        throw new Error("Ukuran sudah tidak tersedia. Pilih ulang motif.");
+      }
+      setBaseline(latestVariant);
+      setDraftRevision(item.revision);
+      setPhysicalText(String(latestVariant.stock));
+      setConflict(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Stok terbaru gagal dimuat. Coba lagi.");
     } finally {
       setBusy(false);
     }
@@ -643,6 +710,7 @@ function ReconcileItemView({
           variant="secondary"
           size="icon"
           aria-label="Kembali ke antrean foto"
+          disabled={busy}
           className="size-11 shrink-0 rounded-full border border-border/80 bg-card dark:border-border/50"
           onClick={onBack}
         >
@@ -803,7 +871,7 @@ function ReconcileItemView({
                     min={selectedVariant.reserved}
                     max={maxStock}
                     value={physicalText}
-                    disabled={locked}
+                    disabled={locked || needsReview}
                     onChange={(value) => {
                       setPhysicalText(value);
                       setError(undefined);
@@ -812,7 +880,7 @@ function ReconcileItemView({
                   />
                 </div>
 
-                {!validPhysical && physicalText !== "" && (
+                {!validPhysical && (
                   <p role="alert" className="mt-2 text-xs text-destructive">
                     {parsedPhysical !== undefined && parsedPhysical < selectedVariant.reserved
                       ? `Jumlah fisik minimal sebesar Keep (${selectedVariant.reserved} pcs).`
@@ -825,6 +893,7 @@ function ReconcileItemView({
         )}
       </section>
 
+      {(baselineChanged || itemChanged) && !pending && <p role="alert" className="mt-3 text-sm text-keep">Stok, Keep, atau status foto berubah. Muat ulang dan periksa jumlah fisik lagi sebelum menyimpan.</p>}
       {error && (
         <p role="alert" className="mt-3 rounded-[14px] border border-destructive/40 bg-card px-4 py-3 text-sm text-destructive">
           {error}
@@ -841,7 +910,7 @@ function ReconcileItemView({
           >
             {busy ? "Memeriksa…" : "Coba lagi"}
           </Button>
-        ) : conflict ? (
+        ) : needsReview ? (
           <Button
             type="button"
             className="h-12 w-full rounded-full text-sm font-semibold"
@@ -860,13 +929,13 @@ function ReconcileItemView({
           >
             {busy
               ? "Menyimpan koreksi…"
-              : `Konfirmasi koreksi (${selectedVariant.stock} → ${parsedPhysical} pcs)`}
+              : `Konfirmasi koreksi (${baseline?.stock} → ${parsedPhysical} pcs)`}
           </Button>
         ) : selectedVariant ? (
           <Button
             type="button"
             className="h-12 w-full rounded-full text-sm font-semibold"
-            disabled={busy}
+            disabled={busy || !validPhysical}
             onClick={() => { void handleConfirmChecked(); }}
           >
             <Check aria-hidden="true" className="size-4" />

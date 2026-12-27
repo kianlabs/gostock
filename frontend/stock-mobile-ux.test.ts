@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { isLowOrOutReady, sortProductsAZ, summarizeModelStock } from "./src/lib/stock-ux.ts";
 import { getSavedScrollPosition, resetNavigationForTests, saveScrollPosition } from "./src/lib/navigation.ts";
-import { buildReconcileStockRequest, nextPendingItemId, summarizeReconcileProgress } from "./src/lib/reconcile-store.ts";
+import { buildReconcileStockRequest, nextPendingItemId, summarizeReconcileProgress, requireItemGuard, missingStockLines } from "./src/lib/reconcile-store.ts";
 import type { Product } from "./src/types/product.ts";
 
 function makeProduct(id: number, name: string, motifs: Product["motifs"]): Product {
@@ -130,4 +130,29 @@ test("pengaturan push hanya mencantumkan tiga jenis utama", () => {
     "Pesanan dibatalkan",
     "Pembayaran diterima / lunas",
   ]);
+});
+
+test("reconcile item guards protect pending evidence against another tab", () => {
+  const item = { id: "photo", fileName: "a.jpg", photoBlob: new Blob(), status: "pending" as const,
+    revision: 3, updatedAt: 0, pendingRequest: { productId: 1, variantId: 2, expectedPhysical: 5, expectedSize: "M", nextPhysical: 4,
+    body: "{}", key: "original" } };
+  assert.throws(() => requireItemGuard(item, { revision: 2 }), /tab lain/);
+  assert.throws(() => requireItemGuard(item, { revision: 3 }), /tab lain/);
+  assert.throws(() => requireItemGuard(item, { pendingKey: "other" }), /tab lain/);
+  assert.doesNotThrow(() => requireItemGuard(item, { pendingKey: "original" }));
+  assert.doesNotThrow(() => requireItemGuard({ ...item, pendingRequest: undefined }, { revision: 3 }));
+});
+
+test("model photo completeness only proposes unpaired motifs and preserves Keep on every size", () => {
+  const variant = (id: number, stock: number, reserved: number) => ({
+    id, size: "M", stock, reserved, available: stock-reserved, price: 85000, uses_default_price: true,
+  });
+  const product = makeProduct(9, "Model lengkap", [
+    { id: 1, name: "Matched", image_url: "", variants: [variant(1, 7, 0), { ...variant(2, 4, 0), size: "L" }] },
+    { id: 2, name: "Missing", image_url: "", variants: [variant(3, 5, 2)] },
+    { id: 3, name: "Zero", image_url: "", variants: [variant(4, 2, 2)] },
+  ]);
+  assert.deepEqual(missingStockLines(product, new Set()), []);
+  assert.deepEqual(missingStockLines(product, new Set([1])), [{ motifId: 2, motifName: "Missing", size: "M", ready: 3,
+    change: { variant_id: 3, quantity: 2, expected_physical: 5, expected_reserved: 2, expected_size: "M" } }]);
 });

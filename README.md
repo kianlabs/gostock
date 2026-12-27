@@ -331,3 +331,12 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o out/android/gostock ./cmd/go
 ## Lisensi
 
 Proyek pribadi untuk operasional toko. Tidak untuk didistribusikan.
+
+
+### Regression browser operasional
+
+Quality CI menjalankan `frontend/e2e/operational-integrity.mjs` pada database baru sintetis di loopback (PIN fixture, bukan PIN production). Harness menguji baseline koreksi stok setelah refetch, input kosong, lintas tab serta retry setelah commit/respons hilang, migrasi antrean IndexedDB lama, batch WhatsApp saat stok berubah, dan navigasi dengan user-agent iPhone. Native iPhone swipe, push, dan WhatsApp share sheet tetap perlu pengujian fisik.
+
+Cocokkan Stok menyimpan draft foto per item di IndexedDB versi 2; upgrade mempertahankan foto, status, dan pending key lokal. Tidak ada migrasi SQLite baru. Apabila frontend di-rollback ke versi sebelum upgrade, versi lama tidak bisa membuka store v2; pertahankan draft (jangan hapus data situs) dan kembali ke frontend baru untuk menyelesaikan recovery.
+
+Untuk daftar foto WA lengkap per model, selesaikan pencocokan semua foto, pilih satu model yang daftar fotonya memang lengkap, tinjau motif yang tidak muncul, lalu konfirmasi. Semua ukuran dari motif yang cocok tetap utuh. Pada motif tidak muncul, koreksi menurunkan fisik ke jumlah Keep saat preview (ready menjadi 0), bukan membatalkan pesanan. Guard fisik, ukuran dan Keep diperiksa atomik di server; bila salah satu berubah, seluruh koreksi ditolak. Sesi menyimpan pending key per model dan menandai model yang sudah berhasil, sehingga retry tidak mengurangi dua kali. Model lain tidak disentuh. Backend dan frontend versi ini perlu dirilis sebagai satu paket; schema SQLite tetap sama.
