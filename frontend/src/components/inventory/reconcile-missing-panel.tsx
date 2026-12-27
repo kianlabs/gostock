@@ -1,10 +1,13 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { apiRequest, generateRequestKey, isUncertainMutationError } from "@/api/inventory";
+import { apiRequest, generateRequestKey, isInventoryConflict, isUncertainMutationError } from "@/api/inventory";
+import { buildUndoStockRecord, executePendingUndo } from "@/api/inventory-undo";
+import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { InsetGroup } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
 import {
-  missingStockLines, reserveMissingStock, settleMissingStock,
+  missingStockLines, reserveMissingStock, settleMissingStock, settleMissingUndo,
   type MissingStockLine, type MissingStockRequest, type ReconcileSession,
 } from "@/lib/reconcile-store";
 import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
@@ -23,6 +26,7 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
   refresh: () => Promise<Product[]>;
   apply: (operation: Promise<ReconcileSession | undefined>) => Promise<ReconcileSession | undefined>;
 }) {
+  const queryClient = useQueryClient();
   const [productId, setProductId] = useState<number>();
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
@@ -30,6 +34,7 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
   const [error, setError] = useState<string>();
   const sending = useRef(false);
   const pending = session.missingPending;
+  const undo = session.missingUndo;
   const completed = new Set(session.completedModels ?? []);
   const matchedProducts = new Set(session.items.filter((item) => item.matchedMotifId).map((item) => item.matchedProductId));
   const models = products.filter((product) => matchedProducts.has(product.id) && !completed.has(product.id));
@@ -58,12 +63,14 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
       const { db_instance_id } = await fetchDbInstanceId();
       if (db_instance_id !== request.dbInstanceId) throw new Error("Database berubah. Periksa riwayat sebelum melanjutkan.");
     }
+    let receipts: StockResult["receipts"];
     try {
-      await apiRequest<StockResult>(`/api/products/${request.productId}/stock`, {
+      const result = await apiRequest<StockResult>(`/api/products/${request.productId}/stock`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": request.key },
         body: request.body,
       });
+      receipts = result.receipts;
     } catch (caught) {
       if (isUncertainMutationError(caught)) throw new Error("Koreksi model belum terkonfirmasi. Ulangi dengan tombol Coba lagi.", { cause: caught });
       if (retry) {
@@ -77,7 +84,12 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
         throw caught;
       }
     }
-    await apply(settleMissingStock(session.id, request.key, true));
+    // Tanpa bukti mutasi lengkap dari server, Undo tidak ditawarkan.
+    const undoable = receipts?.length === request.count ? {
+      productId: request.productId, productName: request.productName, readyRemoved: request.readyRemoved,
+      dbInstanceId: request.dbInstanceId, record: buildUndoStockRecord(request.productId, receipts),
+    } : undefined;
+    await apply(settleMissingStock(session.id, request.key, true, undoable));
     setPreview(undefined);
     setProductId(undefined);
     setMessage(`${request.productName}: ${request.readyRemoved} pcs ready dikoreksi menjadi habis. Keep tetap dipertahankan.`);
@@ -125,6 +137,35 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
     finally { sending.current = false; setBusy(false); }
   }
 
+  async function undoCorrection() {
+    if (sending.current || !undo || pending) return;
+    sending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const agreed = await confirmAction(
+        `${undo.readyRemoved} pcs ready ${undo.productName} dikembalikan seperti sebelum koreksi. Jika ada perubahan stok atau Keep sesudahnya, pembatalan ditolak seluruhnya.`,
+        { title: "Urungkan koreksi motif habis?", confirmLabel: "Ya, kembalikan stok", cancelLabel: "Batal" },
+      );
+      if (!agreed) return;
+      const { db_instance_id } = await fetchDbInstanceId();
+      if (db_instance_id !== undo.dbInstanceId) throw new Error("Database berubah. Periksa riwayat stok.");
+      setPreview(undefined);
+      setMessage(undefined);
+      try {
+        await executePendingUndo(queryClient, undo.record);
+      } catch (caught) {
+        if (isUncertainMutationError(caught)) throw new Error("Pembatalan belum terkonfirmasi. Ketuk Urungkan lagi untuk memeriksa permintaan yang sama.", { cause: caught });
+        if (isInventoryConflict(caught)) await apply(settleMissingUndo(session.id, undo.record.id, false));
+        throw caught;
+      }
+      await apply(settleMissingUndo(session.id, undo.record.id, true));
+      setMessage(`Koreksi ${undo.productName} dibatalkan. ${undo.readyRemoved} pcs ready dikembalikan.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Koreksi belum dapat dibatalkan.");
+    } finally { sending.current = false; setBusy(false); }
+  }
+
   return <InsetGroup className="mt-4 p-4">
     <h2 className="text-sm font-semibold">Cocokkan semua stok per model</h2>
     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -133,6 +174,8 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
     </p>
     {message && <p role="status" className="mt-2 text-sm text-ready">{message}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+    {undo && !pending && <Button type="button" variant="outline" className="mt-2 h-11 w-full" disabled={busy}
+      onClick={() => { void undoCorrection(); }}>Urungkan koreksi {undo.productName}</Button>}
     {pending ? <div className="mt-3 rounded-search border border-keep/40 p-3">
       <p className="text-sm font-semibold">Koreksi {pending.productName} belum terkonfirmasi</p>
       <p className="mt-1 text-xs text-muted-foreground">{pending.readyRemoved} pcs ready · {pending.count} ukuran</p>
@@ -158,10 +201,12 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
           <p className="mt-1 text-xs text-muted-foreground">
             {new Set(preview.lines.map((line) => line.motifId)).size} motif tidak muncul · {preview.lines.reduce((sum, line) => sum + line.ready, 0)} pcs ready
           </p>
-          <ul className="mt-2 max-h-60 divide-y divide-border overflow-y-auto" aria-label="Motif tidak muncul di WA">
-            {preview.lines.map((line) => <li key={line.change.variant_id} className="flex justify-between gap-2 py-2 text-xs">
-              <span>{line.motifName} · {line.size}</span>
-              <span className="text-right tabular-nums">{line.ready} ready → 0{line.change.expected_reserved > 0 ? ` · Keep ${line.change.expected_reserved} tetap` : ""}</span>
+          <ul className="mt-2 max-h-96 divide-y divide-border overflow-y-auto" aria-label="Motif tidak muncul di WA">
+            {preview.lines.map((line) => <li key={line.change.variant_id} className="flex items-center gap-3 py-2 text-sm">
+              <CatalogPhoto photo={line.photoUrl ? { src: line.photoUrl, alt: line.motifName } : undefined}
+                placeholder="Tanpa foto" className="size-16 shrink-0 rounded-photo" />
+              <span className="min-w-0 flex-1 wrap-anywhere">{line.motifName}<span className="block text-xs text-muted-foreground">Ukuran {line.size}</span></span>
+              <span className="shrink-0 text-right tabular-nums">{line.ready} ready → 0<span className="block text-xs text-keep">Keep {line.change.expected_reserved}{line.change.expected_reserved > 0 ? " tetap" : ""}</span></span>
             </li>)}
           </ul>
           <Button className="mt-3 h-12 w-full" disabled={busy} onClick={() => { void confirm(); }}>Konfirmasi motif habis</Button>

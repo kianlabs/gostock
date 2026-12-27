@@ -240,6 +240,191 @@ try {
   console.log("COMPLETE_MODEL PASS; 3 ready→0, Keep=2; matched + other model unchanged, replay safe");
   await multi.close();
 
+  // Audit P2-1/P2-4/P2-5/P3-2: evidence, thumbnails, safe undo, Back, partial import.
+  const remediation = await context();
+  const r = await pageOf(remediation);
+  await login(r);
+  const evidenceRes = await r.request.post("/api/products", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Bukti Foto", price: 85000, initial_motif: { name: "Cocok A", variants: [{ size: "M", stock: 5 }] } },
+  });
+  assert.equal(evidenceRes.status(), 201, await evidenceRes.text());
+  const evidence = await evidenceRes.json();
+  const moreMotifs = await r.request.post(`/api/products/${evidence.id}/motifs`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: [{ name: "Cocok B", variants: [{ size: "M", stock: 6 }] },
+      { name: "Hilang C", variants: [{ size: "M", stock: 7 }, { size: "L", stock: 2 }] }],
+  });
+  assert.equal(moreMotifs.status(), 201, await moreMotifs.text());
+  const stocks = async () => (await currentProduct(r, evidence.id)).motifs.flatMap((m) => m.variants.map((v) => v.stock));
+  assert.deepEqual(await stocks(), [5, 6, 7, 2]);
+  await r.goto("/#/stok");
+  await r.getByText("Bukti Foto", { exact: true }).waitFor();
+  await r.evaluate(() => { window.location.hash = "/stok?aksi=cocokkan"; });
+  await r.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
+  await r.locator("input[type=file]").setInputFiles([photos(1)[0],
+    { name: "rusak.jpg", mimeType: "image/jpeg", buffer: Buffer.from("bukan gambar") }, ...photos(3).slice(1)]);
+  const failedPhotos = r.getByRole("alert", { name: "Foto gagal diimpor" });
+  await failedPhotos.getByText("rusak.jpg").waitFor();
+  assert.equal(await r.getByRole("button", { name: /Buka foto/ }).count(), 3);
+  console.log("P3-2 PASS; corrupt photo skipped and named, 3 others kept");
+  // Keep on a motif that will not appear in the WA list.
+  const keepCustomer = await r.request.post("/api/customers", { data: { name: "Keep bukti foto" } });
+  const keepOrder = await r.request.post("/api/orders", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { customer_id: (await keepCustomer.json()).id, owner: "Kyan", channel: "btc", payment_status: "unpaid",
+      payment_method: "cash", confirmed_total: 85000,
+      items: [{ variant_id: (await currentProduct(r, evidence.id)).motifs[2].variants[0].id, quantity: 1, expected_size: "M" }] },
+  });
+  assert.equal(keepOrder.status(), 201, await keepOrder.text());
+
+  const matchCurrent = async (index) => {
+    await r.locator("#reconcile-model-select").selectOption(String(evidence.id));
+    await r.getByRole("list", { name: "Pilihan motif katalog" }).getByRole("button").nth(index).click();
+  };
+  const queueHeading = r.getByRole("heading", { name: "Cocokkan Stok" });
+  await r.getByRole("button", { name: /Buka foto 1/ }).click();
+  await matchCurrent(0);
+  await r.goBack();
+  await queueHeading.waitFor();
+  assert.match(r.url(), /aksi=cocokkan$/);
+  await r.getByRole("button", { name: /Buka foto 1/ }).click();
+  await matchCurrent(0);
+  await r.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await r.getByRole("heading", { name: /Foto #2/ }).waitFor();
+  await r.goBack(); // after auto-advance
+  await queueHeading.waitFor();
+  assert.match(r.url(), /aksi=cocokkan$/);
+  await r.getByRole("button", { name: /Buka foto 2/ }).click();
+  await r.getByRole("button", { name: "Kembali ke antrean", exact: true }).click();
+  await queueHeading.waitFor();
+  await r.goBack(); // UI close leaves no stray history entry
+  await r.getByRole("list", { name: "Daftar model" }).waitFor();
+  await r.evaluate(() => { window.location.hash = "/stok?aksi=cocokkan"; });
+  await queueHeading.waitFor();
+  console.log("P2-5 PASS; Back from photo detail returns to queue, then to Stok");
+
+  await r.getByRole("button", { name: /Buka foto 2/ }).click();
+  await matchCurrent(1);
+  await r.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await r.getByRole("heading", { name: /Foto #3/ }).waitFor();
+  await r.goBack();
+  await queueHeading.waitFor();
+  assert.equal(await r.getByRole("button", { name: /Hapus foto [12]$/ }).count(), 0, "matched evidence cannot be deleted");
+  await r.getByRole("button", { name: "Hapus foto 3" }).click();
+  await r.getByRole("button", { name: "Hapus", exact: true }).click();
+  await r.getByText(/2 \/ 2 selesai/).waitFor();
+  // Everything is matched, but the failed photo blocks the correction across reloads.
+  await r.reload();
+  await failedPhotos.getByText("rusak.jpg").waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0, "failed import must block missing-motif correction");
+  const broken = { name: "rusak.jpg", mimeType: "image/jpeg", buffer: Buffer.from("tetap rusak") };
+  await failedPhotos.getByLabel("Pilih ulang foto gagal").setInputFiles(broken); // guard: no target chosen
+  await failedPhotos.getByText("2 foto gagal diimpor").waitFor();
+  const reimport = async (file) => {
+    const chooser = r.waitForEvent("filechooser");
+    await failedPhotos.getByRole("button", { name: "Pilih ulang rusak.jpg" }).first().click();
+    await (await chooser).setFiles(file);
+  };
+  await reimport(photos(1)[0]);
+  await failedPhotos.getByText("1 foto gagal diimpor").waitFor();
+  await r.getByRole("button", { name: "Hapus foto 3" }).waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await r.getByRole("button", { name: "Hapus foto 3" }).click();
+  await r.getByRole("button", { name: "Hapus", exact: true }).click();
+  await r.getByText(/2 \/ 2 selesai/).waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Kembali", exact: true }).click(); // declining keeps the block
+  await failedPhotos.waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Ya, sudah lengkap" }).click();
+  await r.locator("#missing-model").waitFor();
+  await r.reload();
+  await r.locator("#missing-model").waitFor();
+  assert.equal(await failedPhotos.count(), 0);
+  // App killed mid-import: the photo that never finished is still known.
+  await r.evaluate(() => { window.createImageBitmap = () => new Promise(() => {}); });
+  await r.getByLabel("Pilih foto WhatsApp untuk dicocokkan").setInputFiles({ ...photos(1)[0], name: "terputus.png" });
+  await r.getByRole("button", { name: /Menyiapkan 1\/1/ }).waitFor();
+  await r.waitForFunction(() => !document.querySelector("#missing-model"));
+  await r.reload();
+  await failedPhotos.getByText("terputus.png").waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  if (process.env.SHOT) await r.screenshot({ path: process.env.SHOT });
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Ya, sudah lengkap" }).click();
+  await r.locator("#missing-model").waitFor();
+  console.log("FAILED_IMPORT PASS; block persists across reload until re-import or explicit confirmation");
+  // Real stock from the server; only the photo reference is synthetic.
+  await r.route("**/api/photos/*", route => route.fulfill({ contentType: "image/png", body: png }));
+  await r.route("**/api/products", async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const list = await response.json();
+    for (const model of list) for (const motif of model.motifs) motif.image_url = "/api/photos/" + String(motif.id).padStart(64, "0");
+    await route.fulfill({ response, json: list });
+  });
+  const missingList = r.getByRole("list", { name: "Motif tidak muncul di WA" });
+  const reviewModel = async () => {
+    await r.locator("#missing-model").selectOption(String(evidence.id));
+    await r.getByRole("button", { name: "Tinjau motif tidak muncul" }).click();
+    await missingList.waitFor();
+  };
+  const markMissing = async () => {
+    await r.getByRole("button", { name: "Konfirmasi motif habis" }).click();
+    await r.getByRole("button", { name: "Ya, tandai habis" }).click();
+    await r.getByRole("button", { name: "Urungkan koreksi Bukti Foto" }).waitFor();
+  };
+  const undoMissing = async () => {
+    await r.getByRole("button", { name: "Urungkan koreksi Bukti Foto" }).click();
+    await r.getByRole("button", { name: "Ya, kembalikan stok" }).click();
+  };
+  await reviewModel();
+  assert.equal(await missingList.locator("li").count(), 2);
+  assert.equal(await missingList.getByText(/Cocok/).count(), 0);
+  await missingList.getByRole("img", { name: "Hilang C" }).last().scrollIntoViewIfNeeded();
+  await r.waitForFunction(() => {
+    const images = [...document.querySelectorAll('ul[aria-label="Motif tidak muncul di WA"] img')];
+    return images.length === 2 && images.every((image) => image.naturalWidth > 0);
+  });
+  await missingList.getByText("Ukuran L").waitFor();
+  await missingList.getByText("Keep 0").waitFor();
+  await missingList.getByText("Keep 1 tetap").waitFor();
+  await markMissing();
+  assert.deepEqual(await stocks(), [5, 6, 1, 0], "one Keep piece stays");
+  console.log("P2-1 PASS; matched motifs untouched, evidence photos locked");
+  await r.reload(); // Undo survives a reload
+  let undoKey;
+  await r.route("**/stock/undo", async route => {
+    undoKey = route.request().headers()["idempotency-key"];
+    await route.fetch();
+    await route.abort("failed");
+  });
+  await undoMissing();
+  await r.getByRole("alert").filter({ hasText: /Pembatalan belum terkonfirmasi/ }).waitFor();
+  await r.unroute("**/stock/undo");
+  const undoRetry = r.waitForRequest(q => q.url().endsWith("/stock/undo"));
+  await undoMissing();
+  assert.equal((await undoRetry).headers()["idempotency-key"], undoKey);
+  await r.getByText(/8 pcs ready dikembalikan/).waitFor();
+  assert.deepEqual(await stocks(), [5, 6, 7, 2]);
+  await reviewModel(); // undone model can be reviewed again
+  await markMissing();
+  const later = (await currentProduct(r, evidence.id)).motifs[2].variants[1];
+  const laterStock = await r.request.post(`/api/products/${evidence.id}/stock`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { reason: "barang_masuk", changes: [{ variant_id: later.id, quantity: 4 }] },
+  });
+  assert.equal(laterStock.status(), 200, await laterStock.text());
+  await undoMissing();
+  await r.getByRole("alert").filter({ hasText: /berubah/ }).first().waitFor();
+  await r.getByRole("button", { name: "Urungkan koreksi Bukti Foto" }).waitFor({ state: "detached" });
+  assert.deepEqual(await stocks(), [5, 6, 1, 4], "rejected undo must not restore any size");
+  console.log("P2-4 PASS; undo replay-safe, all-or-nothing, rejected after later stock change");
+  await remediation.close();
+
   // GS-03: stock change in an already opened batch must not shift next payload.
   const whatsapp = await context();
   const w = await pageOf(whatsapp);
@@ -271,6 +456,62 @@ try {
   assert.equal(sent[1].length, 3);
   assert.equal(sent[1].filter(name => sent[0].includes(name)).length, 0);
   console.log("GS-03 PASS; 10+3 photos, zero duplicates");
+
+  // Audit P2-6/P3-4: progress survives route change, reload and a killed share sheet.
+  await w.getByText(/0 kamu tandai terkirim · 13 baru dibuka/).waitFor();
+  await w.getByRole("button", { name: "Mulai baru" }).click();
+  await w.getByRole("alertdialog").or(w.getByRole("dialog")).getByRole("button", { name: "Mulai baru" }).click();
+  await w.getByRole("button", { name: "Pilih Semua Ready (12)" }).click();
+  await w.getByRole("button", { name: /Siapkan Batch 1\/2/ }).click();
+  await w.getByRole("button", { name: /Bagikan Batch 1\/2/ }).click();
+  await w.getByText("10/12 foto dibuka di share sheet / ditandai manual").waitFor();
+  await w.getByRole("textbox", { name: /Teks penutup/ }).fill("Teks buatan Mama");
+  await w.evaluate(() => { window.location.hash = "/beranda"; });
+  await w.getByRole("textbox", { name: /Teks penutup/ }).waitFor({ state: "detached" });
+  await w.evaluate(() => { window.location.hash = "/bagikan"; });
+  await w.getByText("10/12 foto dibuka di share sheet / ditandai manual").waitFor();
+  await w.reload();
+  await w.getByText("10/12 foto dibuka di share sheet / ditandai manual").waitFor();
+  assert.equal(await w.getByRole("textbox", { name: /Teks penutup/ }).inputValue(), "Teks buatan Mama");
+
+  // Repeating an opened batch needs an explicit confirmation.
+  const picker = w.getByRole("group", { name: "Pilih batch aktif" });
+  await picker.getByRole("button").first().click();
+  await w.getByRole("button", { name: /Siapkan ulang Batch 1\/2/ }).click();
+  await w.getByText("Ulangi batch ini?").waitFor();
+  await w.getByText("Kembali", { exact: true }).click();
+  await w.getByText("Ulangi batch ini?").waitFor({ state: "detached" });
+  assert.equal(await w.getByRole("button", { name: /^Ulangi Batch/ }).count(), 0);
+
+  // Opened is not sent until the user says so.
+  await w.getByRole("button", { name: "Tandai Batch 1 sudah terkirim" }).click();
+  await w.getByRole("button", { name: "Sudah terkirim", exact: true }).click();
+  await w.getByText(/10 kamu tandai terkirim · 0 baru dibuka/).waitFor();
+
+  // iOS may kill the page while WhatsApp is in front: the promise never settles.
+  await w.close();
+  const k = await pageOf(whatsapp);
+  await k.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: () => new Promise(() => {}) });
+    Object.defineProperty(navigator, "canShare", { value: () => true });
+  });
+  await k.route("**/api/products", q => q.fulfill({ json: catalog() }));
+  await k.route("**/api/photos/*", q => q.fulfill({ contentType: "image/png", body: png }));
+  await k.goto("/#/bagikan");
+  await k.getByRole("button", { name: /Siapkan Batch 2\/2/ }).click();
+  await k.getByRole("button", { name: /Bagikan Batch 2\/2/ }).click();
+  await k.getByText("Membuka bagikan…").waitFor();
+  await k.reload();
+  await k.getByText("Pembagian 2 foto terakhir belum pasti").waitFor();
+  assert.equal(await k.getByRole("button", { name: /Siapkan Batch 2\/2/ }).isEnabled(), false);
+  await k.getByRole("button", { name: "Belum terkirim, siapkan lagi" }).click();
+  assert.equal(await k.getByRole("button", { name: /Siapkan Batch 2\/2/ }).isEnabled(), true);
+
+  // Deselecting opened photos keeps their model in the closing text.
+  await k.getByRole("button", { name: "Batalkan semua motif Audit WA" }).click();
+  await k.getByText("Teks penutup foto yang sudah dibuka").waitFor();
+  assert.equal(await k.getByRole("textbox").last().inputValue(), "Teks buatan Mama");
+  console.log("P2-6 and P3-4 PASS; progress, caption and uncertain share survive reload");
   await whatsapp.close();
 
   // iOS UA, actual browser history event. Not a physical iPhone gesture test.
