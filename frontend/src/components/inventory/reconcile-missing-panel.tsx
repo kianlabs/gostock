@@ -10,7 +10,7 @@ import {
   missingStockLines, reserveMissingStock, settleMissingStock, settleMissingUndo,
   type MissingStockLine, type MissingStockRequest, type ReconcileSession,
 } from "@/lib/reconcile-store";
-import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
+import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, retireForeignRequest, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
 import type { Product } from "@/types/product";
 import { maxStockChanges, type StockResult } from "./stock-api";
 
@@ -61,7 +61,18 @@ export function ReconcileMissingPanel({ session, products, refresh, apply }: {
   async function execute(request: MissingStockRequest, retry: boolean) {
     if (retry) {
       const { db_instance_id } = await fetchDbInstanceId();
-      if (db_instance_id !== request.dbInstanceId) throw new Error("Database berubah. Periksa riwayat sebelum melanjutkan.");
+      if (!db_instance_id) throw new Error("Identitas database tidak tersedia.");
+      if (db_instance_id !== request.dbInstanceId) {
+        const agreed = await confirmAction(
+          "Database sudah diganti, jadi koreksi ini tidak dapat dilanjutkan. Lepas koreksi lama lalu tinjau ulang model dengan stok sekarang?",
+          { title: "Lepas koreksi lama?", confirmLabel: "Lepas & tinjau ulang", cancelLabel: "Kembali" },
+        );
+        if (!agreed) return;
+        await retireForeignRequest(`stock:${request.productId}`, request.key, db_instance_id);
+        await apply(settleMissingStock(session.id, request.key, false));
+        await refresh();
+        throw new Error("Koreksi lama dilepas. Tinjau ulang model sebelum menandai habis.");
+      }
     }
     let receipts: StockResult["receipts"];
     try {

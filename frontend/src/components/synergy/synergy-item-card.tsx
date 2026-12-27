@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { dailyReportKey } from "@/api/daily-report";
 import { dashboardKey } from "@/api/dashboard";
+import { isInventoryConflict } from "@/api/inventory";
 import { ordersKey } from "@/api/orders";
 import {
   fulfillmentLabels, physicalLabels, settlementLabels, synergyItemAction, synergyKey,
@@ -31,9 +33,11 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   onDirtyChange?: UncertainLockReporter;
   hideCustomerLink?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const [panel, setPanel] = useState<"price" | "cancel" | "return">();
   const [price, setPrice] = useState(item.share_price ? String(item.share_price) : "");
   const [deduction, setDeduction] = useState(item.deduction_per_pcs === undefined ? "" : String(item.deduction_per_pcs));
+  const [expected, setExpected] = useState<SynergyItemAction["expected"]>();
   const [reason, setReason] = useState("");
   const [returnMethod, setReturnMethod] = useState<"cash" | "credit">("credit");
   const [refundRows, setRefundRows] = useState<PaymentEntryDraft[]>(() => [
@@ -49,7 +53,11 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
 
   const mutation = useUncertainMutation({
     mutationFn: ({ payload, key }: { payload: SynergyItemAction; key: string }) =>
-      synergyItemAction(item.id, payload, key),
+      synergyItemAction(item.id, payload, key).catch((error: unknown) => {
+        // Kartu ini juga tampil di detail pesanan; muat nilai terbaru di keduanya.
+        if (isInventoryConflict(error)) for (const queryKey of [synergyKey, ordersKey]) void queryClient.invalidateQueries({ queryKey });
+        throw error;
+      }),
     persist: () => ({
       scope: `synergy:item:${item.id}`,
       kindLabel: "Tindakan barang Sinergi",
@@ -70,6 +78,15 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   useReportUncertainLock(`item-${item.id}`, panel !== undefined && !mutation.locked, onDirtyChange);
   const busy = mutation.locked || !!disabled;
   const act = (action: SynergyItemAction) => mutation.send(action);
+  // Isian selalu dimulai dari nilai terbaru, dan nilai itulah yang dikirim
+  // sebagai pembanding walau daftar dimuat ulang selama panel terbuka.
+  function togglePrice() {
+    if (panel === "price") { setPanel(undefined); return; }
+    setPrice(item.share_price ? String(item.share_price) : "");
+    setDeduction(item.deduction_per_pcs === undefined ? "" : String(item.deduction_per_pcs));
+    setExpected({ share_price: item.share_price, deduction_per_pcs: item.deduction_per_pcs });
+    setPanel("price");
+  }
   const editable = item.settlement_status === "unsettled"
     && item.fulfillment_status !== "cancelled" && item.fulfillment_status !== "returned";
   // Gunakan perhitungan otoritatif backend (kelebihan bayar aktual setelah
@@ -150,7 +167,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
       )}
       {editable && (
         <Button type="button" variant="secondary" className="h-11 rounded-full px-4" disabled={busy}
-          onClick={() => setPanel(panel === "price" ? undefined : "price")}>Harga & potongan</Button>
+          onClick={togglePrice}>Harga & potongan</Button>
       )}
       {(item.fulfillment_status === "keep" || item.fulfillment_status === "reserved" || item.fulfillment_status === "picked_up") && (
         <Button type="button" variant="ghost" className="h-11 rounded-full px-4 text-destructive" disabled={busy}
@@ -180,12 +197,12 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
       </p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" className="h-11 rounded-full px-4" disabled={busy || parseRupiahAmount(price) === undefined}
-          onClick={() => act({ action: "set_price", share_price: parseRupiahAmount(price) })}>Simpan harga</Button>
+          onClick={() => act({ action: "set_price", share_price: parseRupiahAmount(price), expected })}>Simpan harga</Button>
         <Button type="button" variant="secondary" className="h-11 rounded-full px-4"
           disabled={busy || (deduction.trim() !== "" && deduction.trim() !== "0" && parseRupiahAmount(deduction) === undefined)}
           onClick={() => deduction.trim() === ""
-            ? act({ action: "set_deduction", clear_deduction: true })
-            : act({ action: "set_deduction", deduction_per_pcs: deduction.trim() === "0" ? 0 : parseRupiahAmount(deduction) })}>
+            ? act({ action: "set_deduction", clear_deduction: true, expected })
+            : act({ action: "set_deduction", deduction_per_pcs: deduction.trim() === "0" ? 0 : parseRupiahAmount(deduction), expected })}>
           Simpan potongan
         </Button>
       </div>
