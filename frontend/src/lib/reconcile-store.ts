@@ -75,6 +75,12 @@ export interface MissingStockUndo {
   dbInstanceId: string;
   record: PendingUndoRecord;
 }
+// Foto yang dipilih tetapi belum masuk antrean. Selama masih ada, daftar WA
+// belum terbukti lengkap sehingga koreksi motif habis diblokir.
+export interface FailedPhoto {
+  id: string;
+  fileName: string;
+}
 export interface ReconcileSession {
   id: string;
   revision: number;
@@ -84,6 +90,7 @@ export interface ReconcileSession {
   missingPending?: MissingStockRequest;
   completedModels?: number[];
   missingUndo?: MissingStockUndo;
+  failedPhotos?: FailedPhoto[];
 }
 
 export interface ReconcileProgress {
@@ -219,9 +226,9 @@ export async function createReconcileThumbnail(file: File): Promise<Blob> {
 export async function createReconcileItems(
   files: readonly File[],
   onProgress?: (current: number, total: number) => void,
-): Promise<{ items: ReconcileItem[]; failed: string[] }> {
+): Promise<{ items: ReconcileItem[]; failed: FailedPhoto[] }> {
   const items: ReconcileItem[] = [];
-  const failed: string[] = [];
+  const failed: FailedPhoto[] = [];
   const now = Date.now();
   for (let i = 0; i < files.length; i += 1) {
     onProgress?.(i + 1, files.length);
@@ -230,7 +237,7 @@ export async function createReconcileItems(
     try {
       photoBlob = await createReconcileThumbnail(file);
     } catch {
-      failed.push(file.name || `Foto ${i + 1}`);
+      failed.push({ id: makeItemId(), fileName: file.name || `Foto ${i + 1}` });
       continue;
     }
     items.push({
@@ -419,14 +426,48 @@ export function requireItemGuard(item: ReconcileItem, guard: ReconcileItemGuard)
 
 export function loadReconcileSession() { return sessionTransaction(); }
 
-export async function appendReconcileItems(sessionId: string | undefined, added: ReconcileItem[]) {
+// Dicatat sebelum foto diproses: bila aplikasi tertutup di tengah impor, foto
+// yang belum masuk tetap diketahui setelah dibuka lagi.
+export function beginPhotoImport(sessionId: string | undefined, photos: FailedPhoto[]) {
+  return sessionTransaction((current) => {
+    if (sessionId) current = requireSession(current, sessionId);
+    if (current) {
+      requireNoMissingPending(current);
+      return { ...changedSession(current, current.items), failedPhotos: [...(current.failedPhotos ?? []), ...photos] };
+    }
+    const now = Date.now();
+    return { id: makeItemId(), revision: 0, createdAt: now, updatedAt: now, items: [], failedPhotos: photos };
+  });
+}
+
+export const newFailedPhoto = (file: File, index: number): FailedPhoto =>
+  ({ id: makeItemId(), fileName: file.name || `Foto ${index + 1}` });
+
+// Pernyataan eksplisit pengguna bahwa daftar tetap lengkap tanpa foto gagal.
+// Hanya foto yang ditampilkan saat konfirmasi yang dilepas.
+export function confirmPhotosComplete(sessionId: string, photoIds: readonly string[]) {
+  return sessionTransaction((current) => {
+    const session = requireSession(current, sessionId);
+    requireNoMissingPending(session);
+    const failedPhotos = (session.failedPhotos ?? []).filter(({ id }) => !photoIds.includes(id));
+    if (!session.items.length && !failedPhotos.length) return undefined;
+    return { ...changedSession(session, session.items), failedPhotos };
+  });
+}
+
+// attempted: catatan impor yang diselesaikan oleh proses ini; failed kembali dicatat.
+export async function appendReconcileItems(
+  sessionId: string | undefined, added: ReconcileItem[],
+  attempted: readonly string[] = [], failed: readonly FailedPhoto[] = [],
+) {
   const newPhotos = new Map<string, StoredPhoto>();
   for (const item of added) newPhotos.set(item.id, { photoBytes: await item.photoBlob.arrayBuffer(), photoMime: item.photoBlob.type });
   return sessionTransaction((current) => {
     if (sessionId) current = requireSession(current, sessionId);
-    if (current) { requireNoMissingPending(current); return changedSession(current, [...current.items, ...added]); }
+    const failedPhotos = [...(current?.failedPhotos ?? []).filter(({ id }) => !attempted.includes(id)), ...failed];
+    if (current) { requireNoMissingPending(current); return { ...changedSession(current, [...current.items, ...added]), failedPhotos }; }
     const now = Date.now();
-    return { id: makeItemId(), revision: 0, createdAt: now, updatedAt: now, items: added };
+    return { id: makeItemId(), revision: 0, createdAt: now, updatedAt: now, items: added, failedPhotos };
   }, newPhotos);
 }
 
@@ -454,7 +495,7 @@ export function removeReconcileItem(sessionId: string, itemId: string, revision:
     requireItemGuard(item, { revision });
     if (isMatchEvidence(item)) throw new Error("Foto ini bukti motif yang sudah dicocokkan dan disimpan sampai sesi selesai.");
     const remaining = session.items.filter(({ id }) => id !== itemId);
-    return remaining.length ? changedSession(session, remaining) : undefined;
+    return remaining.length || session.failedPhotos?.length ? changedSession(session, remaining) : undefined;
   });
 }
 
@@ -472,6 +513,7 @@ export function reserveMissingStock(sessionId: string, revision: number, request
   return sessionTransaction((current) => {
     const session = requireSession(current, sessionId);
     requireNoMissingPending(session);
+    if (session.failedPhotos?.length) throw new Error("Masih ada foto yang gagal diimpor. Impor ulang atau konfirmasi daftar foto lengkap dulu.");
     if (session.revision !== revision || session.items.some((item) => item.status === "pending" || item.pendingRequest) ||
         !session.items.some((item) => item.matchedProductId === request.productId && item.matchedMotifId) ||
         session.completedModels?.includes(request.productId)) {

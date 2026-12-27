@@ -15,11 +15,14 @@ import { sortProductsAZ } from "@/lib/catalog-view-data";
 import { confirmAction } from "@/lib/confirm";
 import {
   appendReconcileItems,
+  beginPhotoImport,
   buildReconcileStockRequest,
   clearReconcileSession,
+  confirmPhotosComplete,
   createReconcileItems,
   isMatchEvidence,
   loadReconcileSession,
+  newFailedPhoto,
   nextPendingItemId,
   removeReconcileItem,
   subscribeReconcileSession,
@@ -59,6 +62,8 @@ function useBlobUrl(blob: Blob | undefined): string | undefined {
 export function StockReconcileScreen({ products, backLink, onFinished }: StockReconcileScreenProps) {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const retryInputRef = useRef<HTMLInputElement>(null);
+  const retryPhotoId = useRef<string>(undefined);
   const sortedProducts = useMemo(() => sortProductsAZ(products), [products]);
 
   const [session, setSession] = useState<ReconcileSession>();
@@ -121,10 +126,11 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     }
   }
 
-  async function handleFilesSelected(fileList: FileList | null) {
+  async function handleFilesSelected(fileList: FileList | null, retryId?: string) {
     if (!fileList || fileList.length === 0 || session?.missingPending) return;
     const files = Array.from(fileList).filter((file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name));
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (retryInputRef.current) retryInputRef.current.value = "";
     if (!files.length) {
       setStorageError("Pilih berkas foto (JPG, PNG, WebP, atau HEIC).");
       return;
@@ -132,16 +138,30 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     setStorageError(undefined);
     setImporting({ current: 0, total: files.length });
     try {
-      const { items: added, failed } = await createReconcileItems(files, (current, total) => setImporting({ current, total }));
-      if (added.length) await applySavedSession(appendReconcileItems(session?.id, added));
-      if (failed.length) {
-        const names = failed.slice(0, 3).join(", ") + (failed.length > 3 ? `, dan ${failed.length - 3} lainnya` : "");
-        setStorageError(`${added.length} foto ditambahkan, ${failed.length} tidak dapat dibaca: ${names}. Simpan ulang sebagai JPG atau PNG (maks 20 MB), lalu tambahkan lagi.`);
-      }
+      const selected = retryId ? [] : files.map(newFailedPhoto);
+      const current = retryId ? session : await applySavedSession(beginPhotoImport(session?.id, selected));
+      const attempted = retryId ? [retryId] : selected.map((photo) => photo.id);
+      const { items: added, failed } = await createReconcileItems(files, (done, total) => setImporting({ current: done, total }));
+      await applySavedSession(appendReconcileItems(current?.id, added, attempted, failed));
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Gagal menyiapkan foto antrean.");
     } finally {
       setImporting(undefined);
+    }
+  }
+
+  async function confirmComplete() {
+    if (!session?.failedPhotos?.length) return;
+    const photos = session.failedPhotos;
+    const ok = await confirmAction(
+      `${photos.length} foto gagal tidak akan dicocokkan. Lanjutkan hanya jika semua motif di foto itu sudah ada di foto lain; motif yang tidak muncul dapat ditandai habis.`,
+      { title: "Daftar foto sudah lengkap?", confirmLabel: "Ya, sudah lengkap", cancelLabel: "Kembali" },
+    );
+    if (!ok) return;
+    try {
+      await applySavedSession(confirmPhotosComplete(session.id, photos.map((photo) => photo.id)));
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Konfirmasi belum tersimpan.");
     }
   }
 
@@ -215,6 +235,35 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     />
   );
 
+  const failedPhotos = importing ? [] : session?.failedPhotos ?? [];
+  const failedPanel = failedPhotos.length > 0 && (
+    <section role="alert" aria-label="Foto gagal diimpor" className="mt-3 rounded-[14px] border border-destructive/40 bg-card p-4 text-sm">
+      <input
+        ref={retryInputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        aria-label="Pilih ulang foto gagal"
+        onChange={(event) => { void handleFilesSelected(event.currentTarget.files, retryPhotoId.current); }}
+      />
+      <h2 className="font-semibold text-destructive">{failedPhotos.length} foto gagal diimpor</h2>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+        Motif habis belum dapat dikoreksi. Simpan ulang foto sebagai JPG atau PNG (maks 20 MB), lalu pilih ulang.
+      </p>
+      <ul className="mt-2 grid max-h-60 gap-1 overflow-y-auto">
+        {failedPhotos.map((photo) => (
+          <li key={photo.id} className="flex items-center justify-between gap-3">
+            <span className="min-w-0 truncate">{photo.fileName}</span>
+            <Button type="button" variant="outline" className="h-11 shrink-0 rounded-full text-xs"
+              aria-label={`Pilih ulang ${photo.fileName}`} disabled={Boolean(session?.missingPending)}
+              onClick={() => { retryPhotoId.current = photo.id; retryInputRef.current?.click(); }}>Pilih ulang</Button>
+          </li>
+        ))}
+      </ul>
+      <Button type="button" variant="secondary" className="mt-3 h-11 w-full rounded-full text-xs"
+        disabled={Boolean(session?.missingPending)} onClick={() => { void confirmComplete(); }}>Daftar foto sudah lengkap tanpa foto ini</Button>
+    </section>
+  );
   const items = session?.items ?? [];
   const progress = summarizeReconcileProgress(items);
   const activeItem = activeItemId ? items.find((item) => item.id === activeItemId) : undefined;
@@ -276,6 +325,8 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
           {storageError}
         </p>
       )}
+
+      {failedPanel}
 
       {loadingSession ? (
         <div className="mt-4"><CatalogState status={{ kind: "loading" }} /></div>
@@ -372,7 +423,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
             </Button>
           </div>
 
-          {session && (progress.pending === 0 || session.missingPending) && (
+          {session && ((progress.pending === 0 && !session.failedPhotos?.length) || session.missingPending) && (
             <ReconcileMissingPanel session={session} products={sortedProducts} refresh={refreshCatalog} apply={applySavedSession} />
           )}
           {visibleItems.length === 0 ? (
