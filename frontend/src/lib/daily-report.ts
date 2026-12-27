@@ -29,6 +29,13 @@ export function formatWibDateTime(unixSeconds: number): string {
   return `${get("day")} ${get("month")} ${get("hour")}.${get("minute")}`;
 }
 
+// "2026-12-27" -> "Minggu, 27 Desember 2026".
+export function formatWibDate(date: string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric",
+  }).format(new Date(`${date}T12:00:00+07:00`));
+}
+
 export function formatWibWindow(startSec: number, endSec: number): string {
   return `${formatWibDateTime(startSec)} – sebelum ${formatWibDateTime(endSec)} WIB`;
 }

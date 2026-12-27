@@ -715,6 +715,35 @@ try {
   await q.getByRole("button", { name: /Catat pembayaran Rp\s?3\.000/ }).waitFor();
   assert.equal((await storePreview()).total_due, dueBefore - 70000, "correction still holds settlement");
   console.log("P2-2 PASS; compensation keeps bill and settlement, correction reopens only its amount");
+  // Closed shop day: merged into the next report, reversible until locked.
+  const wibDay = (offset) => new Date(Date.now() + 7 * 3600e3 + offset * 86400e3).toISOString().slice(0, 10);
+  const reportOf = async (date) => (await q.request.get("/api/daily-report?date=" + date)).json();
+  const soldToday = await reportOf(wibDay(0));
+  assert.ok(soldToday.cash.total_in > 0);
+  await q.goto("/#/rekap");
+  await q.getByRole("button", { name: "Toko libur, gabung ke rekap berikutnya" }).click();
+  await q.getByRole("button", { name: "Batal", exact: true }).click(); // declining changes nothing
+  assert.equal((await reportOf(wibDay(0))).closed_day, undefined);
+  await q.getByRole("button", { name: "Toko libur, gabung ke rekap berikutnya" }).click();
+  await q.getByRole("button", { name: "Ya, toko libur" }).click();
+  await q.getByRole("button", { name: "Batalkan libur" }).waitFor();
+  assert.equal(await q.getByRole("button", { name: "Kunci Rekap" }).isEnabled(), false);
+  await q.reload();
+  await q.getByRole("button", { name: "Batalkan libur" }).waitFor();
+  if (process.env.SHOT_CLOSED) await q.screenshot({ path: process.env.SHOT_CLOSED });
+  await q.getByRole("button", { name: "Tanggal berikutnya" }).click();
+  await q.getByText(/^Termasuk hari libur: /).waitFor();
+  assert.equal(await q.getByRole("button", { name: /Toko libur, gabung/ }).count(), 0, "future days cannot be closed");
+  const mergedReport = await reportOf(wibDay(1));
+  assert.deepEqual(mergedReport.merged_dates, [wibDay(0)]);
+  assert.equal(mergedReport.cash.total_in, soldToday.cash.total_in);
+  assert.match(mergedReport.message_text, /Termasuk hari libur/);
+  await q.getByRole("button", { name: "Tanggal sebelumnya" }).click();
+  await q.getByRole("button", { name: "Batalkan libur" }).click();
+  await q.getByRole("button", { name: "Ya, batalkan libur" }).click();
+  await q.getByRole("button", { name: "Toko libur, gabung ke rekap berikutnya" }).waitFor();
+  assert.equal((await reportOf(wibDay(1))).merged_dates, undefined);
+  console.log("CLOSED_DAY PASS; merged into next report, survives reload, reversible");
   await settlement.close();
   assert.deepEqual(errors, [], "Unexpected page errors");
   console.log("OPERATIONAL_INTEGRITY_E2E_PASS");

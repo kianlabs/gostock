@@ -21,6 +21,11 @@ type reconcileInput struct {
 	Confirm bool   `json:"confirm"`
 }
 
+type closedDayInput struct {
+	Date   string `json:"date"`
+	Closed bool   `json:"closed"`
+}
+
 type phoneInput struct {
 	Phone string `json:"phone"`
 }
@@ -46,6 +51,15 @@ func Register(router *gin.Engine, db *sql.DB) {
 			return
 		}
 		result, err := LockWithCutoff(c.Request.Context(), db, input.Date, input.Cutoff, input.IncludeCash)
+		httpapi.Respond(c, http.StatusOK, result, err)
+	})
+	group.PUT("/closed-day", func(c *gin.Context) {
+		var input closedDayInput
+		if err := httpapi.ReadJSON(c, &input); err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+		result, err := SetClosedDay(c.Request.Context(), db, input.Date, input.Closed)
 		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 	group.POST("/reconcile", func(c *gin.Context) {

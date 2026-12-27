@@ -39,8 +39,14 @@ var outLabels = map[string]string{
 
 // LoadCash menghitung kas tanggal kalender WIB day.
 func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, error) {
-	from := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, WIB).Unix()
-	to := from + 24*3600
+	return loadCashRange(ctx, q, day, day)
+}
+
+// loadCashRange mencakup tanggal kalender first sampai day. first lebih awal
+// dari day hanya bila ada hari libur yang digabung ke rekap day.
+func loadCashRange(ctx context.Context, q reportlog.DBTX, first, day time.Time) (*Cash, error) {
+	from := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, WIB).Unix()
+	to := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, WIB).Unix() + 24*3600
 	rows, err := q.QueryContext(ctx, `SELECT f.id,f.direction,f.category,f.amount,f.account_id,
 		COALESCE(pa.label,f.account_label),f.account_label,COALESCE(pa.kind,'unknown'),f.note,f.occurred_at
 		FROM finance_entries f LEFT JOIN payment_accounts pa ON pa.id=f.account_id

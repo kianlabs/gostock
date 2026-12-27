@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Copy,
+  AlertTriangle, CalendarOff, Check, ChevronDown, ChevronLeft, ChevronRight, Copy,
   ExternalLink, Lock, Phone, RefreshCw, Send, ShieldAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAILY_REPORT_CUTOFF_OPTIONS, dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
-  reconcileDailyReport, saveWhatsAppPhone, whatsappSettingsKey,
+  reconcileDailyReport, saveWhatsAppPhone, setDailyReportClosedDay, whatsappSettingsKey,
   type DailyReportCash, type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
 } from "@/api/daily-report";
 import { CatalogState } from "@/components/catalog/catalog-ui";
@@ -18,14 +18,15 @@ import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
 import {
   buildWhatsAppClickToChat, copyReportText, formatPhoneDisplay, formatSignedRupiah,
-  formatThousandsExact, formatWibDateTime, formatWibWindow, normalizeIndonesianMobile,
+  formatThousandsExact, formatWibDate, formatWibDateTime, formatWibWindow, normalizeIndonesianMobile,
   shiftWibDate,
 } from "@/lib/daily-report";
 import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
-function statusMeta(status: DailyReportDraft["status"]) {
+function statusMeta({ status, closed_day }: DailyReportDraft) {
+  if (closed_day) return { tone: "muted" as const, label: "Libur" };
   if (status === "locked") return { tone: "ready" as const, label: "Terkunci" };
   if (status === "incomplete") return { tone: "keep" as const, label: "Belum Lengkap" };
   return { tone: "muted" as const, label: "Draft" };
@@ -243,6 +244,20 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
     },
   });
 
+  const closedDayMutation = useMutation({
+    mutationFn: (input: { date: string; closed: boolean }) => setDailyReportClosedDay(input.date, input.closed),
+    onSuccess: (_draft, input) => {
+      setActionError(undefined);
+      emitToast(input.closed
+        ? { title: "Ditandai toko libur", detail: "Barang dan kas masuk ke rekap hari buka berikutnya." }
+        : { title: "Libur dibatalkan", detail: "Tanggal ini dikunci sendiri seperti biasa." });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err : new Error("Status libur gagal disimpan."));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: dailyReportKey }),
+  });
+
   const phoneMutation = useMutation({
     mutationFn: (raw: string) => saveWhatsAppPhone(raw),
     onSuccess: (saved) => {
@@ -338,6 +353,21 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
     lockMutation.mutate();
   }
 
+  async function handleClosedDay(closed: boolean) {
+    if (!data || closedDayMutation.isPending || lockMutation.isPending) return;
+    const target = data.date;
+    const label = formatWibDate(target);
+    const ok = await confirmAction(
+      closed
+        ? `${label} tidak dikunci sendiri. Barang dan kasnya masuk ke rekap hari buka berikutnya. Tanggal di Buku Kas tidak berubah.`
+        : `${label} kembali punya rekap sendiri dan perlu dikunci terpisah.`,
+      closed
+        ? { title: "Tandai toko libur?", confirmLabel: "Ya, toko libur", cancelLabel: "Batal" }
+        : { title: "Batalkan libur?", confirmLabel: "Ya, batalkan libur", cancelLabel: "Kembali" },
+    );
+    if (ok) closedDayMutation.mutate({ date: target, closed });
+  }
+
   async function handleCopy() {
     if (!data || !isLocked) return;
     setActionError(undefined);
@@ -400,7 +430,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
     reconcileMutation.mutate({ orderId, note });
   }
 
-  const badge = data ? statusMeta(data.status) : undefined;
+  const badge = data ? statusMeta(data) : undefined;
   const effectiveIncludeCash = isLocked ? data.include_cash : includeCash;
   const effectiveCutoff: DailyReportCutoff = isLocked ? data.cutoff : cutoff;
 
@@ -477,6 +507,30 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             </button>
           )}
         </div>
+        {data && !isLocked && data.date === date && (data.closed_day || data.can_change_closed) && (
+          <div className="mt-3 rounded-search bg-secondary/60 p-3">
+            {data.closed_day && (
+              <p role="status" className="mb-2 text-sm text-foreground">
+                <span className="font-semibold">Toko libur.</span> Barang dan kas tanggal ini masuk ke rekap hari buka berikutnya.
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-11 w-full rounded-full bg-card text-sm font-semibold"
+              disabled={!data.can_change_closed || closedDayMutation.isPending || lockMutation.isPending}
+              onClick={() => { void handleClosedDay(!data.closed_day); }}
+            >
+              <CalendarOff aria-hidden="true" className="size-4" />
+              {data.closed_day ? "Batalkan libur" : "Toko libur, gabung ke rekap berikutnya"}
+            </Button>
+          </div>
+        )}
+        {data && (data.merged_dates?.length ?? 0) > 0 && (
+          <p role="status" className="mt-3 px-1 text-sm font-medium text-info">
+            Termasuk hari libur: {data.merged_dates!.map(formatWibDate).join(", ")}
+          </p>
+        )}
       </section>
 
       {reportQuery.isPending && !data ? (
