@@ -21,6 +21,7 @@ import { emitToast } from "@/lib/toast";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
 import { cn } from "@/lib/utils";
+import { selectOnFocus } from "@/lib/select-on-focus";
 
 const manualIncomeCategories: { id: string; label: string }[] = [
   { id: "mama_order_payment", label: "Pembayaran pesanan Mamah" },
@@ -288,7 +289,7 @@ export function FinanceScreen() {
                 </Field>
                 <Field label="Nominal (Rp)">
                   <input className={fieldClass} disabled={locked} inputMode="numeric" value={manualAmount}
-                    onFocus={(event) => event.currentTarget.select()}
+                    {...selectOnFocus}
                     onChange={(event) => setManualAmount(event.currentTarget.value)} />
                 </Field>
                 <Field label={manualOpen === "in" ? "Rekening / tunai" : "Sumber dana"}>

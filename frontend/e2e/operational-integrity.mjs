@@ -758,6 +758,35 @@ try {
   console.log("ORDER_RESTOCK PASS; draft kept, lost response adds once, stale stock rejected");
   await quickPage.close();
 
+  // Mengetik di kolom angka yang sudah terisi harus mengganti angkanya. Dulu 5 menjadi 85 di WebKit.
+  const touch = await context({ hasTouch: true });
+  const typeOver = async (path, open, name, press) => {
+    const tab = await pageOf(touch);
+    await tab.goto(path);
+    await tab.getByRole("button", { name: open }).first().click();
+    const field = tab.getByRole("textbox", { name });
+    await field.fill("5");
+    await field.blur();
+    await field[press]();
+    await tab.keyboard.type("8");
+    const value = await field.inputValue();
+    await tab.close();
+    return value;
+  };
+  const setup = await pageOf(touch);
+  await login(setup);
+  const ungu = (await currentProduct(setup, quick.id)).motifs.find((motif) => motif.name === "Ungu");
+  for (const press of ["tap", "click"]) {
+    const typed = {
+      stok: await typeOver(`/#/stok/${quick.id}/motif/${ungu.id}`, "Tambah stok", "stok fisik M", press),
+      motif: await typeOver(`/#/stok/${quick.id}`, "Tambah motif", "Stok fisik Motif 1 M", press),
+      kas: await typeOver("/#/kas", "Catat Uang Masuk", "Nominal (Rp)", press),
+    };
+    assert.deepEqual(typed, { stok: "8", motif: "8", kas: "8" }, press);
+  }
+  console.log("NUMBER_FIELDS PASS; typing replaces the old number after a tap or click");
+  await touch.close();
+
   // Kompensasi setelah serah terima tidak mengubah status lunas atau kewajiban setoran.
   await deliverItem(80000);
   const orderId = (await (await q.request.get("/api/orders?customer=" + buyer.id)).json()).orders.find((order) => order.subtotal === 80000).id;

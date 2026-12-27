@@ -5,6 +5,7 @@ import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { PendingNotice } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { selectOnFocus } from "@/lib/select-on-focus";
 import type { Motif } from "@/types/product";
 import { inventoryInteger } from "./motif-draft";
 
@@ -60,7 +61,7 @@ export function StockQuantity({ label, value, onChange, onBlur, min, max, disabl
           aria-invalid={parsed === undefined || parsed < min || parsed > max}
           disabled={disabled}
           value={value}
-          onFocus={(event) => event.currentTarget.select()}
+          {...selectOnFocus}
           onChange={(event) => onChange(event.currentTarget.value)}
           onBlur={onBlur}
           className={cn("h-11 w-11 min-w-11 rounded-lg bg-transparent text-center text-base font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive aria-invalid:text-destructive disabled:opacity-45", withBorder && "w-14 border border-border", hasRestock && "pl-2 text-ready")}
