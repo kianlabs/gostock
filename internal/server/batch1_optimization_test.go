@@ -46,7 +46,7 @@ func TestPhotoCacheAuthAndLogoutSafety(t *testing.T) {
 	session := authTestLogin(t, router, authFixturePIN)
 	res := authTestRequest(router, "GET", created.ThumbnailURL, "", session, "")
 	requireInventoryStatus(t, res, http.StatusOK)
-	if got := res.Header().Get("Cache-Control"); got != "private, max-age=300, must-revalidate" {
+	if got := res.Header().Get("Cache-Control"); got != "private, max-age=2592000, immutable" {
 		t.Fatalf("auth photo Cache-Control = %q", got)
 	}
 	if got := res.Header().Get("Vary"); got != "Cookie" {
@@ -74,7 +74,7 @@ func TestPhotoCacheAuthAndLogoutSafety(t *testing.T) {
 	if res304.Body.Len() != 0 {
 		t.Fatalf("304 returned body len=%d", res304.Body.Len())
 	}
-	if got := res304.Header().Get("Cache-Control"); got != "private, max-age=300, must-revalidate" {
+	if got := res304.Header().Get("Cache-Control"); got != "private, max-age=2592000, immutable" {
 		t.Fatalf("304 Cache-Control = %q", got)
 	}
 

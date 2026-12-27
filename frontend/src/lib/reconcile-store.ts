@@ -36,6 +36,8 @@ export interface ReconcileItem {
   matchedProductId?: number;
   matchedMotifId?: number;
   matchedVariantId?: number;
+  // Ukuran motif ini yang sudah dicek atau dikoreksi dari foto yang sama.
+  checkedVariantIds?: number[];
   notedPhysical?: number;
   serverMovementId?: number;
   updatedAt: number;
@@ -153,6 +155,17 @@ export function missingStockLines(product: Product, matchedMotifIds: ReadonlySet
 // di WA. Menghapusnya akan membuat motif itu terhitung "tidak muncul".
 export function isMatchEvidence(item: Pick<ReconcileItem, "status" | "matchedMotifId">): boolean {
   return item.status !== "pending" || item.matchedMotifId !== undefined;
+}
+
+// Ukuran yang sudah selesai untuk motif foto ini. Draft lama hanya mencatat satu.
+export function checkedSizes(item: Pick<ReconcileItem, "status" | "matchedVariantId" | "checkedVariantIds">): number[] {
+  if (item.checkedVariantIds) return item.checkedVariantIds;
+  return item.status !== "pending" && item.matchedVariantId !== undefined ? [item.matchedVariantId] : [];
+}
+
+export function withCheckedSize(item: ReconcileItem, motifId: number | undefined, variantId: number): number[] {
+  const before = item.matchedMotifId === motifId ? checkedSizes(item) : [];
+  return [...new Set([...before, variantId])];
 }
 
 export function nextPendingItemId(items: readonly Pick<ReconcileItem, "id" | "status">[], currentId?: string): string | undefined {
@@ -328,6 +341,10 @@ export function subscribeReconcileSession(onChange: () => void): () => void {
   return () => { channel?.close(); document.removeEventListener("visibilitychange", onVisible); };
 }
 
+// Setiap perubahan menaikkan revisi, jadi snapshot dengan id dan revisi yang
+// sama pasti identik. Foto tidak perlu dibaca ulang hanya untuk mengubah status.
+let snapshot: ReconcileSession | undefined;
+
 // Satu transaksi lintas tab: read snapshot terbaru, validasi, lalu tulis hanya
 // baris foto yang berubah. IndexedDB menserialisasi transaksi readwrite ini.
 // Tidak ada await jaringan di dalam transaksi atau penimpaan snapshot UI lama.
@@ -342,56 +359,57 @@ async function sessionTransaction(
       const sessions = tx.objectStore(RECONCILE_STORE_NAME);
       const items = tx.objectStore(ITEM_STORE);
       const meta = sessions.get(RECONCILE_SESSION_KEY);
-      const rows = items.getAll();
       let result: ReconcileSession | undefined;
       let failure: unknown;
-      let processed = false;
-      const ready = () => {
-        if (processed || meta.readyState !== "done" || rows.readyState !== "done") return;
-        processed = true;
-        try {
-          const record = meta.result as SessionMeta | undefined;
-          const stored = new Map((rows.result as StoredItem[]).map((item) => [item.id, item]));
-          const byId = new Map([...stored.values()].map((row) => [row.id, materializeItem(row)]));
-          let current: ReconcileSession | undefined;
-          if (record) {
-            const { itemIds, ...rest } = record;
-            const ordered = itemIds.map((id) => {
-              const item = byId.get(id);
-              if (!item) throw new Error("Antrean foto tidak lengkap. Jangan hapus draft; muat ulang.");
-              return item;
-            });
-            current = { ...rest, items: ordered };
-          }
-          result = change ? change(current) : current;
-          if (!change) return;
-          if (!result) {
-            sessions.delete(RECONCILE_SESSION_KEY);
-            items.clear();
-          } else {
-            const nextIds = new Set(result.items.map(({ id }) => id));
-            for (const old of byId.values()) if (!nextIds.has(old.id)) items.delete(old.id);
-            for (const item of result.items) {
-              if (byId.get(item.id) === item) continue;
-              // WebKit can reject storing Blob/File (even for small images).
-              // Convert new imports before opening this transaction; old v1
-              // blobs are preserved without re-encoding or losing retry data.
-              const { photoBlob, ...fields } = item;
-              const previous = stored.get(item.id);
-              const photo = previous ? storedPhoto(previous) : newPhotos?.get(item.id);
+      const guarded = (work: () => void) => () => {
+        try { work(); }
+        catch (error) { failure = error; tx.abort(); }
+      };
+      const process = (cached?: ReconcileSession, rows: StoredItem[] = []) => {
+        const record = meta.result as SessionMeta | undefined;
+        const byId = new Map((cached?.items ?? rows.map(materializeItem)).map((item) => [item.id, item]));
+        let current = cached;
+        if (record && !cached) {
+          const { itemIds, ...rest } = record;
+          const ordered = itemIds.map((id) => {
+            const item = byId.get(id);
+            if (!item) throw new Error("Antrean foto tidak lengkap. Jangan hapus draft; muat ulang.");
+            return item;
+          });
+          current = { ...rest, items: ordered };
+        }
+        result = change ? change(current) : current;
+        if (!change) return;
+        if (!result) {
+          sessions.delete(RECONCILE_SESSION_KEY);
+          items.clear();
+        } else {
+          const nextIds = new Set(result.items.map(({ id }) => id));
+          for (const old of byId.values()) if (!nextIds.has(old.id)) items.delete(old.id);
+          for (const item of result.items) {
+            if (byId.get(item.id) === item) continue;
+            // WebKit can reject storing Blob/File (even for small images).
+            // Convert new imports before opening this transaction; old v1
+            // blobs are preserved without re-encoding or losing retry data.
+            const { photoBlob, ...fields } = item;
+            const put = (photo: StoredPhoto | undefined) => {
               if (!photo || ("photoBytes" in photo && photo.photoBytes.byteLength !== photoBlob.size)) throw new Error("Data foto tidak lengkap.");
               items.put({ ...fields, ...photo });
-            }
-            sessions.put(metadata(result), RECONCILE_SESSION_KEY);
+            };
+            if (!byId.has(item.id)) { put(newPhotos?.get(item.id)); continue; }
+            const row = items.get(item.id) as IDBRequest<StoredItem | undefined>;
+            row.onsuccess = guarded(() => put(row.result && storedPhoto(row.result)));
           }
-        } catch (error) {
-          failure = error;
-          tx.abort();
+          sessions.put(metadata(result), RECONCILE_SESSION_KEY);
         }
       };
-      meta.onsuccess = ready;
-      rows.onsuccess = ready;
-      tx.oncomplete = () => resolve(result);
+      meta.onsuccess = guarded(() => {
+        const record = meta.result as SessionMeta | undefined;
+        if (record && snapshot?.id === record.id && snapshot.revision === record.revision) { process(snapshot); return; }
+        const rows = items.getAll() as IDBRequest<StoredItem[]>;
+        rows.onsuccess = guarded(() => process(undefined, rows.result));
+      });
+      tx.oncomplete = () => { snapshot = result; resolve(result); };
       tx.onabort = () => reject(failure ?? tx.error ?? new Error("Penyimpanan antrean foto dibatalkan."));
       tx.onerror = (event) => {
         const request = event.target as IDBRequest | null;

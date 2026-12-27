@@ -42,7 +42,7 @@ func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, erro
 	from := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, WIB).Unix()
 	to := from + 24*3600
 	rows, err := q.QueryContext(ctx, `SELECT f.id,f.direction,f.category,f.amount,f.account_id,
-		COALESCE(pa.label,f.account_label),COALESCE(pa.kind,'unknown'),f.note,f.occurred_at
+		COALESCE(pa.label,f.account_label),f.account_label,COALESCE(pa.kind,'unknown'),f.note,f.occurred_at
 		FROM finance_entries f LEFT JOIN payment_accounts pa ON pa.id=f.account_id
 		WHERE f.occurred_at>=? AND f.occurred_at<? AND f.is_historical=0 AND f.category<>'correction'
 		  AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of=f.id)
@@ -63,12 +63,13 @@ func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, erro
 	var outOrder []string
 	for rows.Next() {
 		var id, accountID int
-		var direction, category, label, kind, note string
+		var direction, category, label, recordedLabel, kind, note string
 		var amount, at int64
-		if err := rows.Scan(&id, &direction, &category, &amount, &accountID, &label, &kind, &note, &at); err != nil {
+		if err := rows.Scan(&id, &direction, &category, &amount, &accountID, &label, &recordedLabel, &kind, &note, &at); err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(hash, "%d|%s|%s|%d|%d|%s|%s|%d\n", id, direction, category, amount, accountID, label, note, at)
+		// Nama akun saat transaksi dicatat: ganti nama akun bukan perubahan kas.
+		fmt.Fprintf(hash, "%d|%s|%s|%d|%d|%s|%s|%d\n", id, direction, category, amount, accountID, recordedLabel, note, at)
 		cash.EntryCount++
 		if direction == "in" {
 			a := ins[accountID]

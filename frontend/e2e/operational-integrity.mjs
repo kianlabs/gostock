@@ -88,6 +88,11 @@ try {
   let catalogGets = 0;
   page.on("request", r => { if (r.method() === "GET" && r.url().endsWith("/api/products")) catalogGets++; });
   await page.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
+  // P3-3: the other size of the same motif follows without a manual reload.
+  await page.getByText("1 ukuran sudah dicek, 1 belum.").waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "jumlah fisik L" }).inputValue(), "4");
+  assert.equal(await page.getByRole("button", { name: "Muat ulang stok" }).count(), 0);
+  await check.click();
   await page.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
   assert.equal(catalogGets, 1, "one successful correction needs one catalog GET");
   assert.equal(await physical(page, product, variant), 8);
@@ -116,6 +121,7 @@ try {
   await a.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
   await a.getByRole("button", { name: "Coba lagi" }).waitFor();
   await b.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await b.getByRole("button", { name: "Lewati ukuran lain" }).click();
   await b.getByRole("heading", { name: /Foto #1/ }).waitFor();
   await a.reload();
   await a.getByRole("button", { name: /Buka foto 1.*Perlu retry/ }).waitFor();
@@ -129,6 +135,7 @@ try {
   const retry = a.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/stock"));
   await a.getByRole("button", { name: "Coba lagi" }).click();
   assert.equal((await retry).headers()["idempotency-key"], originalKey);
+  await a.getByRole("button", { name: "Lewati ukuran lain" }).click();
   await a.getByRole("button", { name: /Buka foto 1.*Dikoreksi/ }).waitFor();
   await a.getByText(/2 \/ 2 selesai/).waitFor();
   assert.equal(await physical(a, product, variant), 9);
@@ -204,6 +211,7 @@ try {
   await startQueue(z, 2);
   await openMatch(z, product, 1, "M");
   await z.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await z.getByRole("button", { name: "Lewati ukuran lain" }).click();
   await z.getByRole("heading", { name: /Foto #2/ }).waitFor();
   // Second photo: same queue, another model.
   await z.locator("#reconcile-model-select").selectOption(String(other.id));
@@ -425,6 +433,85 @@ try {
   console.log("P2-4 PASS; undo replay-safe, all-or-nothing, rejected after later stock change");
   await remediation.close();
 
+  // A restored database must not leave an unfinishable reconcile session.
+  const restored = await context();
+  const d = await pageOf(restored);
+  await login(d);
+  const restoreRes = await d.request.post("/api/products", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Pulih", price: 85000, initial_motif: { name: "Pulih A", variants: [{ size: "M", stock: 5 }] } },
+  });
+  assert.equal(restoreRes.status(), 201, await restoreRes.text());
+  const restore = await restoreRes.json();
+  assert.equal((await d.request.post(`/api/products/${restore.id}/motifs`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() }, data: [{ name: "Pulih B", variants: [{ size: "M", stock: 3 }] }],
+  })).status(), 201);
+  const restoreStocks = async () => (await currentProduct(d, restore.id)).motifs.map((m) => m.variants[0].stock);
+  // Pretend the stored request was made against the database before a restore.
+  const fromOldDatabase = () => d.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("gostock-reconcile", 2);
+    open.onerror = reject;
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction(["sessions", "items"], "readwrite");
+      const sessions = tx.objectStore("sessions"), items = tx.objectStore("items");
+      sessions.get("current").onsuccess = (event) => {
+        const row = event.target.result;
+        if (row.missingPending) sessions.put({ ...row, missingPending: { ...row.missingPending, dbInstanceId: "database-lama" } }, "current");
+      };
+      items.getAll().onsuccess = (event) => {
+        for (const row of event.target.result) if (row.pendingRequest) items.put({ ...row, pendingRequest: { ...row.pendingRequest, dbInstanceId: "database-lama" } });
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = reject;
+    };
+  }));
+  let lost;
+  const loseRequest = async () => {
+    await d.route("**/api/products/*/stock", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      lost = { key: route.request().headers()["idempotency-key"], body: route.request().postData() };
+      await route.abort("failed");
+    });
+  };
+  const lateDelivery = async () => (await d.request.post(`/api/products/${restore.id}/stock`, {
+    headers: { "Idempotency-Key": lost.key, "Content-Type": "application/json" }, data: lost.body,
+  })).status();
+  await startQueue(d, 1);
+  await openMatch(d, restore, 1, "M");
+  await d.getByRole("textbox", { name: "jumlah fisik M" }).fill("4");
+  await loseRequest();
+  await d.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
+  await d.getByRole("button", { name: "Coba lagi" }).waitFor();
+  await d.unroute("**/api/products/*/stock");
+  await fromOldDatabase();
+  await d.reload();
+  await d.getByRole("button", { name: /Buka foto 1.*Perlu retry/ }).click();
+  await d.getByRole("button", { name: "Coba lagi" }).click();
+  await d.getByRole("button", { name: "Kembali", exact: true }).click(); // declining keeps the request
+  await d.getByRole("button", { name: "Coba lagi" }).click();
+  await d.getByRole("button", { name: "Lepas & cek ulang" }).click();
+  await d.getByRole("button", { name: "Muat ulang stok" }).click();
+  await d.getByRole("button", { name: /Konfirmasi sudah dicek/ }).waitFor();
+  assert.notEqual(await lateDelivery(), 200, "released request must stay dead");
+  assert.deepEqual(await restoreStocks(), [5, 3]);
+  await d.getByRole("button", { name: /Konfirmasi sudah dicek/ }).click();
+  await d.locator("#missing-model").selectOption(String(restore.id));
+  await d.getByRole("button", { name: "Tinjau motif tidak muncul" }).click();
+  await loseRequest();
+  await d.getByRole("button", { name: "Konfirmasi motif habis" }).click();
+  await d.getByRole("button", { name: "Ya, tandai habis" }).click();
+  await d.getByRole("button", { name: "Coba lagi koreksi model" }).waitFor();
+  await d.unroute("**/api/products/*/stock");
+  await fromOldDatabase();
+  await d.reload();
+  await d.getByRole("button", { name: "Coba lagi koreksi model" }).click();
+  await d.getByRole("button", { name: "Lepas & tinjau ulang" }).click();
+  await d.locator("#missing-model").waitFor();
+  assert.notEqual(await lateDelivery(), 200, "released model correction must stay dead");
+  assert.deepEqual(await restoreStocks(), [5, 3]);
+  console.log("RESTORED_DB PASS; old requests released explicitly, stock untouched, session usable");
+  await restored.close();
+
   // GS-03: stock change in an already opened batch must not shift next payload.
   const whatsapp = await context();
   const w = await pageOf(whatsapp);
@@ -575,6 +662,29 @@ try {
   await q.waitForFunction(() => !document.body.innerText.includes("Konfirmasi settlement"));
   assert.equal((await storePreview()).credit_balance, 100000);
   console.log("P2-3 PASS; changed total rejected, reviewed total settled");
+
+  // Two devices editing the same Sinergi price: the second must not overwrite silently.
+  await deliverItem(70000);
+  const priceOrder = (await (await q.request.get("/api/orders?customer=" + buyer.id)).json()).orders.find((order) => order.subtotal === 70000).id;
+  const priceItem = async () => (await (await q.request.get("/api/orders/" + priceOrder)).json()).synergy_items[0];
+  await q.goto("/#/pesanan/" + priceOrder);
+  const priceButton = q.getByRole("button", { name: /Harga & potongan/ });
+  await priceButton.click();
+  await q.getByLabel(/Potongan \/ pcs/).fill("20000");
+  await post(`/api/synergy/items/${(await priceItem()).id}/actions`, { action: "set_deduction", deduction_per_pcs: 15000 }, 200);
+  const latestOrder = q.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith("/api/orders/" + priceOrder));
+  await q.getByRole("button", { name: "Simpan potongan" }).click();
+  await latestOrder;
+  await q.getByText(/Potongan sudah diubah menjadi Rp15000/).first().waitFor();
+  assert.equal((await priceItem()).deduction_per_pcs, 15000);
+  await priceButton.click();
+  await priceButton.click();
+  await q.waitForFunction(() => [...document.querySelectorAll("input")].some((input) => input.value === "15000"));
+  await q.getByLabel(/Potongan \/ pcs/).fill("20000");
+  await q.getByRole("button", { name: "Simpan potongan" }).click();
+  await q.getByLabel(/Potongan \/ pcs/).waitFor({ state: "detached" });
+  assert.equal((await priceItem()).deduction_per_pcs, 20000);
+  console.log("SYNERGY_STALE PASS; stale device rejected, latest value reviewed then saved");
 
   // P2-2: compensation for delivered goods keeps the bill paid and the store obligation intact.
   await deliverItem(80000);
