@@ -2,6 +2,7 @@
 // Foto antrean disimpan sebagai thumbnail ringan di perangkat admin saja —
 // tidak pernah diunggah ke katalog atau database production.
 import type { Product } from "../types/product.ts";
+import type { PendingUndoRecord } from "./pending-undo.ts";
 import { fitPhotoDimensions } from "./photo-upload.ts";
 
 export const RECONCILE_DB_NAME = "gostock-reconcile";
@@ -51,6 +52,7 @@ export interface MissingStockChange {
 export interface MissingStockLine {
   motifId: number;
   motifName: string;
+  photoUrl?: string;
   size: string;
   ready: number;
   change: MissingStockChange;
@@ -64,6 +66,15 @@ export interface MissingStockRequest {
   count: number;
   readyRemoved: number;
 }
+// Bukti mutasi dari server. Endpoint undo memakainya untuk menolak pembatalan
+// bila stok, Keep, atau riwayat ukuran mana pun sudah berubah sesudahnya.
+export interface MissingStockUndo {
+  productId: number;
+  productName: string;
+  readyRemoved: number;
+  dbInstanceId: string;
+  record: PendingUndoRecord;
+}
 export interface ReconcileSession {
   id: string;
   revision: number;
@@ -72,6 +83,7 @@ export interface ReconcileSession {
   items: ReconcileItem[];
   missingPending?: MissingStockRequest;
   completedModels?: number[];
+  missingUndo?: MissingStockUndo;
 }
 
 export interface ReconcileProgress {
@@ -122,11 +134,18 @@ export function missingStockLines(product: Product, matchedMotifIds: ReadonlySet
   return product.motifs.filter((motif) => !matchedMotifIds.has(motif.id)).flatMap((motif) =>
     motif.variants.filter((variant) => variant.stock > variant.reserved).map((variant) => ({
       motifId: motif.id, motifName: motif.name, size: variant.size,
+      photoUrl: (motif.thumbnail_url || motif.image_url || "").trim() || undefined,
       ready: variant.stock - variant.reserved,
       change: { variant_id: variant.id, quantity: variant.reserved, expected_physical: variant.stock,
         expected_reserved: variant.reserved, expected_size: variant.size },
     })),
   );
+}
+
+// Foto yang sudah dipasangkan adalah satu-satunya bukti bahwa motifnya muncul
+// di WA. Menghapusnya akan membuat motif itu terhitung "tidak muncul".
+export function isMatchEvidence(item: Pick<ReconcileItem, "status" | "matchedMotifId">): boolean {
+  return item.status !== "pending" || item.matchedMotifId !== undefined;
 }
 
 export function nextPendingItemId(items: readonly Pick<ReconcileItem, "id" | "status">[], currentId?: string): string | undefined {
@@ -200,13 +219,20 @@ export async function createReconcileThumbnail(file: File): Promise<Blob> {
 export async function createReconcileItems(
   files: readonly File[],
   onProgress?: (current: number, total: number) => void,
-): Promise<ReconcileItem[]> {
+): Promise<{ items: ReconcileItem[]; failed: string[] }> {
   const items: ReconcileItem[] = [];
+  const failed: string[] = [];
   const now = Date.now();
   for (let i = 0; i < files.length; i += 1) {
     onProgress?.(i + 1, files.length);
     const file = files[i];
-    const photoBlob = await createReconcileThumbnail(file);
+    let photoBlob: Blob;
+    try {
+      photoBlob = await createReconcileThumbnail(file);
+    } catch {
+      failed.push(file.name || `Foto ${i + 1}`);
+      continue;
+    }
     items.push({
       id: makeItemId(),
       revision: 0,
@@ -216,7 +242,7 @@ export async function createReconcileItems(
       updatedAt: now,
     });
   }
-  return items;
+  return { items, failed };
 }
 
 type SessionMeta = Omit<ReconcileSession, "items"> & { itemIds: string[] };
@@ -426,6 +452,7 @@ export function removeReconcileItem(sessionId: string, itemId: string, revision:
     const item = session.items.find(({ id }) => id === itemId);
     if (!item) throw new Error("Foto sudah dihapus di tab lain.");
     requireItemGuard(item, { revision });
+    if (isMatchEvidence(item)) throw new Error("Foto ini bukti motif yang sudah dicocokkan dan disimpan sampai sesi selesai.");
     const remaining = session.items.filter(({ id }) => id !== itemId);
     return remaining.length ? changedSession(session, remaining) : undefined;
   });
@@ -454,7 +481,7 @@ export function reserveMissingStock(sessionId: string, revision: number, request
   });
 }
 
-export function settleMissingStock(sessionId: string, key: string, committed: boolean) {
+export function settleMissingStock(sessionId: string, key: string, committed: boolean, undo?: MissingStockUndo) {
   return sessionTransaction((current) => {
     const session = requireSession(current, sessionId);
     const pending = session.missingPending;
@@ -462,6 +489,19 @@ export function settleMissingStock(sessionId: string, key: string, committed: bo
     const completedModels = committed
       ? [...new Set([...(session.completedModels ?? []), pending.productId])]
       : session.completedModels;
-    return { ...changedSession(session, session.items), missingPending: undefined, completedModels };
+    return { ...changedSession(session, session.items), missingPending: undefined, completedModels,
+      missingUndo: committed ? undo : session.missingUndo };
+  });
+}
+
+// Setelah koreksi dibatalkan, model kembali dapat ditinjau. Bila server menolak
+// pembatalan, tawaran undo dicabut tetapi model tetap berstatus selesai.
+export function settleMissingUndo(sessionId: string, recordId: string, undone: boolean) {
+  return sessionTransaction((current) => {
+    const session = requireSession(current, sessionId);
+    const undo = session.missingUndo;
+    if (undo?.record.id !== recordId) return session;
+    return { ...changedSession(session, session.items), missingUndo: undefined,
+      completedModels: undone ? session.completedModels?.filter((id) => id !== undo.productId) : session.completedModels };
   });
 }

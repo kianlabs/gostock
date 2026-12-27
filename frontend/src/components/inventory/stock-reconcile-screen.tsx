@@ -18,6 +18,7 @@ import {
   buildReconcileStockRequest,
   clearReconcileSession,
   createReconcileItems,
+  isMatchEvidence,
   loadReconcileSession,
   nextPendingItemId,
   removeReconcileItem,
@@ -29,6 +30,7 @@ import {
   type ReconcilePendingRequest,
   type ReconcileSession,
 } from "@/lib/reconcile-store";
+import { useOverlayBack } from "@/lib/use-overlay-back";
 import { cn } from "@/lib/utils";
 import { fetchDbInstanceId, getCurrentDbInstanceId, reconcileOperation, setCurrentDbInstanceId } from "@/lib/uncertain-storage";
 import type { Product, Variant } from "@/types/product";
@@ -65,6 +67,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   const [importing, setImporting] = useState<{ current: number; total: number }>();
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [activeItemId, setActiveItemId] = useState<string>();
+  const [detailBusy, setDetailBusy] = useState(false);
 
   // Reuse Blob identity so an unrelated status update does not recreate every
   // thumbnail object URL. Ignore asynchronous snapshots older than our last read.
@@ -129,8 +132,12 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
     setStorageError(undefined);
     setImporting({ current: 0, total: files.length });
     try {
-      const added = await createReconcileItems(files, (current, total) => setImporting({ current, total }));
-      await applySavedSession(appendReconcileItems(session?.id, added));
+      const { items: added, failed } = await createReconcileItems(files, (current, total) => setImporting({ current, total }));
+      if (added.length) await applySavedSession(appendReconcileItems(session?.id, added));
+      if (failed.length) {
+        const names = failed.slice(0, 3).join(", ") + (failed.length > 3 ? `, dan ${failed.length - 3} lainnya` : "");
+        setStorageError(`${added.length} foto ditambahkan, ${failed.length} tidak dapat dibaca: ${names}. Simpan ulang sebagai JPG atau PNG (maks 20 MB), lalu tambahkan lagi.`);
+      }
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Gagal menyiapkan foto antrean.");
     } finally {
@@ -146,7 +153,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   async function removeItem(itemId: string) {
     if (!session || session.missingPending) return;
     const item = session.items.find((entry) => entry.id === itemId);
-    if (!item || item.pendingRequest) return;
+    if (!item || item.pendingRequest || isMatchEvidence(item)) return;
     const ok = await confirmAction(
       "Foto ini hanya dihapus dari antrean lokal, tidak mengubah stok atau katalog.",
       { title: "Hapus foto dari antrean?", confirmLabel: "Hapus", cancelLabel: "Batal" },
@@ -212,7 +219,16 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
   const progress = summarizeReconcileProgress(items);
   const activeItem = activeItemId ? items.find((item) => item.id === activeItemId) : undefined;
 
-  if (activeItem && !session?.missingPending) {
+  const detailOpen = Boolean(activeItem && !session?.missingPending);
+  // Satu entri riwayat untuk seluruh detail foto: Back kembali ke antrean, juga
+  // setelah otomatis pindah ke foto berikutnya.
+  useOverlayBack(async () => {
+    if (detailBusy) return false;
+    setActiveItemId(undefined);
+    return true;
+  }, detailOpen);
+
+  if (activeItem && detailOpen) {
     const activeIndex = items.findIndex((item) => item.id === activeItem.id);
     return (
       <ReconcileItemView
@@ -221,6 +237,8 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
         index={activeIndex}
         total={items.length}
         products={sortedProducts}
+        busy={detailBusy}
+        setBusy={setDetailBusy}
         onBack={() => setActiveItemId(undefined)}
         onSaveItem={async (updater, guard) => {
           return updateItem(activeItem.id, updater, guard);
@@ -307,6 +325,7 @@ export function StockReconcileScreen({ products, backLink, onFinished }: StockRe
 
           <p className="mt-2.5 px-1 text-xs leading-relaxed text-muted-foreground">
             Draft foto tersimpan lokal di perangkat ini. Motif yang tidak muncul baru ditandai habis setelah kamu konfirmasi daftar lengkap per model.
+            Foto yang sudah dicocokkan disimpan sebagai bukti sampai sesi selesai.
           </p>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -431,7 +450,7 @@ function ReconcileThumbTile({
           {item.status !== "pending" && <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-ready" />}
         </div>
       </button>
-      {!item.pendingRequest && (
+      {!item.pendingRequest && !isMatchEvidence(item) && (
         <button
           type="button"
           onClick={onRemove}
@@ -450,6 +469,8 @@ function ReconcileItemView({
   index,
   total,
   products,
+  busy,
+  setBusy,
   onBack,
   onSaveItem,
   onDoneAndNext,
@@ -459,6 +480,8 @@ function ReconcileItemView({
   index: number;
   total: number;
   products: readonly Product[];
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onBack: () => void;
   onSaveItem: (updater: (item: ReconcileItem) => ReconcileItem, guard: ReconcileItemGuard) => Promise<ReconcileSession | undefined>;
   onDoneAndNext: (nextSession: ReconcileSession) => void;
@@ -478,7 +501,6 @@ function ReconcileItemView({
         ? String(item.notedPhysical)
         : "",
   );
-  const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const [baseline, setBaseline] = useState<Pick<Variant, "id" | "stock" | "size" | "reserved">>();
   const [draftRevision, setDraftRevision] = useState(item.revision);
