@@ -227,12 +227,12 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   }, [wantPhoneSetup]);
 
   const lockMutation = useMutation({
-    mutationFn: () => lockDailyReport(date, includeCash, cutoff),
+    mutationFn: lockDailyReport,
     onSuccess: (locked) => {
       setActionError(undefined);
       setWaNotice(undefined);
       setCutoff(locked.cutoff);
-      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0", locked.cutoff], locked);
+      queryClient.setQueryData([...dailyReportKey, locked.date, locked.include_cash ? "1" : "0", locked.cutoff], locked);
       void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       emitToast({
         title: "Rekap harian dikunci",
@@ -240,6 +240,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
       });
     },
     onError: (err) => {
+      void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       setActionError(err instanceof Error ? err : new Error("Rekap gagal dikunci."));
     },
   });
@@ -350,7 +351,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
       cancelLabel: "Batal",
     });
     if (!ok) return;
-    lockMutation.mutate();
+    lockMutation.mutate(data);
   }
 
   async function handleClosedDay(closed: boolean) {

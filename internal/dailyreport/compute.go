@@ -72,6 +72,8 @@ type LockedInfo struct {
 // Draft adalah hasil hitung (atau isi snapshot terkunci). Status hanya
 // draft, incomplete, atau locked; "terkunci" tidak berarti pesan terkirim.
 type Draft struct {
+	ReviewFingerprint string `json:"review_fingerprint,omitempty"`
+
 	Date           string            `json:"date"`
 	Heading        string            `json:"heading"`
 	Cutoff         string            `json:"cutoff"`

@@ -73,6 +73,7 @@ export interface DailyReportLockedInfo {
 }
 
 export interface DailyReportDraft {
+  review_fingerprint?: string;
   date: string;
   heading: string;
   cutoff: DailyReportCutoff;
@@ -123,15 +124,11 @@ export function fetchDailyReport(
   return apiRequest<DailyReportDraft>(`/api/daily-report?${params}`, { signal }, 15_000);
 }
 
-export function lockDailyReport(
-  date: string,
-  includeCash: boolean,
-  cutoff: DailyReportCutoff = "16:00",
-) {
+export function lockDailyReport({ date, include_cash, cutoff, review_fingerprint }: DailyReportDraft) {
   return apiRequest<DailyReportDraft>("/api/daily-report/lock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ date, include_cash: includeCash, cutoff }),
+    body: JSON.stringify({ date, include_cash, cutoff, review_fingerprint }),
   }, 15_000);
 }
 

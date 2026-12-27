@@ -39,9 +39,7 @@ func TestClosedDayMergesIntoNextReport(t *testing.T) {
 	clockAt(t, sat, 10, 0, 0)
 	e.ownOrder(t, 1, true)
 	clockAt(t, sat, 15, 30, 0)
-	response := e.f.json(http.MethodPost, "/api/daily-report/lock", `{"date":"2026-12-05","include_cash":true,"cutoff":"15:00"}`, "")
-	requireInventoryStatus(t, response, http.StatusOK)
-	saturday := decodeInventoryResponse[dailyreport.Draft](t, response)
+	saturday := e.lockWithCutoff(t, sat, "15:00", http.StatusOK)
 	clockAt(t, sat, 16, 27, 0) // sesudah cutoff Sabtu: barang ikut rekap berikutnya, uang tetap Sabtu
 	e.ownOrder(t, 1, true)
 	clockAt(t, sun, 13, 0, 0)
@@ -114,4 +112,44 @@ func TestConsecutiveClosedDaysWithoutEarlierLock(t *testing.T) {
 		t.Fatalf("snapshot libur beruntun: %+v", d)
 	}
 	requireValidBackup(t, e.f)
+}
+
+func TestReviewedCashMustMatchAtLock(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		e := newReportEnv(t)
+		date := dayD
+		if merged {
+			e.closeDay(t, dayD, true, 200)
+			date = dayD1
+		}
+		clockAt(t, date, 17, 0, 0)
+		e.cash(t, dayD, 1000)
+		body := func() string {
+			r := e.f.json("GET", "/api/daily-report?date="+date, "", "")
+			requireInventoryStatus(t, r, 200)
+			d := decodeInventoryResponse[struct {
+				Fingerprint string `json:"review_fingerprint"`
+			}](t, r)
+			return fmt.Sprintf(`{"date":%q,"include_cash":true,"review_fingerprint":%q}`, date, d.Fingerprint)
+		}
+		stale := body()
+		e.cash(t, dayD, 2000)
+		const path = "/api/daily-report/lock"
+		conflict := e.f.json("POST", path, stale, "")
+		requireInventoryStatus(t, conflict, 409)
+		if !strings.Contains(conflict.Body.String(), "berubah") {
+			t.Fatal("perlu pesan tinjau ulang")
+		}
+		requireInventoryStatus(t, e.f.json("POST", path, fmt.Sprintf(`{"date":%q,"include_cash":true}`, date), ""), 409)
+		e.f.count("SELECT count(*) FROM daily_reports", 0)
+		fresh := body()
+		locked := e.f.json("POST", path, fresh, "")
+		requireInventoryStatus(t, locked, 200)
+		e.cash(t, dayD, 5000)
+		replay := e.f.json("POST", path, stale, "")
+		requireInventoryStatus(t, replay, 200)
+		if decodeInventoryResponse[dailyreport.Draft](t, replay).MessageText != decodeInventoryResponse[dailyreport.Draft](t, locked).MessageText {
+			t.Fatal("snapshot berubah")
+		}
+	}
 }
