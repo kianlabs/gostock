@@ -171,7 +171,7 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 		args = append(args, from, to)
 		// Waktu pembayaran historis berasal dari updated_at, bukan event aktual:
 		// jangan dimasukkan ke total periode harian/mingguan/bulanan seolah
-		// tanggalnya pasti (NEW09). Periode "all" tetap memuat seluruh ledger.
+		// tanggalnya pasti. Periode "all" tetap memuat seluruh ledger.
 		tests = append(tests, "f.is_historical=0")
 	}
 	if filter.AccountID > 0 {
@@ -201,9 +201,9 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	}
 	// Ringkasan kas hanya menghitung uang aktual: catatan manual yang sudah
 	// dikoreksi beserta baris pembaliknya tetap tampil di riwayat audit,
-	// tetapi tidak menjadi pemasukan atau pengeluaran fiktif (NEW10).
+	// tetapi tidak menjadi pemasukan atau pengeluaran fiktif.
 	// Pengelompokan memakai account_id stabil agar rename rekening tidak
-	// memecah satu rekening menjadi dua baris ringkasan (NEW16).
+	// memecah satu rekening menjadi dua baris ringkasan.
 	rows, err := conn.QueryContext(ctx, `SELECT
 		CASE pa.kind WHEN 'cash' THEN 'cash' WHEN 'bank' THEN 'transfer' ELSE 'unknown' END,
 		f.account_id,

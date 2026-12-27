@@ -184,7 +184,7 @@ func createSettlement(ctx context.Context, db *sql.DB, input SettlementInput, op
 		if err != nil {
 			return err
 		}
-		// Komposisi barang boleh berubah selama total sama (D02). Tanpa guard ini
+		// Komposisi barang boleh berubah selama total sama. Tanpa guard ini
 		// settlement yang tertutup kredit bisa membesar tanpa terlihat, karena
 		// tidak ada uang aktual yang ikut dicocokkan.
 		if input.ExpectedTotalDue != nil && *input.ExpectedTotalDue != due {

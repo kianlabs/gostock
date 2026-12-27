@@ -44,7 +44,7 @@ func TestOperationsStatusAndAuthGate(t *testing.T) {
 	requireInventoryStatus(t, f.json(http.MethodGet, "/api/operations/status?scope=bad!scope&key=k1", "", ""), http.StatusBadRequest)
 	requireInventoryStatus(t, f.json(http.MethodGet, "/api/operations/status?scope=finance:manual&key=", "", ""), http.StatusBadRequest)
 
-	// Belum ada -> unresolved (bukan not_found terminal — EXT006-A).
+	// Belum ada -> unresolved (bukan not_found terminal).
 	before := decodeInventoryResponse[struct {
 		Status       string `json:"status"`
 		DBInstanceID string `json:"db_instance_id"`
@@ -64,7 +64,7 @@ func TestOperationsStatusAndAuthGate(t *testing.T) {
 		t.Fatalf("after status = %+v, want committed with instance %s", after, before.DBInstanceID)
 	}
 
-	// Reset PIN pada database YANG SAMA tidak boleh mengubah db_instance_id (EXT006-C).
+	// Reset PIN pada database YANG SAMA tidak boleh mengubah db_instance_id.
 	if err := auth.ConfigurePIN(t.Context(), f.db, dir, strings.NewReader("719352\n719352\n"), true); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestOperationsStatusAndAuthGate(t *testing.T) {
 	}
 }
 
-func TestRemediation03New15RefundSourceMatrix(t *testing.T) {
+func TestRefundSourceMatrix(t *testing.T) {
 	f, _, variantID, customerID := paymentFixture(t)
 
 	// 1. Mixed payment dengan scalar legacy cash -> wajib ditolak 400 tanpa refund.
@@ -137,7 +137,7 @@ func TestRemediation03New15RefundSourceMatrix(t *testing.T) {
 	}, http.StatusBadRequest)
 }
 
-func TestRemediation03New05AShippingNotTrapped(t *testing.T) {
+func TestShippingNotTrapped(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Ongkir")
 	share, deduction, total := int64(90000), int64(10000), int64(100000)
@@ -192,7 +192,7 @@ func TestRemediation03New05AShippingNotTrapped(t *testing.T) {
 	}
 }
 
-func TestRemediation03New09EstimatedExcludedFromPeriodTotals(t *testing.T) {
+func TestEstimatedExcludedFromPeriodTotals(t *testing.T) {
 	f, _, _, _ := paymentFixture(t)
 	now := time.Now().In(time.FixedZone("WIB", 7*3600))
 	today := now.Format("2006-01-02")

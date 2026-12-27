@@ -9,9 +9,9 @@ import (
 	"github.com/kianlabs/gostock/internal/synergy"
 )
 
-// EXT006-A: atomic cancellation fence menolak late-arrival POST lama setelah
+// Server menolak POST lama yang terlambat datang setelah
 // rekonsiliasi menyatakan operasi dibatalkan.
-func TestRemediation04ReconcileCancellationFence(t *testing.T) {
+func TestReconcileCancellationFence(t *testing.T) {
 	f, _, _, _ := paymentFixture(t)
 	inst := decodeInventoryResponse[struct {
 		DBInstanceID string `json:"db_instance_id"`
@@ -57,8 +57,8 @@ func TestRemediation04ReconcileCancellationFence(t *testing.T) {
 	}
 }
 
-// NEW03-FIN01: seluruh skenario A–E kebijakan final ongkir pesanan kosong.
-func TestRemediation04EmptyOrderShippingScenarios(t *testing.T) {
+// Uji lima kemungkinan pengembalian ongkir saat pesanan kosong.
+func TestEmptyOrderShippingScenarios(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko FIN01")
 	share, deduction := int64(90000), int64(10000)
@@ -146,7 +146,7 @@ func TestRemediation04EmptyOrderShippingScenarios(t *testing.T) {
 
 // A recovered order receipt returns only the original ID, preventing duplicate
 // create when the browser lost the initial response.
-func TestRemediation04RecoveredOrderReceiptID(t *testing.T) {
+func TestRecoveredOrderReceiptID(t *testing.T) {
 	f, _, variantID, customerID := paymentFixture(t)
 	d := createMVPOrder(t, f, mvpOrderInput(customerID, orders.OrderSelection{VariantID: variantID, Quantity: 1}), "rem04-order-id")
 	response := decodeInventoryResponse[struct {

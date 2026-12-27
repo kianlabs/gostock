@@ -82,7 +82,7 @@ type Order struct {
 	// CompensationAmount bagian refund yang tidak ditagih ulang karena barang
 	// tetap di pelanggan. Selalu pilihan eksplisit, bukan tebakan nominal.
 	CompensationAmount int64 `json:"compensation_amount,omitempty"`
-	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang (NEW03-FIN01).
+	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang.
 	RefundDue       int64    `json:"refund_due,omitempty"`
 	Quantity        int64    `json:"quantity"`
 	SynergyQuantity int64    `json:"synergy_quantity"`

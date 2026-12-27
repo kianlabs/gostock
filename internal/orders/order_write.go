@@ -358,8 +358,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 					return err
 				}
 				if activeItems == 0 && order.netPaid() == 0 {
-					// NEW03-FIN01: seluruh barang batal & seluruh dana kembali ->
-					// parent otomatis ditutup sebagai cancelled tanpa aksi manual.
+					// Semua barang batal dan dana sudah kembali, jadi pesanan ikut ditutup.
 					order.Status = "cancelled"
 				}
 			}

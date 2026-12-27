@@ -20,8 +20,8 @@ func synergyItemsView(t *testing.T, f inventoryFixture, query string) []orders.S
 	}](t, response).Items
 }
 
-// EXT-001: overflow lintas barang ditolak di preview dan konfirmasi,
-// tanpa settlement/status/kredit/kas yang ter-commit.
+// Jika total seluruh barang melampaui batas, tolak pratinjau dan konfirmasi
+// tanpa mengubah setoran, status, kredit, atau kas.
 func TestSettlementOverflowRejectedAtomically(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Overflow")
@@ -45,7 +45,7 @@ func TestSettlementOverflowRejectedAtomically(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM finance_entries WHERE category='settlement'", 0)
 }
 
-// EXT-001: total tepat batas aman tetap lolos preview dan settlement.
+// Total tepat di batas aman tetap boleh dipratinjau dan disetor.
 func TestSettlementExactlyMaxAmount(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Tepat Batas")
@@ -67,7 +67,7 @@ func TestSettlementExactlyMaxAmount(t *testing.T) {
 	}
 }
 
-// EXT-002: barang sudah diambil tetap muncul di Pending sampai serah terima.
+// Barang yang sudah diambil tetap muncul di Pending sampai serah terima.
 func TestPendingIncludesPickedUpUntilDelivered(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Pending")
@@ -116,8 +116,8 @@ func TestPendingIncludesPickedUpUntilDelivered(t *testing.T) {
 	}
 }
 
-// EXT-005: cash refund toko eksplisit — nominal, rekening sumber, entri kas,
-// status barang, retry idempoten, dan tidak membuat kredit.
+// Refund tunai dari toko harus mencatat nominal, rekening sumber, kas, dan status
+// barang tanpa membuat kredit atau menggandakan transaksi saat dikirim ulang.
 func TestStoreCashRefundExplicitAndIdempotent(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Cash Refund")
@@ -156,7 +156,7 @@ func TestStoreCashRefundExplicitAndIdempotent(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM finance_entries WHERE category='store_refund'", 1)
 }
 
-// EXT-005: retur settled due Rp0 selesai tanpa kas/kredit, kedua metode.
+// Kedua metode menyelesaikan retur dengan tagihan Rp0 tanpa mengubah kas atau kredit.
 func TestSettledZeroDueReturnCompletes(t *testing.T) {
 	for _, method := range []string{"credit", "cash", ""} {
 		t.Run("method_"+method, func(t *testing.T) {
@@ -184,8 +184,8 @@ func TestSettledZeroDueReturnCompletes(t *testing.T) {
 	}
 }
 
-// EXT-003: >500 barang bisa dimuat semua lewat cursor, urutan deterministik
-// toko/keep_until/id, tanpa dobel, total jujur di tiap halaman.
+// Muat lebih dari 500 barang menurut toko, batas Keep, dan ID.
+// Setiap halaman harus menampilkan total yang benar tanpa barang ganda.
 func TestSynergyItemsPaginationBeyond500(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	storeA := createStore(t, f, "Toko Aaa")
@@ -262,7 +262,7 @@ func TestSynergyItemsPaginationBeyond500(t *testing.T) {
 	requireInventoryStatus(t, response, http.StatusBadRequest)
 }
 
-// EXT-010: finance dan settlement lewat cursor, unik, urut, total utuh.
+// Urutan dan total Buku Kas serta setoran harus tetap konsisten di semua halaman.
 // Barang/pembayaran riwayat settlement diambil batch per halaman dan
 // wajib menempel ke settlement yang benar.
 func TestFinanceAndSettlementPagination(t *testing.T) {
@@ -423,7 +423,7 @@ func TestFinanceAndSettlementPagination(t *testing.T) {
 	requireInventoryStatus(t, response, http.StatusBadRequest)
 }
 
-// EXT-006 backend: buat toko/rekening berkunci bisa di-retry aman.
+// Pengiriman ulang dengan kunci yang sama tidak menggandakan toko atau rekening.
 func TestCreateStoreAndAccountIdempotentRetry(t *testing.T) {
 	f, _, _, _ := paymentFixture(t)
 	first := sendMVP(t, f, http.MethodPost, "/api/synergy/stores", "store-key-1",

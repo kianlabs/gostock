@@ -444,7 +444,7 @@ func TestSynergyDirectPickupFromKeepWithoutReserve(t *testing.T) {
 	}
 }
 
-// Audit P2-3: settlement yang tertutup kredit tidak punya uang aktual untuk
+// Setoran yang tertutup kredit tidak punya pembayaran tunai untuk
 // dicocokkan, jadi total yang ditinjau harus ikut dijaga.
 func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
@@ -480,7 +480,7 @@ func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
 		t.Fatalf("penolakan mengubah data: %+v", after)
 	}
 
-	// D02: komposisi boleh berubah selama total sama. "ditinjau" keluar dari
+	// Komposisi boleh berubah selama total sama. "ditinjau" keluar dari
 	// eligible, "baru" tertahan, lalu barang lain dengan setoran sama masuk.
 	for _, orderID := range []int{first, second} {
 		detail := mvpOrderDetail(t, f, orderID)

@@ -111,7 +111,7 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 func TestBackupLogicalReconciliationAndV9ToV14Restore(t *testing.T) {
 	ctx := t.Context()
 	// Upgrade schema 009 -> 014 pada salinan terisolasi, buat backup, verifikasi,
-	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak (NEW11).
+	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak.
 	live := filepath.Join(t.TempDir(), "gostock.db")
 	db, err := database.Open(live)
 	if err != nil {
