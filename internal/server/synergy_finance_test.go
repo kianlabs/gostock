@@ -443,3 +443,61 @@ func TestSynergyDirectPickupFromKeepWithoutReserve(t *testing.T) {
 		t.Fatalf("view=pickup pasca ambil = %+v, want kosong", pickupList)
 	}
 }
+
+// Audit P2-3: settlement yang tertutup kredit tidak punya uang aktual untuk
+// dicocokkan, jadi total yang ditinjau harus ikut dijaga.
+func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
+	f, _, _, customerID := paymentFixture(t)
+	store := createStore(t, f, "Toko Guard")
+	deliver := func(name string, price int64) (int, int) {
+		t.Helper()
+		deduction := int64(10000)
+		orderID := createMVPOrder(t, f, synergyOrder(customerID, orders.SynergyInput{
+			StoreID: store.ID, ItemName: name, Quantity: 1, SharePrice: &price, DeductionPerPcs: &deduction,
+		}), "guard-"+name).ID
+		itemID := mvpOrderDetail(t, f, orderID).SynergyItems[0].ID
+		deliverSynergy(t, f, orderID, itemID, price, "guard-"+name)
+		return orderID, itemID
+	}
+	_, returned := deliver("retur", 200000)
+	createSettlement(t, f, "guard-awal", synergy.SettlementInput{StoreID: store.ID, ExpectedTotalDue: new(int64(190000)),
+		Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 190000}}}, http.StatusCreated)
+	synergyAction(t, f, returned, "guard-kredit", synergy.ItemAction{Action: "return_confirm", ReturnMethod: "credit",
+		Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 200000, Reference: "RET-G"}}}, http.StatusOK)
+
+	first, _ := deliver("ditinjau", 50000)
+	reviewed := settlementPreview(t, f, store.ID)
+	if reviewed.TotalDue != 40000 || reviewed.CashDue != 0 {
+		t.Fatalf("preview = %+v", reviewed)
+	}
+	input := synergy.SettlementInput{StoreID: store.ID, ExpectedTotalDue: &reviewed.TotalDue}
+
+	// Barang baru menaikkan total: ditolak tanpa memakai kredit sama sekali.
+	second, _ := deliver("baru", 60000)
+	createSettlement(t, f, "guard-berubah", input, http.StatusConflict)
+	after := settlementPreview(t, f, store.ID)
+	if after.TotalDue != 90000 || after.CreditBalance != 190000 || len(after.Items) != 2 {
+		t.Fatalf("penolakan mengubah data: %+v", after)
+	}
+
+	// D02: komposisi boleh berubah selama total sama. "ditinjau" keluar dari
+	// eligible, "baru" tertahan, lalu barang lain dengan setoran sama masuk.
+	for _, orderID := range []int{first, second} {
+		detail := mvpOrderDetail(t, f, orderID)
+		sendOrderAction(t, f, orderID, fmt.Sprintf("guard-refund-%d", orderID), orders.OrderAction{Action: "refund",
+			ExpectedRevision: detail.Revision, RefundReason: "koreksi", RefundKind: "correction",
+			Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 5000, Reference: "RF"}}}, http.StatusOK)
+	}
+	deliver("pengganti", 50000)
+	settled := createSettlement(t, f, "guard-sama", input, http.StatusCreated)
+	if len(settled.Items) != 1 || settled.Items[0].ItemName != "pengganti" || settled.TotalDue != 40000 || settled.CreditApplied != 40000 {
+		t.Fatalf("settlement = %+v", settled)
+	}
+	// Retry berkunci sama memutar ulang hasil pertama walau eligible berubah.
+	deliver("sesudah", 70000)
+	if replay := createSettlement(t, f, "guard-sama", input, http.StatusCreated); replay.ID != settled.ID {
+		t.Fatalf("replay = %+v", replay)
+	}
+	// Klien lama tanpa total tetap diterima.
+	createSettlement(t, f, "guard-lama", synergy.SettlementInput{StoreID: store.ID}, http.StatusCreated)
+}

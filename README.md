@@ -246,7 +246,7 @@ Skema 007 menyimpan urutan nomor motif per model di
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
 Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
-migrasi resmi sesuai versi snapshot (001–015). Objek tambahan atau definisi SQL
+migrasi resmi sesuai versi snapshot (001–019). Objek tambahan atau definisi SQL
 manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
 memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
 berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
@@ -301,6 +301,22 @@ sehingga **rollback tidak boleh mengganti binary saja**.
 7. Bila sudah ada transaksi baru pasca-upgrade: **jangan timpa database** tanpa
    rekonsiliasi manual atas seluruh pesanan, pembayaran, refund, setoran, dan
    catatan kas yang terjadi setelah waktu snapshot.
+
+## Refund kompensasi (skema 019)
+
+Refund sebagian pada pesanan yang sudah lunas dan diserahkan wajib menyertakan
+`refund_kind`:
+
+- `compensation`: barang tetap di pelanggan. Tagihan tetap lunas, setoran toko
+  dan jumlah Rekap Harian tidak berubah, dan uangnya tetap keluar di Buku Kas.
+- `correction`: sisa tagihan dibuka lagi dan setoran menunggu sampai lunas.
+
+Tanpa pilihan, server menolak dengan 409. Refund penuh, retur, dan pembatalan
+memakai aturan lama. Migrasi 019 menambah `orders.compensation_amount` dan tidak
+mengklasifikasi ulang refund lama. Upgrade dari 018 mengikuti runbook di atas:
+binary 018 menolak skema 019, jadi rollback wajib memakai snapshot 018 beserta
+binary dan frontend pasangannya. Perbarui juga binary verifikasi cadangan
+di luar perangkat karena verifier lama menolak skema yang lebih baru.
 
 ## Build binary
 

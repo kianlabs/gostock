@@ -188,11 +188,11 @@ export function fetchSettlements(storeId: number, signal?: AbortSignal, cursor =
   return apiRequest<SettlementPage>(`/api/synergy/stores/${storeId}/settlements?${params}`, { signal }, 15_000);
 }
 
-export function createSettlement(storeId: number, payments: PaymentEntryInput[], note = "", key = generateRequestKey()) {
+export function createSettlement(storeId: number, expectedTotalDue: number, payments: PaymentEntryInput[], note = "", key = generateRequestKey()) {
   return apiRequest<Settlement>("/api/synergy/settlements", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({ store_id: storeId, payments, note }),
+    body: JSON.stringify({ store_id: storeId, expected_total_due: expectedTotalDue, payments, note }),
   });
 }
 

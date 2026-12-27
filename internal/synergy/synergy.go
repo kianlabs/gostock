@@ -62,7 +62,7 @@ const eligibleWhere = `s.store_id=? AND s.fulfillment_status='delivered'
 	AND o.status='completed' AND o.payment_status='paid'
 	AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 		- COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
-		>= o.subtotal + o.shipping_fee`
+		+ o.compensation_amount >= o.subtotal + o.shipping_fee`
 
 func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store, error) {
 	conn, release, err := database.ReadSnapshot(ctx, db)
@@ -430,11 +430,12 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	var shippingFee, paid, refunded int64
+	var shippingFee, paid, refunded, compensation int64
 	if err := tx.QueryRowContext(ctx, `SELECT shipping_fee,
 		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='payment'),0),
-		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0)
-		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded); err != nil {
+		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0),
+		compensation_amount
+		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded, &compensation); err != nil {
 		return err
 	}
 	if status == "keep" || status == "prepared" {
@@ -462,15 +463,16 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 			}
 		}
 	}
+	compensation = orders.ClampCompensation(compensation, subtotal+shippingFee, paid-refunded)
 	paymentStatus := "unpaid"
 	switch {
 	case (status == "cancelled" || status == "completed") && refunded > 0 && paid-refunded == 0:
 		paymentStatus = "refunded"
-	case subtotal+shippingFee > 0 && paid-refunded >= subtotal+shippingFee:
+	case subtotal+shippingFee > 0 && paid-refunded+compensation >= subtotal+shippingFee:
 		paymentStatus = "paid"
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE orders SET subtotal=?,status=?,payment_status=?,updated_at=?,revision=revision+1 WHERE id=?`,
-		subtotal, status, paymentStatus, now.Unix(), orderID)
+	_, err = tx.ExecContext(ctx, `UPDATE orders SET subtotal=?,status=?,payment_status=?,compensation_amount=?,updated_at=?,revision=revision+1 WHERE id=?`,
+		subtotal, status, paymentStatus, compensation, now.Unix(), orderID)
 	return err
 }
 

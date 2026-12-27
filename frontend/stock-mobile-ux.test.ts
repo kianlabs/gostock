@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { isLowOrOutReady, sortProductsAZ, summarizeModelStock } from "./src/lib/stock-ux.ts";
 import { getSavedScrollPosition, resetNavigationForTests, saveScrollPosition } from "./src/lib/navigation.ts";
-import { buildReconcileStockRequest, nextPendingItemId, summarizeReconcileProgress, requireItemGuard, missingStockLines } from "./src/lib/reconcile-store.ts";
+import { buildReconcileStockRequest, nextPendingItemId, summarizeReconcileProgress, requireItemGuard, missingStockLines, isMatchEvidence } from "./src/lib/reconcile-store.ts";
 import type { Product } from "./src/types/product.ts";
 
 function makeProduct(id: number, name: string, motifs: Product["motifs"]): Product {
@@ -149,10 +149,18 @@ test("model photo completeness only proposes unpaired motifs and preserves Keep 
   });
   const product = makeProduct(9, "Model lengkap", [
     { id: 1, name: "Matched", image_url: "", variants: [variant(1, 7, 0), { ...variant(2, 4, 0), size: "L" }] },
-    { id: 2, name: "Missing", image_url: "", variants: [variant(3, 5, 2)] },
+    { id: 2, name: "Missing", image_url: "/api/photos/asli", thumbnail_url: "/api/photos/kecil", variants: [variant(3, 5, 2)] },
     { id: 3, name: "Zero", image_url: "", variants: [variant(4, 2, 2)] },
   ]);
   assert.deepEqual(missingStockLines(product, new Set()), []);
-  assert.deepEqual(missingStockLines(product, new Set([1])), [{ motifId: 2, motifName: "Missing", size: "M", ready: 3,
+  assert.deepEqual(missingStockLines(product, new Set([1])), [{ motifId: 2, motifName: "Missing", photoUrl: "/api/photos/kecil", size: "M", ready: 3,
     change: { variant_id: 3, quantity: 2, expected_physical: 5, expected_reserved: 2, expected_size: "M" } }]);
+});
+
+test("foto yang sudah dipasangkan adalah bukti dan tidak boleh dihapus", () => {
+  assert.equal(isMatchEvidence({ status: "pending" }), false);
+  assert.equal(isMatchEvidence({ status: "checked", matchedMotifId: 1 }), true);
+  assert.equal(isMatchEvidence({ status: "adjusted", matchedMotifId: 1 }), true);
+  // Koreksi yang ditolak server tetap menyisakan pasangan motifnya.
+  assert.equal(isMatchEvidence({ status: "pending", matchedMotifId: 1 }), true);
 });

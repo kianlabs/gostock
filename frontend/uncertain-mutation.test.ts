@@ -72,12 +72,13 @@ test("API mutasi meneruskan kunci dan payload apa adanya", async (t) => {
   await correctFinanceEntry(7, "salah", "k-koreksi");
   await synergyItemAction(3, { action: "pickup" }, "k-item");
   await bulkDeduction([1, 2], 10000, "k-bulk");
-  await createSettlement(2, [{ account_id: 1, amount: 5 }], "catatan", "k-settle");
+  await createSettlement(2, 5, [{ account_id: 1, amount: 5 }], "catatan", "k-settle");
   await createPartnerStore("Toko Uji", "k-toko");
   await createPaymentAccount({ label: "Uji", bank_name: "", holder_name: "", kind: "bank" }, "k-rekening");
   assert.deepEqual(calls.map((call) => call.key),
     ["k-manual", "k-koreksi", "k-item", "k-bulk", "k-settle", "k-toko", "k-rekening"]);
   assert.equal(JSON.parse(calls[4].body).store_id, 2);
+  assert.equal(JSON.parse(calls[4].body).expected_total_due, 5);
   assert.equal(JSON.parse(calls[3].body).deduction_per_pcs, 10000);
 });
 
