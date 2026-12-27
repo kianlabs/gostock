@@ -95,6 +95,10 @@ export interface DailyReportDraft {
   include_cash: boolean;
   message_text: string;
   locked?: DailyReportLockedInfo;
+  // Hari libur tidak dikunci sendiri; isinya masuk ke rekap hari buka berikutnya.
+  closed_day?: boolean;
+  can_change_closed?: boolean;
+  merged_dates?: string[];
 }
 
 export interface WhatsAppSettings {
@@ -128,6 +132,14 @@ export function lockDailyReport(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ date, include_cash: includeCash, cutoff }),
+  }, 15_000);
+}
+
+export function setDailyReportClosedDay(date: string, closed: boolean) {
+  return apiRequest<DailyReportDraft>("/api/daily-report/closed-day", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date, closed }),
   }, 15_000);
 }
 

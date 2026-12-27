@@ -67,6 +67,9 @@ var refundCompensationSchema string
 //go:embed migrations/020_refund_split_reference.sql
 var refundSplitReferenceSchema string
 
+//go:embed migrations/021_report_closed_days.sql
+var reportClosedDaysSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -88,6 +91,7 @@ var Migrations = [...]string{
 	customerOptionalPhoneSchema,
 	refundCompensationSchema,
 	refundSplitReferenceSchema,
+	reportClosedDaysSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.
