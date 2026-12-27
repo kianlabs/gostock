@@ -187,6 +187,12 @@ function OrderRecord({ order, retryLoad }: OrderView) {
             <span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span>
           </div>
         )}
+        {(order.compensation_amount ?? 0) > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Kompensasi, tidak ditagih ulang</span>
+            <span className="tabular-nums">{formatRupiah(order.compensation_amount ?? 0)}</span>
+          </div>
+        )}
         {emptyActive && (
           <p className="text-xs text-muted-foreground">Tidak ada barang aktif. Selesaikan pengembalian dana pelanggan dan pembatalan; pesanan tidak dapat ditambah atau dibayar lagi.</p>
         )}
@@ -688,6 +694,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const defaultRefundReason = action === "cancel" ? "Pembatalan pesanan" : "";
   const [reason, setReason] = useState("");
   const [refundReason, setRefundReason] = useState(defaultRefundReason);
+  const [refundKind, setRefundKind] = useState<OrderAction["refund_kind"]>();
   const successLabels: Partial<Record<OrderAction["action"], string>> = {
     pay: "Pembayaran dicatat",
     refund: "Refund dicatat",
@@ -699,7 +706,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  }, () => !!reason || refundReason !== defaultRefundReason
+  }, () => !!reason || !!refundKind || refundReason !== defaultRefundReason
     || rows.length > 1
     || rows.some((row) => row.account_id !== 0 || row.amount !== initialAmount || row.reference !== initialReference));
   if (stale) {
@@ -720,10 +727,14 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const needsRefund = action === "cancel" && currentNetPaid > 0;
   const blockedUnpaidComplete = action === "complete" && order.outstanding_amount > 0;
   const paymentTarget = action === "pay" ? order.outstanding_amount : currentNetPaid;
+  // Refund sebagian setelah lunas dan diserahkan: niatnya tidak terlihat dari nominal.
+  const needsRefundKind = action === "refund" && order.status === "completed" && order.outstanding_amount <= 0
+    && toPaymentEntries(rows).reduce((sum, row) => sum + row.amount, 0) < currentNetPaid;
   const paymentError = action === "pay"
     ? paymentDraftError(rows, paymentTarget)
     : action === "refund"
       ? paymentDraftError(rows, paymentTarget, { exact: false, requireReference: true })
+        ?? (needsRefundKind && !refundKind ? "Pilih jenis refund." : undefined)
         ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
       : needsRefund
         ? paymentDraftError(rows, paymentTarget, { requireReference: true })
@@ -748,6 +759,19 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         </p>
         <PaymentEntries label="Sumber refund" target={paymentTarget} rows={rows} onChange={setRows}
           disabled={mutation.busy || mutation.retryOnly} requireReference />
+        {needsRefundKind && <div role="group" aria-label="Jenis refund" className="grid gap-2">
+          {([
+            { kind: "compensation", title: "Kompensasi", detail: "Barang tetap di pelanggan. Tagihan tetap lunas dan setoran toko tidak berubah." },
+            { kind: "correction", title: "Koreksi pembayaran", detail: "Sisa tagihan dibuka lagi dan setoran toko menunggu sampai lunas." },
+          ] as const).map(({ kind, title, detail }) => (
+            <button key={kind} type="button" aria-pressed={refundKind === kind} disabled={mutation.busy || mutation.retryOnly}
+              className="min-h-11 rounded-search border border-border bg-card px-3 py-2.5 text-left text-sm disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-secondary"
+              onClick={() => setRefundKind(kind)}>
+              <span className="font-semibold">{title}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{detail}</span>
+            </button>
+          ))}
+        </div>}
         <Field label="Alasan refund">
           <textarea className={fieldClass} maxLength={300} rows={1} value={refundReason}
             disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefundReason(e.currentTarget.value)} />
@@ -808,6 +832,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
               reason,
               payments: action === "pay" || action === "refund" || needsRefund ? toPaymentEntries(rows) : undefined,
               refund_reason: action === "refund" || needsRefund ? refundReason.trim() : undefined,
+              refund_kind: needsRefundKind ? refundKind : undefined,
               expected_revision: order.revision,
               confirmed_total: action === "pay" || needsRefund ? total : undefined,
             })}>
