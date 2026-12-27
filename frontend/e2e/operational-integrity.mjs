@@ -292,6 +292,49 @@ try {
   assert.equal(await i.locator("main").getAttribute("data-enter-from"), null);
   console.log("iOS simulated history: no app transition/list fade PASS");
   await ios.close();
+
+  // Audit P2-3: a credit-covered settlement must not grow after review.
+  const settlement = await context();
+  const q = await pageOf(settlement);
+  await login(q);
+  const post = async (path, data, status) => {
+    const response = await q.request.post(path, { headers: { "Idempotency-Key": crypto.randomUUID() }, data });
+    assert.equal(response.status(), status, await response.text());
+    return response.json();
+  };
+  const buyer = await post("/api/customers", { name: "Synthetic settlement" }, 201);
+  const partner = await post("/api/synergy/stores", { name: "Toko Guard" }, 201);
+  const deliverItem = async (price) => {
+    const created = await post("/api/orders", { customer_id: buyer.id, owner: "Kyan", channel: "btc", payment_status: "paid",
+      payment_method: "cash", confirmed_total: price, items: [],
+      synergy_items: [{ store_id: partner.id, item_name: "Baju " + price, quantity: 1, share_price: price, deduction_per_pcs: 10000 }] }, 201);
+    const detail = async () => (await q.request.get("/api/orders/" + created.id)).json();
+    const itemId = (await detail()).synergy_items[0].id;
+    await post(`/api/synergy/items/${itemId}/actions`, { action: "pickup" }, 200);
+    await post(`/api/orders/${created.id}/actions`, { action: "complete", expected_revision: (await detail()).revision }, 200);
+    return itemId;
+  };
+  const returnedItem = await deliverItem(200000);
+  await post("/api/synergy/settlements", { store_id: partner.id, payments: [{ account_id: 1, amount: 190000 }] }, 201);
+  await post(`/api/synergy/items/${returnedItem}/actions`, { action: "return_confirm", return_method: "credit", reason: "cacat",
+    payments: [{ account_id: 1, amount: 200000, reference: "RET" }] }, 200);
+  await deliverItem(50000);
+  await q.goto("/#/sinergi");
+  await q.getByText("Toko & rekap", { exact: true }).click();
+  await q.getByRole("button", { name: "Lihat rekap" }).click();
+  await q.getByText("Settlement tertutup kredit toko", { exact: false }).waitFor();
+  await deliverItem(60000); // another admin, after the review
+  await q.getByRole("button", { name: /Konfirmasi settlement/ }).click();
+  await q.getByText(/Total setoran berubah dari Rp40000 menjadi Rp90000/).waitFor();
+  const storePreview = async () => (await q.request.get(`/api/synergy/stores/${partner.id}/settlement-preview`)).json();
+  assert.equal((await storePreview()).credit_balance, 190000, "rejected settlement must not use credit");
+  await q.getByRole("button", { name: "Tinjau ulang rekap" }).click();
+  await q.getByText("2 baris", { exact: true }).waitFor();
+  await q.getByRole("button", { name: /Konfirmasi settlement/ }).click();
+  await q.waitForFunction(() => !document.body.innerText.includes("Konfirmasi settlement"));
+  assert.equal((await storePreview()).credit_balance, 100000);
+  console.log("P2-3 PASS; changed total rejected, reviewed total settled");
+  await settlement.close();
   assert.deepEqual(errors, [], "Unexpected page errors");
   console.log("OPERATIONAL_INTEGRITY_E2E_PASS");
 } finally { await browser.close(); }

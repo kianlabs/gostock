@@ -52,8 +52,8 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
 
   const settle = useUncertainMutation({
     mutationFn: ({ payload, key }: {
-      payload: { payments: ReturnType<typeof toPaymentEntries>; note: string }; key: string;
-    }) => createSettlement(store.id, payload.payments, payload.note, key),
+      payload: { expectedTotalDue: number; payments: ReturnType<typeof toPaymentEntries>; note: string }; key: string;
+    }) => createSettlement(store.id, payload.expectedTotalDue, payload.payments, payload.note, key),
     persist: () => ({
       scope: "synergy:settlement",
       kindLabel: "Settlement toko Sinergi",
@@ -151,7 +151,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       retryOnly={settle.retryOnly} onRetry={settle.retry} />
     {settleConflict && (
       <div role="alert" className="grid gap-2 rounded-search bg-secondary p-3 text-sm">
-        <p>Barang eligible atau kredit toko berubah saat konfirmasi. Muat ulang rekap terbaru sebelum mengirim ulang.</p>
+        <p>Total setoran, barang eligible, atau kredit toko berubah saat konfirmasi. Muat ulang rekap terbaru sebelum mengirim ulang.</p>
         <Button type="button" variant="secondary" className="h-11 justify-self-start rounded-full px-4"
           onClick={() => { settle.reset(); void preview.refetch(); }}>
           Tinjau ulang rekap
@@ -220,6 +220,7 @@ export function SettlementPanel({ store, navigationLocked, onLockedChange, onDir
       <Button type="button" className="h-[50px] rounded-full text-base font-semibold"
         disabled={!!paymentError || navigationLocked || settleConflict || preview.isError}
         onClick={() => settle.send({
+          expectedTotalDue: data.total_due,
           payments: cashDue > 0 ? toPaymentEntries(effectiveRows) : [], note: note.trim(),
         })}>
         Konfirmasi settlement {formatRupiah(data.cash_due)}
