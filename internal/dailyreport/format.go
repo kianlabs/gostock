@@ -91,7 +91,13 @@ func writeStoreTotal(b *strings.Builder, g StoreGroup) {
 // memakai string yang sama persis dari fungsi ini.
 func BuildMessage(d Draft) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "*%s*\n\n", d.Heading)
+	fmt.Fprintf(&b, "*%s*\n", d.Heading)
+	for _, date := range d.MergedDates {
+		if day, err := parseDate(date); err == nil {
+			fmt.Fprintf(&b, "Termasuk hari libur %s\n", Heading(day))
+		}
+	}
+	b.WriteString("\n")
 	b.WriteString("*STOK SENDIRI*\n")
 	fmt.Fprintf(&b, "%d pcs\n", d.OwnNewPcs)
 	if len(d.Stores) == 0 && d.OwnNewPcs == 0 && len(d.Corrections) == 0 && d.OwnCorrPcs == 0 {

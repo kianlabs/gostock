@@ -246,7 +246,7 @@ Skema 007 menyimpan urutan nomor motif per model di
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
 Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
-migrasi resmi sesuai versi snapshot (001–020). Objek tambahan atau definisi SQL
+migrasi resmi sesuai versi snapshot (001–021). Objek tambahan atau definisi SQL
 manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
 memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
 berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
@@ -301,6 +301,15 @@ sehingga **rollback tidak boleh mengganti binary saja**.
 7. Bila sudah ada transaksi baru pasca-upgrade: **jangan timpa database** tanpa
    rekonsiliasi manual atas seluruh pesanan, pembayaran, refund, setoran, dan
    catatan kas yang terjadi setelah waktu snapshot.
+
+## Toko libur di Rekap Harian (skema 021)
+
+Tanggal yang ditandai "Toko libur" tidak dikunci sendiri. Barang dan kasnya masuk
+ke rekap hari buka berikutnya, dan pesan WA menyebut tanggal libur yang ikut.
+Tanggal transaksi di Buku Kas tidak berubah. Penandaan hanya untuk hari ini atau
+sebelumnya, dan ditolak bila tanggal itu atau sesudahnya sudah dikunci. Migrasi
+021 hanya menambah tabel `report_closed_days`; rollback memakai snapshot 020
+beserta binary dan frontend lamanya.
 
 ## Refund dibagi ke beberapa akun (skema 020)
 

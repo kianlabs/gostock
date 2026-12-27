@@ -94,6 +94,19 @@ type Draft struct {
 	IncludeCash    bool              `json:"include_cash"`
 	MessageText    string            `json:"message_text"`
 	Locked         *LockedInfo       `json:"locked,omitempty"`
+	// ClosedDay: tanggal ini libur dan tidak dikunci sendiri. MergedDates: hari
+	// libur sebelumnya yang masuk ke rekap ini (ikut tersimpan di snapshot).
+	ClosedDay       bool     `json:"closed_day,omitempty"`
+	CanChangeClosed bool     `json:"can_change_closed,omitempty"`
+	MergedDates     []string `json:"merged_dates,omitempty"`
+}
+
+// firstDay adalah tanggal kas pertama yang tercakup rekap ini.
+func (d Draft) firstDay() (time.Time, error) {
+	if len(d.MergedDates) > 0 {
+		return parseDate(d.MergedDates[0])
+	}
+	return parseDate(d.Date)
 }
 
 func parseDate(date string) (time.Time, error) {
@@ -164,16 +177,22 @@ func Window(date string) (start, end int64, err error) {
 	return start, end, err
 }
 
-// resolveWindow memakai cutoff aktual snapshot hari sebelumnya (D-1) bila sudah
-// dikunci agar tidak ada gap atau overlap antarperiode; bila D-1 belum dikunci,
-// awal periode memakai cutoff default 16.00 WIB pada D-1.
-func resolveWindow(ctx context.Context, q reportlog.DBTX, date, cutoff string) (start, end int64, normalized string, err error) {
+// resolveWindow memakai cutoff aktual snapshot hari buka sebelumnya bila sudah
+// dikunci agar tidak ada gap atau overlap antarperiode; bila belum dikunci, awal
+// periode memakai cutoff default 16.00 WIB pada hari itu. Hari libur (merged)
+// dilewati sehingga isinya masuk ke periode ini.
+func resolveWindow(ctx context.Context, q reportlog.DBTX, date, cutoff string, merged []string) (start, end int64, normalized string, err error) {
 	start, end, normalized, err = WindowForCutoff(date, cutoff)
 	if err != nil {
 		return 0, 0, "", err
 	}
+	if len(merged) > 0 {
+		if start, _, err = Window(merged[0]); err != nil {
+			return 0, 0, "", err
+		}
+	}
 	day, _ := parseDate(date)
-	prevDate := day.AddDate(0, 0, -1).Format("2006-01-02")
+	prevDate := day.AddDate(0, 0, -1-len(merged)).Format("2006-01-02")
 	var prevEnd int64
 	err = q.QueryRowContext(ctx, "SELECT window_end FROM daily_reports WHERE report_date=?", prevDate).Scan(&prevEnd)
 	if err == nil {
@@ -318,13 +337,21 @@ func Compute(ctx context.Context, q reportlog.DBTX, date string, includeCash boo
 // cutoff terpilih dan cutoff periode sebelumnya. q harus satu snapshot baca
 // (atau transaksi tulis).
 func ComputeWithCutoff(ctx context.Context, q reportlog.DBTX, date, cutoff string, includeCash bool, now int64) (Draft, error) {
-	start, end, normalized, err := resolveWindow(ctx, q, date, cutoff)
+	day, err := parseDate(date)
+	if err != nil {
+		return Draft{}, err
+	}
+	closed, err := loadClosedDays(ctx, q)
+	if err != nil {
+		return Draft{}, err
+	}
+	merged := mergedDays(day, closed)
+	start, end, normalized, err := resolveWindow(ctx, q, date, cutoff, merged)
 	if err != nil {
 		return Draft{}, err
 	}
 	d := Draft{Date: date, Cutoff: normalized, WindowStart: start, WindowEnd: end, ServerNow: now, PeriodClosed: now >= end,
-		IncludeCash: includeCash, Status: StatusDraft}
-	day, _ := parseDate(date)
+		IncludeCash: includeCash, Status: StatusDraft, ClosedDay: closed[date], MergedDates: merged}
 	d.Heading = Heading(day)
 
 	events, err := reportlog.LoadWindowEvents(ctx, q, start, end)
@@ -394,20 +421,27 @@ func ComputeWithCutoff(ctx context.Context, q reportlog.DBTX, date, cutoff strin
 	if d.Drift == nil {
 		d.Drift = []reportlog.Drift{}
 	}
-	if d.PendingEarlier, err = pendingEarlier(ctx, q, date, start); err != nil {
+	if d.PendingEarlier, err = pendingEarlier(ctx, q, date, start, closed); err != nil {
 		return Draft{}, err
 	}
 	laterDate, err := laterLockedDate(ctx, q, date)
 	if err != nil {
 		return Draft{}, err
 	}
-	if d.Cash, err = LoadCash(ctx, q, day); err != nil {
+	d.CanChangeClosed = laterDate == "" && date <= time.Unix(now, 0).In(WIB).Format("2006-01-02")
+	first, err := d.firstDay()
+	if err != nil {
+		return Draft{}, err
+	}
+	if d.Cash, err = loadCashRange(ctx, q, first, day); err != nil {
 		return Draft{}, err
 	}
 	if len(d.Blocking) > 0 {
 		d.Status = StatusIncomplete
 	}
 	switch {
+	case d.ClosedDay:
+		d.LockBlocked = closedDayReason
 	case laterDate != "":
 		d.LockBlocked = fmt.Sprintf("Rekap periode lebih baru (%s) sudah dikunci.", laterDate)
 	case !d.PeriodClosed:
@@ -484,7 +518,7 @@ func laterLockedDate(ctx context.Context, q reportlog.DBTX, date string) (string
 	return later, err
 }
 
-func pendingEarlier(ctx context.Context, q reportlog.DBTX, date string, start int64) ([]string, error) {
+func pendingEarlier(ctx context.Context, q reportlog.DBTX, date string, start int64, closed map[string]bool) ([]string, error) {
 	type span struct {
 		date       string
 		start, end int64
@@ -541,7 +575,7 @@ func pendingEarlier(ctx context.Context, q reportlog.DBTX, date string, start in
 		cand := time.Unix(at, 0).In(WIB).Add(8 * time.Hour).Format("2006-01-02")
 		for {
 			s, ok := lockedByDate[cand]
-			if !ok || at < s.end {
+			if !closed[cand] && (!ok || at < s.end) {
 				break
 			}
 			d, err := parseDate(cand)

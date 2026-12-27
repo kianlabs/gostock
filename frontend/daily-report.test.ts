@@ -4,6 +4,7 @@ import {
   DAILY_REPORT_CUTOFF_OPTIONS,
 } from "./src/api/daily-report.ts";
 import {
+  formatWibDate,
   buildWhatsAppClickToChat,
   formatPhoneDisplay,
   formatSignedRupiah,
@@ -99,4 +100,9 @@ test("pilihan cutoff Rekap Harian tepat 15.00, 15.30, dan 16.00 WIB", () => {
     DAILY_REPORT_CUTOFF_OPTIONS.map((o) => o.label),
     ["15.00 WIB", "15.30 WIB", "16.00 WIB"],
   );
+});
+
+test("formatWibDate memakai nama hari dan bulan Indonesia", () => {
+  assert.equal(formatWibDate("2026-12-27"), "Minggu, 27 Desember 2026");
+  assert.equal(formatWibDate("2027-01-01"), "Jumat, 1 Januari 2027");
 });

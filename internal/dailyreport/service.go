@@ -64,10 +64,15 @@ func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool
 	}
 	d.WindowStart, d.WindowEnd, d.Cutoff = wStart, wEnd, CutoffFromUnix(wEnd)
 	d.Status, d.MessageText, d.IncludeCash, d.CanLock, d.LockBlocked = StatusLocked, text, include == 1, false, ""
+	d.CanChangeClosed = false
 	d.ServerNow = reportlog.Now().Unix()
 	info := &LockedInfo{FinalizedAt: finalized, IncludeCash: include == 1}
 	day, _ := parseDate(date)
-	live, err := LoadCash(ctx, q, day)
+	first, err := d.firstDay()
+	if err != nil {
+		return Draft{}, false, err
+	}
+	live, err := loadCashRange(ctx, q, first, day)
 	if err != nil {
 		return Draft{}, false, err
 	}
