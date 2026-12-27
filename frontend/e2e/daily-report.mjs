@@ -12,7 +12,7 @@ const serverErrors = [];
 let page;
 
 try {
-  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("console", (msg) => {
@@ -77,6 +77,7 @@ try {
   }
 
   // Verifikasi disclosure toko default collapsed, lalu buka DINAN
+  await page.getByRole("button", { name: /Detail Toko Sinergi/ }).click();
   const dinanBtn = page.locator("button[aria-expanded]").filter({ hasText: /Dinan/i }).first();
   await dinanBtn.waitFor();
   assert.equal(await dinanBtn.getAttribute("aria-expanded"), "false", "Disclosure toko harus default collapsed");
@@ -92,6 +93,7 @@ try {
   }
 
   // Uji toggle Sertakan Rekap Kas
+  await page.getByRole("button", { name: /Pratinjau Pesan WhatsApp/ }).click();
   const preview = page.locator("pre");
   const withCashText = await preview.textContent();
   assert.ok(withCashText?.includes("*REKAP KAS HARIAN*"));
@@ -102,6 +104,7 @@ try {
   await page.waitForFunction(() => document.querySelector("pre")?.textContent?.includes("REKAP KAS HARIAN"));
 
   // Uji pengaturan nomor WhatsApp Mamah: tolak nomor tidak valid, lalu simpan valid
+  await page.getByRole("button", { name: /Pengaturan Nomor WA Mamah/ }).click();
   const phoneInput = page.locator("#wa-mamah-phone");
   await phoneInput.waitFor();
   await phoneInput.fill("02112345");

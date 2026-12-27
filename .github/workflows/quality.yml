@@ -65,17 +65,22 @@ jobs:
           set -euo pipefail
           go build -o "$RUNNER_TEMP/gostock-e2e" ./cmd/gostock
           cd frontend
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.1
-          npx --no-install playwright install --with-deps chromium
-          export GOSTOCK_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/gostock-e2e-XXXXXX")"
-          export GOSTOCK_ADDR=127.0.0.1:18747
-          export GOSTOCK_FRONTEND_DIR="$PWD/dist"
-          printf '123456\n123456\n' | "$RUNNER_TEMP/gostock-e2e" pin init
-          "$RUNNER_TEMP/gostock-e2e" > "$RUNNER_TEMP/gostock-e2e.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 50); do
-            if curl -fsS http://127.0.0.1:18747/health >/dev/null; then break; fi
-            sleep 0.2
-          done
-          FIXTURE_PIN=123456 node e2e/operational-integrity.mjs chromium http://127.0.0.1:18747
+          npm install --prefix "$RUNNER_TEMP" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/node_modules/playwright/index.mjs"
+          "$RUNNER_TEMP/node_modules/.bin/playwright" install --with-deps chromium webkit
+          # Kedua fixture Go memeriksa hasil di database setelah interaksi browser.
+          (cd .. && go test -count=1 -run '^(TestOrderRetryBrowser|TestDailyReportBrowser)$' ./internal/server)
+          for engine in chromium webkit; do (
+            export GOSTOCK_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/gostock-e2e-XXXXXX")"
+            export GOSTOCK_ADDR=127.0.0.1:18747
+            export GOSTOCK_FRONTEND_DIR="$PWD/dist"
+            printf '123456\n123456\n' | "$RUNNER_TEMP/gostock-e2e" pin init
+            "$RUNNER_TEMP/gostock-e2e" > "$RUNNER_TEMP/gostock-e2e.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in $(seq 1 50); do
+              if curl -fsS http://127.0.0.1:18747/health >/dev/null; then break; fi
+              sleep 0.2
+            done
+            FIXTURE_PIN=123456 node e2e/operational-integrity.mjs "$engine" http://127.0.0.1:18747
+          ); done
