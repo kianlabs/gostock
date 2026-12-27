@@ -42,8 +42,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const [rows, setRows] = useState<MotifDraft[]>(() =>
     bulk ? [] : [{ id: 0, name: "", variants: applySizes([], initialSizes), customSizes: false }]);
   const [sizes, setSizes] = useState<string[]>(() => initialSizes);
-  const defaultPhoto = undefined;
-  const [modelPhoto, setModelPhoto] = useState<string | undefined>(defaultPhoto);
+  const [modelPhoto, setModelPhoto] = useState<string | undefined>();
   const [batchPrice, setBatchPrice] = useState("");
   const [view, setView] = useState<"summary" | "detail">("detail");
   const [incompleteOnly, setIncompleteOnly] = useState<Set<number>>();
@@ -63,7 +62,7 @@ export function MotifCreate({ product, bulk, onClose, onSaved }: {
   const states = rows.map((row) => readMotifDraft(row, price ?? null));
   const total = states.reduce((sum, state) => sum + state.stock, 0);
   const complete = states.filter((state) => !state.error).length;
-  const dirty = !!batchPrice || modelPhoto !== defaultPhoto
+  const dirty = !!batchPrice || modelPhoto !== undefined
     || rows.some((row) => row.photo || row.name || row.variants.some((v) => v.stock !== "" || v.price !== ""));
   const title = bulk ? "Tambah banyak motif" : "Tambah motif";
   const save = useMutation({

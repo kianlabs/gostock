@@ -5,16 +5,6 @@ import { cn } from "@/lib/utils";
 import { CatalogPhoto, type CatalogPhotoSource } from "./catalog-photo";
 import { catalogNumber, formatRupiah } from "./catalog-format";
 
-export type MotifStockControl =
-  | {
-      kind: "stepper";
-      size: string;
-      physical: number;
-      onDecrease?: () => void;
-      onIncrease?: () => void;
-    }
-  | { kind: "adjust"; size: string; onAdjust?: () => void };
-
 export interface MotifSizeQuick {
   id: number;
   size: string;
@@ -32,7 +22,6 @@ export interface CatalogMotif {
   keep: number;
   sizes?: readonly MotifSizeQuick[];
   photo?: CatalogPhotoSource;
-  stockControl?: MotifStockControl;
   keepHref?: string;
   onRestock?: () => void;
 }
