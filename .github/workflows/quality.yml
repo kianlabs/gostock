@@ -33,7 +33,7 @@ jobs:
       - run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o "$RUNNER_TEMP/gostock" ./cmd/gostock
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -52,3 +52,30 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Browser regression on synthetic database
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/gostock-e2e" ./cmd/gostock
+          cd frontend
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          npx --no-install playwright install --with-deps chromium
+          export GOSTOCK_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/gostock-e2e-XXXXXX")"
+          export GOSTOCK_ADDR=127.0.0.1:18747
+          export GOSTOCK_FRONTEND_DIR="$PWD/dist"
+          printf '123456\n123456\n' | "$RUNNER_TEMP/gostock-e2e" pin init
+          "$RUNNER_TEMP/gostock-e2e" > "$RUNNER_TEMP/gostock-e2e.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18747/health >/dev/null; then break; fi
+            sleep 0.2
+          done
+          FIXTURE_PIN=123456 node e2e/operational-integrity.mjs chromium http://127.0.0.1:18747

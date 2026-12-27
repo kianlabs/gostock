@@ -894,3 +894,37 @@ type deleteConfirmation struct {
 	Name     string          `json:"name"`
 	Variants []deleteVariant `json:"variants"`
 }
+
+// A full-model WhatsApp review must preserve Keep and roll back the entire
+// correction if a concurrent order changed even one reservation.
+func TestInventoryMissingMotifCorrectionChecksKeepAtomically(t *testing.T) {
+	f := newInventoryFixture(t)
+	path := f.createModel()
+	motif := f.createMotif(path, `[{"size":"M","stock":5},{"size":"L","stock":7}]`)
+	first, second := motif.Variants[0], motif.Variants[1]
+	if _, err := f.db.Exec("UPDATE variants SET reserved=CASE id WHEN ? THEN 2 ELSE 4 END WHERE id IN (?,?)", first.ID, first.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := fmt.Sprintf(`{"reason":"koreksi","changes":[
+		{"variant_id":%d,"quantity":2,"expected_physical":5,"expected_reserved":2,"expected_size":"M"},
+		{"variant_id":%d,"quantity":3,"expected_physical":7,"expected_reserved":3,"expected_size":"L"}
+	]}`, first.ID, second.ID)
+	requireInventoryStatus(t, f.json(http.MethodPost, path+"/stock", stale, "missing-stale"), http.StatusConflict)
+	current := f.model(path).Motifs[0].Variants
+	if current[0].Stock != 5 || current[1].Stock != 7 {
+		t.Fatalf("partial update after stale Keep: %+v", current)
+	}
+	valid := fmt.Sprintf(`{"reason":"koreksi","changes":[
+		{"variant_id":%d,"quantity":2,"expected_physical":5,"expected_reserved":2,"expected_size":"M"},
+		{"variant_id":%d,"quantity":4,"expected_physical":7,"expected_reserved":4,"expected_size":"L"}
+	]}`, first.ID, second.ID)
+	requireInventoryStatus(t, f.json(http.MethodPost, path+"/stock", valid, "missing-confirmed"), http.StatusOK)
+	requireInventoryStatus(t, f.json(http.MethodPost, path+"/stock", valid, "missing-confirmed"), http.StatusOK)
+	current = f.model(path).Motifs[0].Variants
+	for _, v := range current {
+		if v.Stock != v.Reserved || v.Available != 0 {
+			t.Fatalf("Keep not preserved: %+v", v)
+		}
+	}
+	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='koreksi'", 2)
+}

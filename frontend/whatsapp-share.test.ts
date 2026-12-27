@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   chunkShareBatches, extractFreshCatalog, MAX_SHARE_PHOTOS, reconcileSelectedWithCatalog,
   resizedDimensions, selectAllReadyIds, shareCandidates, shareCaption, shareFileName, sharePlan,
-  toggleModelSelection,
+  toggleModelSelection, stableShareBatches,
 } from "./src/lib/whatsapp-share.ts";
 import type { Product } from "./src/types/product.ts";
 
@@ -179,4 +179,24 @@ test("Fast Pick mendukung 105+ foto, pilih semua ready, pilih per model, deselec
   const reconciled = reconcileSelectedWithCatalog(selectAllReadyIds(allCandidates), shrunk);
   assert.equal(reconciled.removedCount, 3);
   assert.equal(reconciled.valid.length, 102);
+});
+
+test("stable Fast Pick keeps opened photos out of remaining groups after stock changes", () => {
+  const candidates = Array.from({ length: 13 }, (_, i) => ({
+    productId: 1, motifId: i + 1, productName: "Model", motifName: String(i + 1),
+    photoUrl: "/api/photos/" + i, ready: 1, sizes: [{ size: "M", ready: 1, price: 85000 }],
+  }));
+  const ids = selectAllReadyIds(candidates);
+  const original = stableShareBatches(ids, candidates, new Set());
+  const opened = new Set(original[0].items.map(({ motifId }) => motifId));
+  const after = stableShareBatches(ids, candidates.slice(1).reverse(), opened);
+  assert.equal(after[0].queueId, original[0].queueId);
+  assert.equal(after[0].opened, true);
+  assert.equal(after[1].queueId, original[1].queueId);
+  assert.deepEqual(after[1].items.map(({ motifId }) => motifId), [11, 12, 13]);
+  const incomplete = stableShareBatches(ids, candidates, new Set([1, 2, 3]));
+  assert.deepEqual(incomplete[0].items.map(({ motifId }) => motifId), [4, 5, 6, 7, 8, 9, 10]);
+  const emptyFirst = stableShareBatches(ids, candidates.slice(10), opened);
+  assert.equal(emptyFirst[0].queueId, original[1].queueId);
+  assert.equal(emptyFirst[0].opened, false);
 });

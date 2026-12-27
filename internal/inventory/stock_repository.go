@@ -49,6 +49,9 @@ func validateStockRequest(request StockRequest) error {
 		if change.Quantity == nil || *change.Quantity < 0 || *change.Quantity > MaxValue {
 			return httpapi.InputError("Stok fisik harus berupa bilangan bulat nonnegatif.")
 		}
+		if change.ExpectedReserved != nil && (*change.ExpectedReserved < 0 || *change.ExpectedReserved > MaxValue) {
+			return httpapi.InputError("Jumlah Keep awal tidak valid.")
+		}
 		if request.Reason == "barang_masuk" && *change.Quantity == 0 {
 			return httpapi.InputError("Jumlah barang masuk harus lebih dari nol.")
 		}
@@ -111,6 +114,9 @@ func applyStockChange(ctx context.Context, tx *sql.Tx, productID int, reason str
 	// Koreksi menetapkan jumlah fisik akhir. Restock mengirim selisih saja.
 	if change.Expected != nil && *change.Expected != before.Stock {
 		return StockChangeReceipt{}, false, fmt.Errorf("%w: muat ulang stok fisik", database.ErrConflict)
+	}
+	if change.ExpectedReserved != nil && *change.ExpectedReserved != before.Reserved {
+		return StockChangeReceipt{}, false, fmt.Errorf("%w: jumlah Keep berubah, muat ulang stok", database.ErrConflict)
 	}
 	after := *change.Quantity
 	if reason == "barang_masuk" {

@@ -107,6 +107,37 @@ export function chunkShareBatches(
   return batches;
 }
 
+// Slot tetap ditentukan oleh ID pilihan awal, bukan array ready yang dapat
+// berubah sewaktu admin lain menjual barang. Foto yang sudah dibuka tidak
+// masuk ulang ke slot yang masih memiliki foto belum dibuka.
+export interface StableShareBatch extends ShareBatch {
+  queueId: string;
+  ordinal: number;
+  opened: boolean;
+}
+export function stableShareBatches(
+  selectedIds: ReadonlySet<number>, candidates: readonly ShareCandidate[],
+  openedIds: ReadonlySet<number>, batchSize = MAX_SHARE_PHOTOS,
+): StableShareBatch[] {
+  if (batchSize <= 0) return [];
+  const ids = [...selectedIds];
+  const byId = new Map(candidates.map((candidate) => [candidate.motifId, candidate]));
+  const groups: Omit<StableShareBatch, "index" | "total">[] = [];
+  for (let start = 0; start < ids.length; start += batchSize) {
+    const slot = ids.slice(start, start + batchSize);
+    const ready = slot.flatMap((id) => byId.has(id) ? [byId.get(id)!] : []);
+    if (!ready.length) continue;
+    const unopened = ready.filter(({ motifId }) => !openedIds.has(motifId));
+    const items = unopened.length ? unopened : ready;
+    groups.push({
+      queueId: slot.join(","), ordinal: start / batchSize,
+      items, opened: unopened.length === 0,
+      key: items.map(candidateSnapshotKey).join("|"),
+    });
+  }
+  return groups.map((group, index) => ({ ...group, index, total: groups.length }));
+}
+
 export function shareCandidates(products: readonly Product[]): ShareCandidate[] {
   const result: ShareCandidate[] = [];
   for (const product of products) {

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 import { HeaderActions } from "@/components/auth/header-actions";
+import { isIOSWebKit } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { activeTabFromHash, getSavedScrollPosition } from "@/lib/navigation";
 import { BottomNav, DesktopSidebar, type BottomNavProps } from "./bottom-nav";
@@ -19,7 +20,9 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
   const mainId = useId();
   const mainRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Natural Safari history restoration should not compete with app focus/scroll.
+    if (isIOSWebKit() && !enterFrom) return;
     if (enterFrom === "right") {
       window.scrollTo(0, 0);
       mainRef.current?.focus({ preventScroll: true });
@@ -55,7 +58,7 @@ export function AppLayout({ children, mainClassName, navigation, footer, enterFr
           id={mainId}
           ref={mainRef}
           tabIndex={-1}
-          data-enter-from={enterFrom}
+          data-enter-from={isIOSWebKit() ? undefined : enterFrom}
           className={cn(
             "app-main mx-auto w-full max-w-md flex-1 px-4 pt-[max(16px,env(safe-area-inset-top,0px))] focus:outline-none md:max-w-5xl md:px-8 md:pt-8 md:pb-24 xl:max-w-6xl",
             // Nav bawah sticky di aliran layout, jadi ruang bawah cukup

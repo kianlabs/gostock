@@ -6,12 +6,14 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { installOverlayBackListener } from "@/lib/use-overlay-back";
 import { guardDraftNavigation } from "@/lib/use-draft-guard";
 import { ConfirmDialogProvider } from "@/lib/confirm-dialog";
+import { isIOSWebKit } from "@/lib/motion";
 import { applyThemeToDocument, getTheme } from "@/lib/theme";
 import { registerServiceWorker } from "@/api/notifications";
 import WorkspaceApp from "./workspace-app";
 import "./index.css";
 
 applyThemeToDocument(getTheme());
+if (isIOSWebKit()) document.documentElement.dataset.iosWebkit = "true";
 installOverlayBackListener();
 guardDraftNavigation();
 // Registrasi tidak meminta izin notifikasi; izin hanya dari lonceng di

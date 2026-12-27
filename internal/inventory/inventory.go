@@ -41,10 +41,11 @@ type MotifInput struct {
 }
 
 type StockChange struct {
-	ExpectedSize string `json:"expected_size,omitempty"`
-	VariantID    int    `json:"variant_id"`
-	Quantity     *int   `json:"quantity"`
-	Expected     *int   `json:"expected_physical"`
+	ExpectedSize     string `json:"expected_size,omitempty"`
+	VariantID        int    `json:"variant_id"`
+	Quantity         *int   `json:"quantity"`
+	Expected         *int   `json:"expected_physical"`
+	ExpectedReserved *int   `json:"expected_reserved,omitempty"`
 }
 
 type StockRequest struct {

@@ -24,6 +24,15 @@ export function consumeProgrammaticNavigation(): boolean {
 }
 
 export function transitionPage(back: boolean, update: () => void, tabs = false) {
+  if (isIOSWebKit()) {
+    if (current) {
+      try { current.skipTransition?.(); } catch { /* already finished */ }
+      current = undefined;
+    }
+    delete document.documentElement.dataset.travel;
+    update();
+    return;
+  }
   if (!document.startViewTransition || reducedMotion() || document.hidden) {
     update();
     return;
@@ -65,7 +74,7 @@ export function useMovingList() {
   const previous = useRef(new Map<HTMLElement, { x: number; y: number }>());
   useLayoutEffect(() => {
     const list = ref.current;
-    if (!list || reducedMotion() || !Element.prototype.animate) {
+    if (!list || isIOSWebKit() || reducedMotion() || !Element.prototype.animate) {
       previous.current.clear();
       return;
     }

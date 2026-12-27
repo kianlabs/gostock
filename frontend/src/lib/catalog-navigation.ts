@@ -86,13 +86,13 @@ interface CatalogLocation {
 
 function syncLocation(previous: CatalogLocation, hash: string, skipMotion = false): CatalogLocation {
   if (hash === previous.hash) return previous;
+  if (skipMotion) return { hash, enterFrom: undefined };
   const from = readRoute(previous.hash);
   const to = readRoute(hash);
   if (from && to && catalogHref(from).split("?")[0] === catalogHref(to).split("?")[0] &&
     (!("view" in from) || !("view" in to) || from.view === to.view)) {
     return { ...previous, hash };
   }
-  if (skipMotion) return { hash, enterFrom: undefined };
   const isReturning = from && to && depth[to.kind] < depth[from.kind];
   return { hash, enterFrom: isReturning ? "left" : "right" };
 }
