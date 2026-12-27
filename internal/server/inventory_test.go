@@ -928,3 +928,21 @@ func TestInventoryMissingMotifCorrectionChecksKeepAtomically(t *testing.T) {
 	}
 	f.count("SELECT COUNT(*) FROM stock_movements WHERE reason='koreksi'", 2)
 }
+
+func TestSizeCreateRetry(t *testing.T) {
+	f := newInventoryFixture(t)
+	model := f.createModel()
+	motif := f.createMotif(model, `[{"size":"M","stock":1}]`)
+	path := fmt.Sprintf("%s/motifs/%d/variants", model, motif.ID)
+	const body = `{"size":"L","stock":3,"price":null}`
+	first := f.json("POST", path, body, "create")
+	requireInventoryStatus(t, first, 201)
+	replay := f.json("POST", path, body, "create")
+	requireInventoryStatus(t, replay, 201)
+	if first.Body.String() != replay.Body.String() {
+		t.Fatal("hasil retry berbeda")
+	}
+	requireInventoryStatus(t, f.json("POST", path, body, "other"), 400)
+	requireInventoryStatus(t, f.json("POST", path, `{"size":"XL","stock":3}`, "create"), 409)
+	f.count("SELECT COUNT(*) FROM variants WHERE size='L' AND stock=3", 1)
+}
