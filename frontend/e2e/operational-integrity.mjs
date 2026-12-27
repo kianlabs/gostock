@@ -264,9 +264,19 @@ try {
   await r.getByRole("heading", { name: "Cocokkan Stok" }).waitFor();
   await r.locator("input[type=file]").setInputFiles([photos(1)[0],
     { name: "rusak.jpg", mimeType: "image/jpeg", buffer: Buffer.from("bukan gambar") }, ...photos(3).slice(1)]);
-  await r.getByRole("alert").filter({ hasText: /3 foto ditambahkan, 1 tidak dapat dibaca: rusak.jpg/ }).waitFor();
+  const failedPhotos = r.getByRole("alert", { name: "Foto gagal diimpor" });
+  await failedPhotos.getByText("rusak.jpg").waitFor();
   assert.equal(await r.getByRole("button", { name: /Buka foto/ }).count(), 3);
   console.log("P3-2 PASS; corrupt photo skipped and named, 3 others kept");
+  // Keep on a motif that will not appear in the WA list.
+  const keepCustomer = await r.request.post("/api/customers", { data: { name: "Keep bukti foto" } });
+  const keepOrder = await r.request.post("/api/orders", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { customer_id: (await keepCustomer.json()).id, owner: "Kyan", channel: "btc", payment_status: "unpaid",
+      payment_method: "cash", confirmed_total: 85000,
+      items: [{ variant_id: (await currentProduct(r, evidence.id)).motifs[2].variants[0].id, quantity: 1, expected_size: "M" }] },
+  });
+  assert.equal(keepOrder.status(), 201, await keepOrder.text());
 
   const matchCurrent = async (index) => {
     await r.locator("#reconcile-model-select").selectOption(String(evidence.id));
@@ -304,6 +314,49 @@ try {
   await r.getByRole("button", { name: "Hapus foto 3" }).click();
   await r.getByRole("button", { name: "Hapus", exact: true }).click();
   await r.getByText(/2 \/ 2 selesai/).waitFor();
+  // Everything is matched, but the failed photo blocks the correction across reloads.
+  await r.reload();
+  await failedPhotos.getByText("rusak.jpg").waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0, "failed import must block missing-motif correction");
+  const broken = { name: "rusak.jpg", mimeType: "image/jpeg", buffer: Buffer.from("tetap rusak") };
+  await failedPhotos.getByLabel("Pilih ulang foto gagal").setInputFiles(broken); // guard: no target chosen
+  await failedPhotos.getByText("2 foto gagal diimpor").waitFor();
+  const reimport = async (file) => {
+    const chooser = r.waitForEvent("filechooser");
+    await failedPhotos.getByRole("button", { name: "Pilih ulang rusak.jpg" }).first().click();
+    await (await chooser).setFiles(file);
+  };
+  await reimport(photos(1)[0]);
+  await failedPhotos.getByText("1 foto gagal diimpor").waitFor();
+  await r.getByRole("button", { name: "Hapus foto 3" }).waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await r.getByRole("button", { name: "Hapus foto 3" }).click();
+  await r.getByRole("button", { name: "Hapus", exact: true }).click();
+  await r.getByText(/2 \/ 2 selesai/).waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Kembali", exact: true }).click(); // declining keeps the block
+  await failedPhotos.waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Ya, sudah lengkap" }).click();
+  await r.locator("#missing-model").waitFor();
+  await r.reload();
+  await r.locator("#missing-model").waitFor();
+  assert.equal(await failedPhotos.count(), 0);
+  // App killed mid-import: the photo that never finished is still known.
+  await r.evaluate(() => { window.createImageBitmap = () => new Promise(() => {}); });
+  await r.getByLabel("Pilih foto WhatsApp untuk dicocokkan").setInputFiles({ ...photos(1)[0], name: "terputus.png" });
+  await r.getByRole("button", { name: /Menyiapkan 1\/1/ }).waitFor();
+  await r.waitForFunction(() => !document.querySelector("#missing-model"));
+  await r.reload();
+  await failedPhotos.getByText("terputus.png").waitFor();
+  assert.equal(await r.locator("#missing-model").count(), 0);
+  if (process.env.SHOT) await r.screenshot({ path: process.env.SHOT });
+  await failedPhotos.getByRole("button", { name: /Daftar foto sudah lengkap/ }).click();
+  await r.getByRole("button", { name: "Ya, sudah lengkap" }).click();
+  await r.locator("#missing-model").waitFor();
+  console.log("FAILED_IMPORT PASS; block persists across reload until re-import or explicit confirmation");
   // Real stock from the server; only the photo reference is synthetic.
   await r.route("**/api/photos/*", route => route.fulfill({ contentType: "image/png", body: png }));
   await r.route("**/api/products", async route => {
@@ -337,9 +390,10 @@ try {
     return images.length === 2 && images.every((image) => image.naturalWidth > 0);
   });
   await missingList.getByText("Ukuran L").waitFor();
-  await missingList.getByText("Keep 0").first().waitFor();
+  await missingList.getByText("Keep 0").waitFor();
+  await missingList.getByText("Keep 1 tetap").waitFor();
   await markMissing();
-  assert.deepEqual(await stocks(), [5, 6, 0, 0]);
+  assert.deepEqual(await stocks(), [5, 6, 1, 0], "one Keep piece stays");
   console.log("P2-1 PASS; matched motifs untouched, evidence photos locked");
   await r.reload(); // Undo survives a reload
   let undoKey;
@@ -354,7 +408,7 @@ try {
   const undoRetry = r.waitForRequest(q => q.url().endsWith("/stock/undo"));
   await undoMissing();
   assert.equal((await undoRetry).headers()["idempotency-key"], undoKey);
-  await r.getByText(/9 pcs ready dikembalikan/).waitFor();
+  await r.getByText(/8 pcs ready dikembalikan/).waitFor();
   assert.deepEqual(await stocks(), [5, 6, 7, 2]);
   await reviewModel(); // undone model can be reviewed again
   await markMissing();
@@ -367,7 +421,7 @@ try {
   await undoMissing();
   await r.getByRole("alert").filter({ hasText: /berubah/ }).first().waitFor();
   await r.getByRole("button", { name: "Urungkan koreksi Bukti Foto" }).waitFor({ state: "detached" });
-  assert.deepEqual(await stocks(), [5, 6, 0, 4], "rejected undo must not restore any size");
+  assert.deepEqual(await stocks(), [5, 6, 1, 4], "rejected undo must not restore any size");
   console.log("P2-4 PASS; undo replay-safe, all-or-nothing, rejected after later stock change");
   await remediation.close();
 
