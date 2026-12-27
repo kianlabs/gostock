@@ -76,7 +76,7 @@ func TestOrderScheduleRejectsCustomKeepAndExpiredFulfillment(t *testing.T) {
 }
 
 func TestOrderScheduleAfter1500WIBToday2359PreservesKeepCutoff(t *testing.T) {
-	// REV07-SCH01: setelah 15.00 WIB, jadwal hari ini pukul 23:59 WIB tetap valid
+	// Setelah 15.00 WIB, jadwal hari ini pukul 23:59 WIB tetap valid
 	// sementara cutoff Keep tetap otomatis pukul 15.00 WIB hari berikutnya.
 	after1500 := time.Date(2026, 12, 25, 15, 5, 0, 0, WIB)
 	today1500 := time.Date(2026, 12, 25, 15, 0, 0, 0, WIB).Unix()

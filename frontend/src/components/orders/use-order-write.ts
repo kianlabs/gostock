@@ -19,7 +19,7 @@ import { sendBlockedUntilReview } from "@/lib/use-uncertain-mutation";
 type Request = { path: string; body: OrderInput | OrderAction; key: string };
 
 // Selaraskan persis dengan scope inventory_requests di backend (internal/orders/order_http.go)
-// dan gunakan label generik tanpa data pribadi/nominal (EXT006-PRIV).
+// dan gunakan label generik tanpa data pribadi/nominal.
 function orderPersistMeta(path: string) {
   if (path === "/api/orders") {
     return { scope: "orders:create", kindLabel: "Pencatatan pesanan" };

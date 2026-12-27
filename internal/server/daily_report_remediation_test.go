@@ -13,8 +13,8 @@ import (
 
 const dayD2 = "2026-12-25"
 
-// DR-001 (P1): item Rp85.000, potongan NULL, pickup+lunas sebelum cutoff;
-// setelah cutoff refund penuh tanpa mengurangi barang, harga share berubah ke Rp100.000,
+// Barang Rp85.000 tanpa potongan diambil dan dilunasi sebelum batas waktu.
+// Setelah batas waktu ada refund penuh tanpa mengurangi barang, harga share berubah ke Rp100.000,
 // lalu potongan diisi Rp90.000. Nilai lama tidak boleh menjadi -Rp5.000;
 // harus tampil eksplisit sebagai (nominal belum lengkap) dan tidak memblokir kunci selamanya.
 func TestDailyReportDR001HistoricalValuationPriceChangeAfterCutoff(t *testing.T) {
@@ -66,7 +66,7 @@ func TestDailyReportDR001HistoricalValuationPriceChangeAfterCutoff(t *testing.T)
 	}
 }
 
-// DR-002 (P2): penguncian berurutan ditegakkan secara atomik di server.
+// Penguncian berurutan ditegakkan secara atomik di server.
 // Periode terdahulu yang berisi event belum terkunci memblokir penguncian periode berikutnya (409).
 // Periode kosong boleh dilewati; setelah periode terdahulu dikunci, periode berikutnya kembali bisa dikunci.
 func TestDailyReportDR002SequentialLockEnforcedAndEmptySkipped(t *testing.T) {
@@ -99,7 +99,7 @@ func TestDailyReportDR002SequentialLockEnforcedAndEmptySkipped(t *testing.T) {
 	}
 }
 
-// DR-003 (P2): 50 GET berulang menghasilkan urutan baris koreksi identik 100% (negatif dahulu),
+// 50 GET berulang menghasilkan urutan baris koreksi identik 100% (negatif dahulu),
 // dan pratinjau identik dengan snapshot saat dikunci.
 func TestDailyReportDR003DeterministicLineOrdering50RepeatedGET(t *testing.T) {
 	e := newReportEnv(t, "Javaz")

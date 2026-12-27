@@ -85,7 +85,7 @@ export function WhatsAppShareScreen() {
   const activeBatch = batches.find((batch) => batch.queueId === activeQueueId) ?? batches.find((batch) => !batch.opened) ?? batches[0];
   const safeBatchIndex = activeBatch?.index ?? 0;
 
-  // Foto terikat ke snapshot katalog lengkap lewat key batch (NEW13). Teks yang
+  // Foto terikat ke snapshot katalog lengkap lewat key batch. Teks yang
   // diedit terikat ke isi teks otomatisnya (model dan harga): perubahan harga
   // membatalkannya, sedangkan stok yang terjual di tengah antrean tidak.
   const captionCandidates = captionItems(selected, progress.opened);

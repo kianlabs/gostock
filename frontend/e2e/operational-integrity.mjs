@@ -53,7 +53,7 @@ try {
   const product = await create.json();
   const variant = product.motifs[0].variants.find((v) => v.size === "M");
 
-  // GS-01 & GS-04: untouched draft remains blocked after an actual concurrent restock.
+  // Draft tetap diblokir jika stok berubah di perangkat lain.
   await startQueue(page, 1);
   await openMatch(page, product, 1, "M");
   const check = page.getByRole("button", { name: /Konfirmasi sudah dicek/ });
@@ -88,7 +88,7 @@ try {
   let catalogGets = 0;
   page.on("request", r => { if (r.method() === "GET" && r.url().endsWith("/api/products")) catalogGets++; });
   await page.getByRole("button", { name: /Konfirmasi koreksi/ }).click();
-  // P3-3: the other size of the same motif follows without a manual reload.
+  // Stok ukuran lain pada motif yang sama ikut diperbarui tanpa memuat ulang halaman.
   await page.getByText("1 ukuran sudah dicek, 1 belum.").waitFor();
   assert.equal(await page.getByRole("textbox", { name: "jumlah fisik L" }).inputValue(), "4");
   assert.equal(await page.getByRole("button", { name: "Muat ulang stok" }).count(), 0);
@@ -99,7 +99,7 @@ try {
   console.log("GS-01 and GS-04 PASS; catalog refresh=1");
   await first.close();
 
-  // GS-02: independent tabs update different items while one commit loses its HTTP response.
+  // Dua tab mengubah barang berbeda dan salah satu respons hilang.
   const shared = await context();
   const a = await pageOf(shared);
   await login(a);
@@ -248,7 +248,7 @@ try {
   console.log("COMPLETE_MODEL PASS; 3 ready→0, Keep=2; matched + other model unchanged, replay safe");
   await multi.close();
 
-  // Audit P2-1/P2-4/P2-5/P3-2: evidence, thumbnails, safe undo, Back, partial import.
+  // Uji foto bukti, pratinjau, pembatalan, navigasi kembali, dan impor sebagian.
   const remediation = await context();
   const r = await pageOf(remediation);
   await login(r);
@@ -512,7 +512,7 @@ try {
   console.log("RESTORED_DB PASS; old requests released explicitly, stock untouched, session usable");
   await restored.close();
 
-  // GS-03: stock change in an already opened batch must not shift next payload.
+  // Perubahan stok tidak boleh menggeser urutan foto berikutnya.
   const whatsapp = await context();
   const w = await pageOf(whatsapp);
   await login(w);
@@ -544,7 +544,7 @@ try {
   assert.equal(sent[1].filter(name => sent[0].includes(name)).length, 0);
   console.log("GS-03 PASS; 10+3 photos, zero duplicates");
 
-  // Audit P2-6/P3-4: progress survives route change, reload and a killed share sheet.
+  // Progres tetap ada setelah pindah layar, memuat ulang, atau menutup panel berbagi.
   await w.getByText(/0 kamu tandai terkirim · 13 baru dibuka/).waitFor();
   await w.getByRole("button", { name: "Mulai baru" }).click();
   await w.getByRole("alertdialog").or(w.getByRole("dialog")).getByRole("button", { name: "Mulai baru" }).click();
@@ -621,7 +621,7 @@ try {
   console.log("iOS simulated history: no app transition/list fade PASS");
   await ios.close();
 
-  // Audit P2-3: a credit-covered settlement must not grow after review.
+  // Setoran yang tertutup kredit tidak boleh bertambah setelah ditinjau.
   const settlement = await context();
   const q = await pageOf(settlement);
   await login(q);
@@ -758,7 +758,7 @@ try {
   console.log("ORDER_RESTOCK PASS; draft kept, lost response adds once, stale stock rejected");
   await quickPage.close();
 
-  // P2-2: compensation for delivered goods keeps the bill paid and the store obligation intact.
+  // Kompensasi setelah serah terima tidak mengubah status lunas atau kewajiban setoran.
   await deliverItem(80000);
   const orderId = (await (await q.request.get("/api/orders?customer=" + buyer.id)).json()).orders.find((order) => order.subtotal === 80000).id;
   const orderNow = async () => (await q.request.get("/api/orders/" + orderId)).json();

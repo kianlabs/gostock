@@ -207,7 +207,7 @@ type OrderPage struct {
 	ServerNow int64        `json:"server_now"`
 }
 
-// Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB (UX-07).
+// Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB.
 // Waktu pencatatan (created_at) tetap disimpan terpisah sebagai histori.
 const orderGroupKeySQL = `CASE
 	WHEN o.status IN ('keep','prepared') AND o.fulfillment_at>0 AND o.fulfillment_at<? THEN 'overdue'

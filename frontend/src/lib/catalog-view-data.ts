@@ -48,14 +48,6 @@ export function toMotifGallery(product: Product) {
     summary.keep += stock.keep;
     summary.ready += stock.ready;
 
-    const [variant] = motif.variants;
-    let stockControl: CatalogMotif["stockControl"];
-    if (motif.variants.length === 1) {
-      stockControl = { kind: "stepper", size: variant.size, physical: variant.stock };
-    } else if (motif.variants.length > 1) {
-      stockControl = { kind: "adjust", size: motif.variants.map(({ size }) => size).join(", ") };
-    }
-
     const sizes: MotifSizeQuick[] = motif.variants.map((variant) => ({
       id: variant.id,
       size: variant.size,
@@ -73,7 +65,6 @@ export function toMotifGallery(product: Product) {
       keep: stock.keep,
       sizes,
       photo: getPhoto(motif, ""),
-      stockControl,
     };
   });
   return { summary, motifs };

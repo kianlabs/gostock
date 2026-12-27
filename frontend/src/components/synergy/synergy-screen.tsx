@@ -107,7 +107,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
     setEntryOrderId(routeOrderId);
     setSelected(new Set());
   }
-  // Draft biasa (belum disubmit) dipisahkan dari kunci transaksi belum pasti (NEW14).
+  // Pisahkan draf yang belum dikirim dari kunci transaksi yang hasilnya belum pasti.
   const [childDirty, setChildDirty] = useState<ReadonlySet<string>>(new Set());
   const reportDirty = useCallback<UncertainLockReporter>((source, dirty) => {
     setChildDirty((current) => updateUncertainLocks(current, source, dirty));
@@ -145,12 +145,12 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
   });
   const allItems = useMemo(() => items.data?.pages.flatMap((page) => page.items) ?? [], [items.data]);
   const itemsTotal = items.data?.pages[0]?.total ?? allItems.length;
-  // Pangkas pilihan bulk yang sudah tidak eligible setelah refetch/perubahan status (P3).
+  // Setelah data atau status berubah, keluarkan barang yang tidak lagi bisa diproses bersama.
   const eligibleIds = useMemo(() => new Set(allItems.filter(isBulkEligible).map((item) => item.id)), [allItems]);
   const selectedEligible = useMemo(() => [...selected].filter((id) => eligibleIds.has(id)), [selected, eligibleIds]);
   const grouped = useMemo(() => {
     // Kelompokkan berdasarkan store_id stabil agar rename toko tidak memecah
-    // daftar dan dua toko dengan nama historis sama tidak tergabung (NEW17).
+    // daftar dan dua toko dengan nama historis sama tidak tergabung.
     const currentNames = new Map((stores.data?.stores ?? []).map((store) => [store.id, store.name]));
     const groups = new Map<number, { storeId: number; storeName: string; items: SynergyItem[] }>();
     for (const item of allItems) {
@@ -216,7 +216,7 @@ export function SynergyScreen({ params }: { params: URLSearchParams }) {
             void confirmInternalSwitch(() => {
               setStoreFilter(nextStore);
               // Bersihkan pilihan bulk saat pindah filter toko agar ID tersembunyi
-              // tidak ikut terproses diam-diam (NEW12).
+              // tidak ikut terproses diam-diam.
               setSelected(new Set());
             });
           }}>

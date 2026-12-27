@@ -208,7 +208,7 @@ func Verify(ctx context.Context, path string) error {
 		}
 	}
 	if version >= 12 {
-		// Rekonsiliasi logis finansial penuh (NEW11): tidak cukup integrity_check.
+		// Rekonsiliasi logis finansial penuh: tidak cukup integrity_check.
 		// Setiap mismatch relasi pembayaran/settlement/kredit/buku kas/koreksi
 		// wajib menggagalkan verifikasi snapshot.
 		checks := []struct {
@@ -451,7 +451,7 @@ func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 var waPhonePattern = regexp.MustCompile(`^628[0-9]{8,12}$`)
 var fingerprintHexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// verifyDailyReport menegakkan seluruh invariant logis schema 016 (DR-004):
+// verifyDailyReport menegakkan seluruh invariant logis schema 016:
 // konsistensi report_item_keys, monotonicity & sumber report_item_events,
 // bebas drift antara log dan tabel bisnis, keutuhan payload daily_reports,
 // serta validitas pengaturan whatsapp_phone.

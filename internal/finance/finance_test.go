@@ -8,8 +8,8 @@ import (
 	"github.com/kianlabs/gostock/internal/database"
 )
 
-// EXT-004: penulis yang commit di antara query ringkasan dan daftar tidak
-// bocor ke salah satunya; bacaan berikutnya melihatnya utuh.
+// Jika transaksi selesai di antara pembacaan ringkasan dan daftar,
+// keduanya baru boleh menampilkan perubahan pada permintaan berikutnya.
 func TestListSnapshotConsistentWithConcurrentWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "finance.db")
 	db, err := database.Open(path)

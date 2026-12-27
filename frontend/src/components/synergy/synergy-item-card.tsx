@@ -90,7 +90,7 @@ export function SynergyItemCard({ item, selectable, selected, onSelect, disabled
   const editable = item.settlement_status === "unsettled"
     && item.fulfillment_status !== "cancelled" && item.fulfillment_status !== "returned";
   // Gunakan perhitungan otoritatif backend (kelebihan bayar aktual setelah
-  // barang keluar dari tagihan), bukan asumsi harga penuh / status paid (NEW06).
+  // barang keluar dari tagihan), bukan asumsi harga penuh / status paid.
   const refundTarget = item.cancel_refund_required ?? 0;
   const refundError = refundTarget > 0
     ? paymentDraftError(refundRows, refundTarget, { requireReference: true }) : undefined;

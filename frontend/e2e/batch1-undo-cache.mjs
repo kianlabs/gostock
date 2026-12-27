@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import process from "node:process";
 
 const [engine, baseURL] = process.argv.slice(2);
-const playwright = await import(process.env.PLAYWRIGHT_MODULE || "/home/kyan/Projects/rahardjo-finance/node_modules/playwright/index.mjs");
+const playwright = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await playwright[engine || "chromium"].launch();
 const consoleErrors = [];
 const pageErrors = [];
 const serverErrors = [];
 
 try {
-  const context = await browser.newContext({ baseURL, viewport: { width: 375, height: 812 } });
+  const context = await browser.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 375, height: 812 } });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on("console", (msg) => {
@@ -69,25 +69,20 @@ try {
   await page.locator('div[role="group"][aria-label="Ukuran"] button:has-text("M")').first().click();
   await page.fill('input[aria-label="Stok fisik Motif 1 M"]', "5");
 
-  let droppedMotifOnce = false;
-  let firstMotifKey = null;
-  let retryMotifKey = null;
-  let retryMotifStatus = null;
-  await page.route("**/api/products/*/motifs", async (route) => {
-    const req = route.request();
-    if (req.method() !== "POST") return route.continue();
-    if (!droppedMotifOnce) {
-      droppedMotifOnce = true;
-      firstMotifKey = req.headers()["idempotency-key"];
-      const realRes = await page.request.fetch(req);
-      assert.equal(realRes.status(), 201, "real server motif create should have committed 201");
-      await route.abort("failed");
-      return;
-    }
-    retryMotifKey = req.headers()["idempotency-key"];
-    const res = await route.fetch();
-    retryMotifStatus = res.status();
-    await route.fulfill({ response: res });
+  // Biarkan browser mengirim multipart asli. WebKit tidak selalu menyertakan
+  // isi berkas saat Playwright meneruskan permintaan lewat APIRequestContext.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.motifAttempts = [];
+    window.fetch = async (url, init) => {
+      const response = await send(url, init);
+      if (init?.method === "POST" && /\/motifs$/.test(response.url)) {
+        window.motifAttempts.push({ key: new Headers(init.headers).get("Idempotency-Key"), status: response.status });
+        if (window.motifAttempts.length === 1) throw new TypeError("Respons hilang");
+        window.fetch = send;
+      }
+      return response;
+    };
   });
 
   await page.locator('button:has-text("Simpan motif")').click();
@@ -96,11 +91,15 @@ try {
   // Form inputs MUST be disabled/locked while uncertain!
   const qtyDisabled = await page.locator('input[aria-label="Stok fisik Motif 1 M"]').isDisabled();
   assert.equal(qtyDisabled, true, "single-motif form inputs MUST be locked during uncertain state");
+  const [first] = await page.evaluate(() => window.motifAttempts);
+  assert.equal(first.status, 201, "real server motif create should have committed 201");
+  assert.ok(first.key);
   await retryCreateBtn.click();
   await page.locator('[role="status"]:has-text("Motif disimpan")').waitFor();
-  assert.equal(retryMotifKey, firstMotifKey, "single-motif retry MUST reuse original Idempotency-Key");
-  assert.equal(retryMotifStatus, 201, `single-motif retry MUST replay 201 cleanly, got ${retryMotifStatus}`);
-  await page.unroute("**/api/products/*/motifs");
+  const attempts = await page.evaluate(() => window.motifAttempts);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].key, first.key, "single-motif retry MUST reuse original Idempotency-Key");
+  assert.equal(attempts[1].status, 201, "single-motif retry MUST replay 201 cleanly");
 
   await page.locator('[role="status"] button:has-text("Batalkan")').click();
   await page.locator('[role="status"]:has-text("Input motif dibatalkan")').waitFor();

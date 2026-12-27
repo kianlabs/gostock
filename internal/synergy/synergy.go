@@ -105,7 +105,7 @@ func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store,
 		return stores, nil
 	}
 	// Agregasi setoran dan kredit di Go dengan checked arithmetic agar
-	// melampaui maxAmount tidak memicu overflow SQLite diam-diam (R01).
+	// melampaui maxAmount tidak memicu overflow SQLite diam-diam.
 	eligRows, err := conn.QueryContext(ctx, `SELECT s.store_id,s.quantity,s.share_price,s.deduction_per_pcs
 		FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE `+
 		strings.Replace(eligibleWhere, "s.store_id=? AND ", "", 1))
@@ -261,7 +261,7 @@ type ItemPage struct {
 
 // Cursor keyset memakai kolom imutabel (store_id, id) agar perpanjangan
 // keep_until atau rename toko di tengah paging tidak menggandakan atau
-// melewatkan baris (R02).
+// melewatkan baris.
 type itemCursor struct {
 	StoreID int `json:"sid"`
 	ID      int `json:"i"`
@@ -469,7 +469,7 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 			// Jangan tutup pesanan menjadi cancelled secara ireversibel bila masih
 			// ada dana bersih (mis. ongkir pesanan belum dikirim) yang belum
 			// diselesaikan; pertahankan status keep agar refund/batal lanjutan
-			// tetap dapat dicatat (NEW05A).
+			// tetap dapat dicatat.
 			if paid-refunded == 0 {
 				status = "cancelled"
 			} else {

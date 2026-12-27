@@ -48,7 +48,7 @@ func TestOrderGroupMovesToOverdueAcrossWIBMidnight(t *testing.T) {
 	if len(beforePage.Groups) != 1 || beforePage.Groups[0].Key != beforeKey {
 		t.Fatalf("before midnight groups = %+v, want %q", beforePage.Groups, beforeKey)
 	}
-	// UX-07: pesanan aktif yang melewati jadwal ambil/kirim masuk grup overdue.
+	// Pesanan aktif yang melewati jadwal ambil atau kirim masuk grup terlambat.
 	if len(afterPage.Groups) != 1 || afterPage.Groups[0].Key != "overdue" {
 		t.Fatalf("after midnight groups = %+v, want overdue", afterPage.Groups)
 	}

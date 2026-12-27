@@ -10,8 +10,8 @@ import (
 	"github.com/kianlabs/gostock/internal/synergy"
 )
 
-// NEW03: grouping & preparation NULL-safe untuk pesanan Sinergi-only dan campuran.
-func TestNew03MixedAndSynergyOnlyQuantities(t *testing.T) {
+// Pengelompokan dan persiapan tetap benar saat pesanan hanya berisi Sinergi atau campuran.
+func TestMixedAndSynergyOnlyQuantities(t *testing.T) {
 	f, _, variantID, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Mixed Qty")
 	share, deduction := int64(50000), int64(10000)
@@ -45,9 +45,9 @@ func TestNew03MixedAndSynergyOnlyQuantities(t *testing.T) {
 	}
 }
 
-// NEW04: hapus item stok sendiri terakhir pada pesanan campuran tetap boleh
+// Barang terakhir dari stok sendiri boleh dihapus dari pesanan campuran
 // selama masih ada barang Sinergi aktif.
-func TestNew04RemoveLastOwnItemInMixedOrder(t *testing.T) {
+func TestRemoveLastOwnItemInMixedOrder(t *testing.T) {
 	f, model, variantID, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Mixed Remove")
 	share, deduction := int64(50000), int64(10000)
@@ -74,9 +74,8 @@ func TestNew04RemoveLastOwnItemInMixedOrder(t *testing.T) {
 	assertMVPStock(t, f, model, 10, 0)
 }
 
-// NEW05: membatalkan barang Sinergi terakhir pada pesanan Sinergi-only tidak
-// membuat pesanan berstatus prepared/completed kosong.
-func TestNew05EmptyParentOrderBecomesCancelled(t *testing.T) {
+// Setelah barang Sinergi terakhir batal, pesanan kosong tidak boleh berstatus siap atau selesai.
+func TestEmptyParentOrderBecomesCancelled(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Empty Parent")
 	share, deduction := int64(80000), int64(10000)
@@ -98,10 +97,10 @@ func TestNew05EmptyParentOrderBecomesCancelled(t *testing.T) {
 	}
 }
 
-// NEW06: perhitungan refund otoritatif backend untuk pesanan campuran/sebagian.
+// Server menentukan nilai refund untuk pesanan campuran atau pembatalan sebagian.
 // Contoh: bayar 100.000, tambah barang 30.000 (total 130.000), batal barang 50.000
 // => total baru 80.000, refund wajib = 20.000 (meski payment_status unpaid).
-func TestNew06AuthoritativePartialRefundOnSynergyItem(t *testing.T) {
+func TestAuthoritativePartialRefundOnSynergyItem(t *testing.T) {
 	f, _, _, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Partial Refund")
 	share1, share2, deduction := int64(50000), int64(50000), int64(10000)
@@ -143,9 +142,9 @@ func TestNew06AuthoritativePartialRefundOnSynergyItem(t *testing.T) {
 	}
 }
 
-// NEW15: batal pesanan pembayaran mixed wajib menyebutkan sumber refund; tidak
-// boleh jatuh diam-diam ke kas tunai.
-func TestNew15MixedCancelRejectsEmptyRefundSource(t *testing.T) {
+// Pembatalan dengan pembayaran campuran wajib menyebutkan sumber refund.
+// Jangan otomatis mengambil dana dari kas tunai.
+func TestMixedCancelRejectsEmptyRefundSource(t *testing.T) {
 	f, _, variantID, customerID := paymentFixture(t)
 	input := mvpOrderInput(customerID, orders.OrderSelection{VariantID: variantID, Quantity: 1})
 	input.PaymentStatus = "paid"
@@ -163,8 +162,8 @@ func TestNew15MixedCancelRejectsEmptyRefundSource(t *testing.T) {
 	f.count("SELECT COUNT(*) FROM order_payments WHERE kind='refund'", 0)
 }
 
-// NEW16: rename rekening tidak memecah ringkasan Buku Kas (group by account_id).
-func TestNew16AccountRenameKeepsSingleSummaryRow(t *testing.T) {
+// Buku Kas mengelompokkan berdasarkan ID agar perubahan nama rekening tidak memecah ringkasan.
+func TestAccountRenameKeepsSingleSummaryRow(t *testing.T) {
 	f, _, _, _ := paymentFixture(t)
 	created := decodeInventoryResponse[payments.Account](t, sendMVP(t, f, http.MethodPost, "/api/payment-accounts", "new16-acc",
 		payments.AccountInput{Label: "Bank Awal", Kind: "bank"}))
@@ -213,7 +212,7 @@ func TestR01OverflowFlagAndR02StableCursor(t *testing.T) {
 		t.Fatalf("R01 store overflow flag = %+v", stores)
 	}
 
-	// R02: 3 barang, halaman limit=1; ubah keep_until & rename toko di antara halaman.
+	// Muat tiga barang satu per halaman. Ubah batas Keep dan nama toko di antara halaman.
 	store2 := createStore(t, f, "Toko Zzz")
 	for i := range 3 {
 		s, d := int64(50000), int64(10000)

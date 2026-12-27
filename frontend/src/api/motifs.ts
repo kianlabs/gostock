@@ -69,11 +69,3 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
     body: JSON.stringify(payload),
   });
 }
-
-export function previewMotifs(productId: number, motifs: NewMotif[]) {
-  return apiRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: motifData(motifs),
-  });
-}

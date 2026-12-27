@@ -95,7 +95,7 @@ func TestScheduleAwareOrderPaginationHasNoDuplicatesOrGaps(t *testing.T) {
 		}
 	}
 
-	// P2-1: paginasi status=overdue memakai waktu cursor (effectiveNow), bukan f.Now baru.
+	// Gunakan waktu halaman pertama saat memuat halaman berikutnya untuk filter overdue.
 	cutoff := time.Date(now.Year(), now.Month(), now.Day(), 15, 0, 0, 0, orders.WIB).Unix()
 	if _, err := f.db.Exec("UPDATE orders SET status='keep',keep_until=?,fulfillment_at=? WHERE id=?", cutoff-60, cutoff-60, overdue); err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestPreparationPaginationTotalsAndPendingFilter(t *testing.T) {
 }
 
 func TestOrderGroupingSortingAndPaginationOver30MixedCategories(t *testing.T) {
-	// REV07-SCH02: verifikasi >30 pesanan (66 non-batal across 3 halaman + 2 batal)
+	// Uji 66 pesanan di tiga halaman dan dua pesanan batal,
 	// mencakup active (keep & prepared), completed, overdue, unscheduled, today, future.
 	f := newInventoryFixture(t)
 	model := f.createModel()
