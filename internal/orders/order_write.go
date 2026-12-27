@@ -305,10 +305,10 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			extendedAt = order.KeepExtendedAt
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE orders SET status=?,payment_status=?,payment_method=?,channel=?,delivery_address=?,shipping_fee=?,notes=?,fulfillment_at=?,subtotal=?,updated_at=?,
-			keep_until=?,keep_extended_at=?,keep_extension_count=?,compensation_amount=?,
+			keep_until=?,keep_initial_until=?,keep_extended_at=?,keep_extension_count=?,compensation_amount=?,
 			revision=revision+1 WHERE id=? AND revision=? RETURNING id`,
 			order.Status, order.PaymentStatus, order.PaymentMethod, order.Channel, order.Address, order.ShippingFee, order.Notes, order.FulfillmentAt, order.Subtotal, now.Unix(),
-			order.KeepUntil, extendedAt, order.KeepExtensionCount, order.CompensationAmount, id, action.ExpectedRevision).Scan(&receipt.ID)
+			order.KeepUntil, order.KeepInitialUntil, extendedAt, order.KeepExtensionCount, order.CompensationAmount, id, action.ExpectedRevision).Scan(&receipt.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return orderConflict("Pesanan berubah. Tinjau kembali pesanan terbaru.")
 		}
