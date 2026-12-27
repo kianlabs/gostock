@@ -686,6 +686,78 @@ try {
   assert.equal((await priceItem()).deduction_per_pcs, 20000);
   console.log("SYNERGY_STALE PASS; stale device rejected, latest value reviewed then saved");
 
+  // Restock from the order picker: the order draft survives, and a lost response adds stock once.
+  const quickPage = await pageOf(settlement);
+  const quickRes = await quickPage.request.post("/api/products", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Model Cepat", price: 50000, initial_motif: { name: "Ungu", variants: [{ size: "M", stock: 2 }, { size: "L", stock: 1 }] } },
+  });
+  assert.equal(quickRes.status(), 201, await quickRes.text());
+  const quick = await quickRes.json();
+  const addMotif = await quickPage.request.post(`/api/products/${quick.id}/motifs`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: [{ name: "Hijau", variants: [{ size: "M", stock: 1 }] }],
+  });
+  assert.equal(addMotif.status(), 201, await addMotif.text());
+  const variantNow = async (name, size) => (await currentProduct(quickPage, quick.id)).motifs.find((m) => m.name === name).variants.find((v) => v.size === size);
+  const drain = async (name, size) => {
+    const v = await variantNow(name, size);
+    const res = await quickPage.request.post(`/api/products/${quick.id}/stock`, {
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { reason: "koreksi", changes: [{ variant_id: v.id, quantity: 0, expected_physical: v.stock, expected_size: size }] },
+    });
+    assert.equal(res.status(), 200, await res.text());
+  };
+  await drain("Ungu", "L");
+  await drain("Hijau", "M");
+  await quickPage.goto("/#/pesanan/catat?model=" + quick.id);
+  await quickPage.getByRole("button", { name: "Pilih ukuran Ungu" }).click();
+  await quickPage.getByRole("textbox", { name: "Jumlah M" }).fill("2");
+  await quickPage.getByRole("button", { name: "Tambah stok ukuran L" }).click();
+  await quickPage.getByRole("textbox", { name: "stok fisik L" }).fill("3");
+  if (process.env.SHOT_RESTOCK) { await quickPage.waitForTimeout(600); await quickPage.screenshot({ path: process.env.SHOT_RESTOCK }); }
+  await quickPage.getByRole("button", { name: "Simpan perubahan" }).click();
+  await quickPage.getByRole("textbox", { name: "Jumlah L" }).fill("1");
+  assert.equal(await quickPage.getByRole("textbox", { name: "Jumlah M" }).inputValue(), "2", "size draft survives the restock");
+  await quickPage.getByRole("button", { name: "Simpan pilihan ukuran" }).click();
+
+  await quickPage.getByRole("textbox", { name: "Cari motif" }).or(quickPage.getByRole("searchbox", { name: "Cari motif" })).fill("hijau");
+  await quickPage.getByRole("button", { name: "Tampilkan motif habis" }).click();
+  if (process.env.SHOT_RESTOCK) await quickPage.screenshot({ path: process.env.SHOT_RESTOCK.replace(".png", "-grid.png") });
+  await quickPage.getByRole("button", { name: "Tambah stok Hijau" }).click();
+  await quickPage.getByRole("textbox", { name: "stok fisik M" }).fill("2");
+  await quickPage.route("**/api/products/*/stock", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await quickPage.getByRole("button", { name: "Simpan perubahan" }).click();
+  await quickPage.getByRole("button", { name: "Coba lagi" }).click();
+  await quickPage.getByRole("textbox", { name: "Jumlah Hijau M" }).fill("1");
+  assert.equal((await variantNow("Hijau", "M")).stock, 2, "retry must not add stock twice");
+  await quickPage.waitForFunction(() => /4\s*pcs\s*dipilih/.test(document.body.innerText));
+
+  // Another device changed the stock while the sheet was open: reject, reload, then save.
+  await quickPage.getByRole("textbox", { name: "Jumlah Hijau M" }).fill("9");
+  await quickPage.getByRole("alert").filter({ hasText: "maksimal 2 pcs" }).waitFor();
+  await quickPage.getByRole("button", { name: "Tambah stok Hijau" }).click();
+  await quickPage.getByRole("textbox", { name: "stok fisik M" }).fill("4");
+  const hijau = await variantNow("Hijau", "M");
+  assert.equal((await quickPage.request.post(`/api/products/${quick.id}/stock`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { reason: "barang_masuk", changes: [{ variant_id: hijau.id, quantity: 1 }] },
+  })).status(), 200);
+  await quickPage.getByRole("button", { name: "Simpan perubahan" }).click();
+  await quickPage.getByRole("button", { name: "Muat ulang stok" }).click();
+  await quickPage.waitForFunction(() => document.querySelector('input[aria-label="stok fisik M"]')?.value === "3");
+  await quickPage.getByRole("textbox", { name: "stok fisik M" }).fill("4");
+  await quickPage.getByRole("button", { name: "Simpan perubahan" }).click();
+  await quickPage.getByRole("textbox", { name: "stok fisik M" }).waitFor({ state: "detached" });
+  assert.equal((await variantNow("Hijau", "M")).stock, 4);
+  await quickPage.getByRole("button", { name: /^Lanjut/ }).click();
+  await quickPage.getByRole("heading", { name: "Informasi pesanan" }).waitFor();
+  const reviewText = await quickPage.locator("body").innerText();
+  assert.match(reviewText, /Model Cepat · Ungu/);
+  assert.match(reviewText, /Model Cepat · Hijau/);
+  console.log("ORDER_RESTOCK PASS; draft kept, lost response adds once, stale stock rejected");
+  await quickPage.close();
+
   // P2-2: compensation for delivered goods keeps the bill paid and the store obligation intact.
   await deliverItem(80000);
   const orderId = (await (await q.request.get("/api/orders?customer=" + buyer.id)).json()).orders.find((order) => order.subtotal === 80000).id;
