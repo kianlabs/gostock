@@ -131,26 +131,26 @@ func BuildMessage(d Draft) string {
 	if d.Totals.Incomplete > 0 {
 		fmt.Fprintf(&b, " (belum lengkap: %d baris)", d.Totals.Incomplete)
 	}
-	b.WriteString("\n" + separator + "\n")
+	b.WriteString("\n\n" + separator + "\n")
 	if d.IncludeCash && d.Cash != nil {
 		writeCash(&b, d.Cash)
-		b.WriteString(separator + "\n")
+		b.WriteString("\n" + separator + "\n")
 	}
 	b.WriteString("Rekap oleh gostock.")
 	return b.String()
 }
 
 func writeCash(b *strings.Builder, c *Cash) {
-	b.WriteString("*REKAP KAS HARIAN*\n*UANG MASUK*\n")
+	b.WriteString("*REKAP KAS HARIAN*\n\n*UANG MASUK*\n")
 	for _, l := range c.In {
 		fmt.Fprintf(b, "%s: %s\n", l.Label, FormatRupiah(l.Amount))
 	}
 	fmt.Fprintf(b, "*Total: %s*\n", FormatRupiah(c.TotalIn))
-	b.WriteString("*UANG KELUAR*\n")
+	b.WriteString("\n*UANG KELUAR*\n")
 	for _, l := range c.Out {
 		fmt.Fprintf(b, "%s: %s\n", l.Label, FormatRupiah(l.Amount))
 	}
 	fmt.Fprintf(b, "*Total: %s*\n", FormatRupiah(c.TotalOut))
-	b.WriteString("*SELISIH KAS*\n")
+	b.WriteString("\n*SELISIH KAS*\n")
 	fmt.Fprintf(b, "%s\n", FormatRupiah(c.Difference))
 }
