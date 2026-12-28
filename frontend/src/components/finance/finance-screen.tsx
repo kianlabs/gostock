@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, SlidersHorizontal } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { dailyReportKey } from "@/api/daily-report";
 import {
   correctFinanceEntry, createManualFinance, fetchFinance, financeCategoryLabels,
@@ -51,7 +51,7 @@ export function FinanceScreen() {
       return fetchFinance(query, signal);
     },
     initialPageParam: "",
-    getNextPageParam: (last) => last.next_cursor || undefined,
+    getNextPageParam: (last, pages) => last.revision === pages[0].revision ? last.next_cursor || undefined : undefined,
   });
   const accounts = useQuery({
     queryKey: paymentAccountsKey,
@@ -107,11 +107,18 @@ export function FinanceScreen() {
     locked ? UNCERTAIN_MESSAGE : undefined,
   );
 
-  // Tiap halaman membawa ringkasan utuh; pakai yang terakhir dibaca agar cocok dengan daftar.
-  const data = summary.data?.pages.at(-1);
-  const { fetchNextPage } = summary;
-  const loadMore = useCallback(() => { void fetchNextPage(); }, [fetchNextPage]);
+  // Koreksi perangkat lain bisa mengubah baris halaman pertama saat halaman berikut dimuat.
+  const pages = summary.data?.pages;
+  const changed = pages && pages[0].revision !== pages.at(-1)?.revision;
+  const data = changed ? undefined : pages?.[0];
+  const { fetchNextPage, refetch } = summary;
+  useEffect(() => {
+    // Coba otomatis sekali. Bila revisi terus berganti, beri pilihan muat ulang.
+    if (changed) void refetch({ cancelRefetch: false });
+  }, [changed, refetch]);
+  const loadMore = useCallback(() => { void fetchNextPage({ cancelRefetch: false }); }, [fetchNextPage]);
   const entries = useMemo(() => summary.data?.pages.flatMap((page) => page.entries) ?? [], [summary.data]);
+  const alreadyCorrected = correcting && entries.some((entry) => entry.id === correcting.id && entry.is_corrected);
   const methodLabel = (method: string) =>
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
 
@@ -139,9 +146,12 @@ export function FinanceScreen() {
       <UncertainFeedback error={correct.error} busy={correct.busy}
         retryOnly={correct.retryOnly} onRetry={correct.retry} />
 
-      {summary.isPending ? <CatalogState status={{ kind: "loading" }} />
-        : summary.isError && !data ? <CatalogState status={{ kind: "error", message: "Buku kas gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />
-        : data && <>
+      {summary.isPending || (changed && summary.isFetching) ? <CatalogState status={{ kind: "loading" }} />
+        : !data ? <CatalogState status={{ kind: "error",
+          message: changed ? "Catatan kas berubah. Muat ulang untuk melihat data terbaru." : "Buku kas gagal dimuat.",
+          onRetry: () => { void refetch(); },
+        }} />
+        : <>
           {/* Ringkasan kas utama di atas */}
           <InsetGroup ariaLabel="Ringkasan buku kas">
             <div className="tabular-nums">
@@ -222,13 +232,14 @@ export function FinanceScreen() {
               {financeCategoryLabels[correcting.category]} · {formatRupiah(correcting.amount)}.
               Koreksi membuat baris pembalik; catatan lama tidak dihapus.
             </p>
+            {alreadyCorrected && <p role="alert" className="text-sm text-destructive">Catatan ini sudah dikoreksi.</p>}
             <Field label="Alasan koreksi">
               <input className={fieldClass} disabled={locked} maxLength={300} value={correctionReason} autoFocus
                 onChange={(event) => setCorrectionReason(event.currentTarget.value)} />
             </Field>
             <div className="flex gap-2">
               <Button type="button" className="h-11 rounded-full px-4"
-                disabled={!correctionReason.trim() || locked}
+                disabled={!correctionReason.trim() || locked || alreadyCorrected}
                 onClick={() => correct.send({ id: correcting.id, reason: correctionReason.trim() })}>
                 Simpan koreksi
               </Button>

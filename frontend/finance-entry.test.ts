@@ -6,9 +6,13 @@ import { parseRupiahAmount } from "./src/components/orders/payment-entry-data.ts
 
 test("nominal diketik mendapat titik ribuan dan tetap terbaca parser", () => {
   const cases: [string, string][] = [
-    ["", ""], ["5", "5"], ["5000", "5.000"], ["50.0000", "500.000"], ["50.00", "5.000"],
+    ["", ""], ["5", "5"], ["5000", "5.000"], ["50.0000", ""], ["50.00", ""],
+    ["Rp50.000,00 ", "50.000"], ["\u00a0Rp 50.000,00\u00a0", "50.000"],
+    ["50.000,05", ""], ["50,000.00", ""], ["50.000,00 IDR", ""], ["-5000", ""],
     ["Rp 1.250.000", "1.250.000"], ["50.000,00", "50.000"], ["50,000", "50.000"], ["007", "7"], ["0", "0"], ["abc", ""],
   ];
+  assert.equal(formatAmountInput("50.0000", true), "500.000");
+  assert.equal(formatAmountInput("50.00", true), "5.000");
   for (const [raw, want] of cases) assert.equal(formatAmountInput(raw), want, raw);
   assert.equal(parseRupiahAmount(formatAmountInput("1250000")), 1_250_000);
   // Digit berlebih tidak boleh diam-diam berubah menjadi angka lain.

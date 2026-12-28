@@ -18,6 +18,8 @@ import { caretAfterFormat, formatAmountInput } from "./amount-input";
 export type ManualCashKind = "in" | "out";
 export type ManualCashPayload = Parameters<typeof createManualFinance>[0];
 
+const initialAccountId = 1;
+
 const copy = {
   in: { title: "Catat uang masuk", account: "Masuk ke", save: "Simpan uang masuk", note: "Contoh: Pembayaran WA Mamah" },
   out: { title: "Catat uang keluar", account: "Sumber dana", save: "Simpan pengeluaran", note: "Opsional" },
@@ -48,10 +50,10 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
     queryKey: paymentAccountsKey,
     queryFn: ({ signal }) => fetchPaymentAccounts(false, signal),
   });
-  const [amount, setAmount] = useState({ value: "", caret: 0 });
+  const [amount, setAmount] = useState({ value: "", caret: 0, invalid: false });
   // Pengeluaran wajib dipilih sendiri agar tidak tercatat sebagai gaji karena lupa mengganti.
   const [category, setCategory] = useState(kind === "in" ? "mama_order_payment" : "");
-  const [accountId, setAccountId] = useState(1);
+  const [accountId, setAccountId] = useState(initialAccountId);
   const [useCurrentTime, setUseCurrentTime] = useState(true);
   const [date, setDate] = useState(() => todayWibDate());
   const [time, setTime] = useState(() => currentWibTime());
@@ -62,7 +64,7 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
   const { locked } = mutation;
   // Saat hasil belum pasti, permintaan asli dijaga layar induk sehingga panel boleh ditutup.
   const draft = useDraftGuard(!locked && (amount.value !== "" || note.trim() !== ""
-    || !useCurrentTime || (kind === "out" && category !== "")));
+    || accountId !== initialAccountId || !useCurrentTime || (kind === "out" && category !== "")));
 
   useEffect(() => { amountRef.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
@@ -88,15 +90,22 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
       <div className="flex items-baseline justify-center gap-1.5 pt-2">
         <span aria-hidden="true" className="text-xl font-semibold text-muted-foreground">Rp</span>
         <input ref={amountRef} aria-label="Nominal (Rp)" inputMode="numeric" autoComplete="off" placeholder="0"
-          disabled={locked} value={amount.value} {...selectOnFocus}
+          disabled={locked} aria-invalid={amount.invalid} value={amount.value} {...selectOnFocus}
           style={{ width: `${amountWidth(amount.value)}ch` }}
           className="max-w-[80%] min-w-0 rounded-search bg-transparent text-[clamp(28px,10vw,40px)] leading-tight font-semibold tracking-[-0.02em] tabular-nums placeholder:text-muted-foreground/50 focus-visible:outline-none disabled:opacity-45"
           onChange={(event) => {
             const input = event.currentTarget;
-            const value = formatAmountInput(input.value);
-            setAmount({ value, caret: caretAfterFormat(input.value, input.selectionStart ?? input.value.length, value) });
+            const { inputType, data } = event.nativeEvent as InputEvent;
+            const editing = inputType?.startsWith("delete") || (inputType === "insertText" && /^[\d.]$/.test(data ?? ""));
+            const value = formatAmountInput(input.value, editing);
+            const invalid = input.value !== "" && !value;
+            setAmount({ value, invalid, caret: caretAfterFormat(input.value, input.selectionStart ?? input.value.length, value) });
           }} />
       </div>
+
+      {amount.invalid && <p role="alert" className="text-center text-sm text-destructive">
+        Format nominal tidak valid. Masukkan rupiah bulat, misalnya 50000.
+      </p>}
 
       {kind === "out"
         ? <ChoiceChips legend="Kategori" options={expenseCategories} value={category} disabled={locked} onChange={setCategory} />

@@ -1,7 +1,11 @@
-// Titik ribuan ditambahkan saat mengetik. Hasilnya selalu cocok dengan parseRupiahAmount.
-export function formatAmountInput(raw: string): string {
-  // Tempelan "50.000,00" berarti lima puluh ribu, bukan lima juta.
-  const digits = raw.replace(/,\d{0,2}$/, "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+// Saat mengetik atau menghapus satu digit, posisi titik lama bisa bergeser.
+// Untuk tempelan utuh, periksa kelompok ribuan sebelum membuang pemisah.
+export function formatAmountInput(raw: string, editingDigits = false): string {
+  const value = raw.trim().replace(/^Rp\s*/i, "");
+  const grouped = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,0{1,2})?$/.test(value);
+  const commaThousands = /^\d{1,3}(?:,\d{3})+$/.test(value);
+  if (!grouped && !commaThousands && !(editingDigits && /^[\d.]+$/.test(value))) return "";
+  const digits = value.replace(/,0{1,2}$/, "").replace(/[.,]/g, "").replace(/^0+(?=\d)/, "");
   return digits.replace(/\B(?=(\d{3})+$)/g, ".");
 }
 

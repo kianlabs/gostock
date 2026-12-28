@@ -45,6 +45,7 @@ export interface FinanceDay {
 }
 
 export interface FinanceSummary {
+  revision: number;
   total_in: number;
   total_out: number;
   difference: number;

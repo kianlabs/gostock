@@ -72,6 +72,7 @@ func AccountTx(ctx context.Context, tx *sql.Tx, accountID int) (label, method st
 }
 
 type Summary struct {
+	Revision   int64             `json:"revision"`
 	TotalIn    int64             `json:"total_in"`
 	TotalOut   int64             `json:"total_out"`
 	Difference int64             `json:"difference"`
@@ -206,7 +207,8 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	}
 	defer release()
 	if err := conn.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM finance_entries f WHERE "+where, args...).Scan(&summary.Total); err != nil {
+		// Buku kas hanya ditambah. Koreksi di luar filter pun bisa mengubah status baris.
+		"SELECT COUNT(*), (SELECT COALESCE(MAX(id),0) FROM finance_entries) FROM finance_entries f WHERE "+where, args...).Scan(&summary.Total, &summary.Revision); err != nil {
 		return Summary{}, err
 	}
 	// Ringkasan kas hanya menghitung uang aktual: catatan manual yang sudah
@@ -214,6 +216,8 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	// tetapi tidak menjadi pemasukan atau pengeluaran fiktif.
 	// Pengelompokan memakai account_id stabil agar rename rekening tidak
 	// memecah satu rekening menjadi dua baris ringkasan.
+	const counted = `f.category <> 'correction'
+		  AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id)`
 	rows, err := conn.QueryContext(ctx, `SELECT
 		CASE pa.kind WHEN 'cash' THEN 'cash' WHEN 'bank' THEN 'transfer' ELSE 'unknown' END,
 		f.account_id,
@@ -223,8 +227,7 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 		FROM finance_entries f
 		LEFT JOIN payment_accounts pa ON pa.id = f.account_id
 		WHERE `+where+`
-		  AND f.category <> 'correction'
-		  AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id)
+		  AND `+counted+`
 		GROUP BY f.account_id
 		ORDER BY f.account_id`, args...)
 	if err != nil {
@@ -258,8 +261,7 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 		COALESCE(SUM(amount) FILTER (WHERE counted AND direction='out'),0)
 		FROM (SELECT f.amount,f.direction,
 			CASE WHEN f.is_historical=1 THEN 'historical' ELSE date(f.occurred_at+25200,'unixepoch') END AS day,
-			f.category <> 'correction'
-				AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id) AS counted
+			`+counted+` AS counted
 			FROM finance_entries f WHERE `+where+`)
 		GROUP BY day ORDER BY day='historical', day DESC`, args...)
 	if err != nil {
@@ -268,16 +270,18 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	for dayRows.Next() {
 		var day DayTotals
 		if err := dayRows.Scan(&day.Key, &day.Count, &day.In, &day.Out); err != nil {
-			dayRows.Close()
+			_ = dayRows.Close()
 			return Summary{}, err
 		}
 		summary.Days = append(summary.Days, day)
 	}
 	if err := dayRows.Err(); err != nil {
-		dayRows.Close()
+		_ = dayRows.Close()
 		return Summary{}, err
 	}
-	dayRows.Close()
+	if err := dayRows.Close(); err != nil {
+		return Summary{}, err
+	}
 	if between != nil {
 		between()
 	}
