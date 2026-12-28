@@ -182,6 +182,12 @@ mengembalikan uang aktual (masuk Buku Kas) atau kredit settlement
 berikutnya (`store_credits` + `credit_allocations`); kredit bukan pemasukan
 kas dan tidak dapat dipakai dobel atau menjadi negatif.
 
+Untuk setoran baru yang memakai kredit sebagian atau penuh, kirim
+`expected_total_due` sesuai total yang ditinjau sebelum pengurangan kredit.
+Jika nilai hilang atau berubah, server mengembalikan 409 tanpa memakai
+kredit. Muat ulang rekap sebelum mencoba lagi. Pengiriman ulang dengan
+kunci dan isi identik tetap mengembalikan hasil yang sudah tercatat.
+
 `finance_entries` adalah Buku Kas sederhana, bukan akuntansi: uang masuk
 otomatis dari pembayaran pelanggan dan pengembalian aktual toko, uang
 keluar otomatis dari refund dan settlement (hanya uang aktual, bagian
@@ -196,6 +202,11 @@ rekening, riwayat, serta filter rekening, jenis, kategori, dan periode
 harian/mingguan (Senin-Minggu)/bulanan WIB. Migrasi mengisi Buku Kas dari
 ledger pembayaran lama apa adanya, termasuk rekening tidak diketahui;
 histori yang tidak diketahui tidak dikarang.
+
+Setiap halaman Buku Kas menyertakan `revision` dari entri terakhir
+seluruh buku. Koreksi di luar filter bisa mengubah status entri di dalam
+filter. Bila revisi berbeda, muat ulang mulai halaman pertama sebelum
+menggabungkan riwayat.
 
 Skema 011 menambahkan master penerima pembayaran `payment_accounts`
 (kas tunai; slot rekening bank BRI, Mandiri, dan BCA tanpa identitas pemilik
