@@ -34,6 +34,7 @@ type Entry struct {
 	SourceID     int    `json:"source_id"`
 	CorrectionOf int    `json:"correction_of,omitempty"`
 	IsHistorical bool   `json:"is_historical"`
+	IsCorrected  bool   `json:"is_corrected"`
 	CreatedAt    int64  `json:"created_at"`
 }
 
@@ -76,6 +77,7 @@ type Summary struct {
 	Difference int64             `json:"difference"`
 	ByMethod   map[string]Totals `json:"by_method"`
 	ByAccount  []AccountTotals   `json:"by_account"`
+	Days       []DayTotals       `json:"days"`
 	Entries    []Entry           `json:"entries"`
 	NextCursor string            `json:"next_cursor,omitempty"`
 	Total      int               `json:"total_entries"`
@@ -95,6 +97,14 @@ type AccountTotals struct {
 	Method       string `json:"method"`
 	In           int64  `json:"in"`
 	Out          int64  `json:"out"`
+}
+
+// Key berisi tanggal WIB (YYYY-MM-DD) atau "historical" untuk waktu estimasi.
+type DayTotals struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+	In    int64  `json:"in"`
+	Out   int64  `json:"out"`
 }
 
 type Filter struct {
@@ -188,7 +198,7 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	}
 	where := strings.Join(tests, " AND ")
 	summary := Summary{ByMethod: map[string]Totals{}, ByAccount: []AccountTotals{},
-		Entries: []Entry{}, Period: filter.Period, From: from, To: to}
+		Days: []DayTotals{}, Entries: []Entry{}, Period: filter.Period, From: from, To: to}
 
 	conn, release, err := database.ReadSnapshot(ctx, db)
 	if err != nil {
@@ -240,6 +250,34 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	}
 	rows.Close()
 	summary.Difference = summary.TotalIn - summary.TotalOut
+
+	// Jumlah catatan mencakup koreksi, tetapi nominalnya memakai aturan yang
+	// sama dengan ringkasan. 25200 detik = selisih WIB dari UTC.
+	dayRows, err := conn.QueryContext(ctx, `SELECT day,COUNT(*),
+		COALESCE(SUM(amount) FILTER (WHERE counted AND direction='in'),0),
+		COALESCE(SUM(amount) FILTER (WHERE counted AND direction='out'),0)
+		FROM (SELECT f.amount,f.direction,
+			CASE WHEN f.is_historical=1 THEN 'historical' ELSE date(f.occurred_at+25200,'unixepoch') END AS day,
+			f.category <> 'correction'
+				AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id) AS counted
+			FROM finance_entries f WHERE `+where+`)
+		GROUP BY day ORDER BY day='historical', day DESC`, args...)
+	if err != nil {
+		return Summary{}, err
+	}
+	for dayRows.Next() {
+		var day DayTotals
+		if err := dayRows.Scan(&day.Key, &day.Count, &day.In, &day.Out); err != nil {
+			dayRows.Close()
+			return Summary{}, err
+		}
+		summary.Days = append(summary.Days, day)
+	}
+	if err := dayRows.Err(); err != nil {
+		dayRows.Close()
+		return Summary{}, err
+	}
+	dayRows.Close()
 	if between != nil {
 		between()
 	}
@@ -257,7 +295,8 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 	// Ambil satu baris ekstra hanya untuk tahu masih ada halaman berikut.
 	entryArgs = append(entryArgs, filter.Limit+1)
 	entryRows, err := conn.QueryContext(ctx, `SELECT f.id,f.direction,f.category,f.amount,f.account_id,f.account_label,f.method,
-		f.occurred_at,f.note,f.source_kind,f.source_id,COALESCE(f.correction_of,0),f.is_historical,f.created_at
+		f.occurred_at,f.note,f.source_kind,f.source_id,COALESCE(f.correction_of,0),f.is_historical,
+		EXISTS(SELECT 1 FROM finance_entries c WHERE c.correction_of = f.id),f.created_at
 		FROM finance_entries f WHERE `+strings.Join(entryTests, " AND ")+` ORDER BY f.occurred_at DESC,f.id DESC LIMIT ?`, entryArgs...)
 	if err != nil {
 		return Summary{}, err
@@ -268,7 +307,7 @@ func listWithHook(ctx context.Context, db *sql.DB, filter Filter, now time.Time,
 		var historical int
 		if err := entryRows.Scan(&entry.ID, &entry.Direction, &entry.Category, &entry.Amount,
 			&entry.AccountID, &entry.AccountLabel, &entry.Method, &entry.OccurredAt, &entry.Note,
-			&entry.SourceKind, &entry.SourceID, &entry.CorrectionOf, &historical, &entry.CreatedAt); err != nil {
+			&entry.SourceKind, &entry.SourceID, &entry.CorrectionOf, &historical, &entry.IsCorrected, &entry.CreatedAt); err != nil {
 			return Summary{}, err
 		}
 		entry.IsHistorical = historical == 1
