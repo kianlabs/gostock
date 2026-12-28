@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { caretAfterFormat, formatAmountInput } from "./src/components/finance/amount-input.ts";
+import { financePeriodLabel, isCurrentPeriod, shiftFinancePeriod } from "./src/components/finance/finance-days.ts";
+import { parseRupiahAmount } from "./src/components/orders/payment-entry-data.ts";
+
+test("nominal diketik mendapat titik ribuan dan tetap terbaca parser", () => {
+  const cases: [string, string][] = [
+    ["", ""], ["5", "5"], ["5000", "5.000"], ["50.0000", "500.000"], ["50.00", "5.000"],
+    ["Rp 1.250.000", "1.250.000"], ["50.000,00", "50.000"], ["50,000", "50.000"], ["007", "7"], ["0", "0"], ["abc", ""],
+  ];
+  for (const [raw, want] of cases) assert.equal(formatAmountInput(raw), want, raw);
+  assert.equal(parseRupiahAmount(formatAmountInput("1250000")), 1_250_000);
+  // Digit berlebih tidak boleh diam-diam berubah menjadi angka lain.
+  assert.equal(parseRupiahAmount(formatAmountInput("9".repeat(17))), undefined);
+});
+
+test("kursor tetap pada digit yang sama setelah titik ditambahkan", () => {
+  // "1|000" lalu mengetik 2: "12|000" -> "12|.000"
+  assert.equal(caretAfterFormat("12000", 2, "12.000"), 2);
+  assert.equal(caretAfterFormat("5000", 4, "5.000"), 5);
+  // Menghapus titik memindahkan kursor ke kiri titik, jadi hapus berikutnya mengenai angka.
+  assert.equal(caretAfterFormat("50000", 2, "50.000"), 2);
+  assert.equal(caretAfterFormat("50000", 0, "50.000"), 0);
+});
+
+test("panah periode berpindah hari, minggu, dan bulan tanpa melompati bulan pendek", () => {
+  const today = "2026-12-28";
+  assert.equal(shiftFinancePeriod("day", "2026-12-01", -1, today), "2026-11-30");
+  assert.equal(shiftFinancePeriod("week", "2026-12-28", -1, today), "2026-12-21");
+  assert.equal(shiftFinancePeriod("month", "2026-03-31", -1, today), "2026-02-01");
+  assert.equal(shiftFinancePeriod("month", "2026-01-15", -1, today), "2025-12-01");
+  // Kembali ke periode berjalan memakai hari ini agar pindah ke mode Hari tetap relevan.
+  assert.equal(shiftFinancePeriod("month", "2026-11-01", 1, today), today);
+  assert.equal(shiftFinancePeriod("week", "2026-12-21", 1, today), today);
+});
+
+test("periode berjalan menghentikan panah maju; minggu mulai Senin", () => {
+  const today = "2026-12-28"; // Senin
+  assert.equal(isCurrentPeriod("day", "2026-12-28", today), true);
+  assert.equal(isCurrentPeriod("day", "2026-12-27", today), false);
+  assert.equal(isCurrentPeriod("week", "2026-12-27", today), false);
+  assert.equal(isCurrentPeriod("week", "2027-01-03", today), true);
+  assert.equal(isCurrentPeriod("month", "2026-12-01", today), true);
+  assert.equal(isCurrentPeriod("month", "2027-01-01", today), true); // masa depan ikut berhenti
+  assert.equal(isCurrentPeriod("month", "2026-11-30", today), false);
+});
+
+test("label periode ringkas dan jelas di pergantian bulan serta tahun", () => {
+  const today = "2026-12-28";
+  assert.equal(financePeriodLabel("day", "2026-12-28", today), "Hari ini, 28 Des");
+  assert.equal(financePeriodLabel("day", "2026-12-26", today), "Sab, 26 Des");
+  assert.equal(financePeriodLabel("week", "2026-12-27", today), "21–27 Des 2026");
+  assert.equal(financePeriodLabel("week", "2026-12-01", today), "30 Nov – 6 Des 2026");
+  assert.equal(financePeriodLabel("week", "2026-12-28", today), "28 Des 2026 – 3 Jan 2027");
+  assert.equal(financePeriodLabel("month", "2026-11-15", today), "November 2026");
+});
