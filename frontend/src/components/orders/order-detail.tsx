@@ -158,18 +158,19 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     </InsetGroup>
 
     <InsetGroup>
-      <dl className="grid grid-cols-3 divide-x divide-border/70 tabular-nums">
-        <div className="px-3.5 py-3">
+      {/* Kolom mengikuti isi dan huruf mengecil di layar sempit agar nominal jutaan tidak patah. */}
+      <dl className="grid grid-cols-[repeat(3,auto)] divide-x divide-border/70 tabular-nums">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Ongkir" : "Total"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Dana tertahan" : "Dibayar"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Wajib refund" : "Sisa"}</dt>
-          <dd className={`mt-0.5 text-[14px] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
+          <dd className={`mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
             {emptyActive ? formatRupiah(refundDue) : formatRupiah(order.status === "cancelled" ? 0 : order.outstanding_amount)}
           </dd>
         </div>

@@ -246,7 +246,7 @@ export function FinanceScreen() {
                   aria-expanded={showFilters}
                   onClick={() => setShowFilters((v) => !v)}
                   className={cn(
-                    "app-control inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium",
+                    "app-control inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-xs font-medium",
                     activeFilterCount > 0
                       ? "border-primary/40 bg-primary/10 text-foreground"
                       : "border-border/80 bg-card text-muted-foreground dark:border-border/50",
