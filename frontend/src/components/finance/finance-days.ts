@@ -36,3 +36,43 @@ export function signedRupiah(amount: number): string {
 export function financeTime(seconds: number): string {
   return time.format(new Date(seconds * 1000));
 }
+
+export type FinancePeriod = "day" | "week" | "month" | "all";
+type BoundedPeriod = Exclude<FinancePeriod, "all">;
+
+const monthYear = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
+
+// Samakan batas periode dengan periodRange di internal/finance/finance.go.
+function periodStart(period: BoundedPeriod, date: string): string {
+  if (period === "month") return `${date.slice(0, 7)}-01`;
+  if (period === "day") return date;
+  const weekdayIndex = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addWibDays(date, -((weekdayIndex + 6) % 7));
+}
+
+export function isCurrentPeriod(period: BoundedPeriod, date: string, today: string): boolean {
+  return periodStart(period, date) >= periodStart(period, today);
+}
+
+export function shiftFinancePeriod(period: BoundedPeriod, date: string, direction: -1 | 1, today: string): string {
+  const start = periodStart(period, date);
+  // Lompat 32 hari dari awal bulan selalu jatuh di bulan berikutnya.
+  const next = period === "month" ? periodStart("month", addWibDays(start, direction === 1 ? 32 : -1))
+    : addWibDays(start, direction * (period === "week" ? 7 : 1));
+  return next === periodStart(period, today) ? today : next;
+}
+
+export function financePeriodLabel(period: BoundedPeriod, date: string, today: string): string {
+  if (period === "day") {
+    const { title, detail } = financeDayLabel(date, today);
+    return detail ? `${title}, ${detail}` : title;
+  }
+  const start = periodStart(period, date);
+  const noon = (value: string) => new Date(`${value}T12:00:00+07:00`);
+  if (period === "month") return monthYear.format(noon(start));
+  const end = addWibDays(start, 6);
+  const last = `${dayMonth.format(noon(end))} ${end.slice(0, 4)}`;
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${Number(start.slice(8))}–${last}`;
+  const startYear = start.slice(0, 4) === end.slice(0, 4) ? "" : ` ${start.slice(0, 4)}`;
+  return `${dayMonth.format(noon(start))}${startYear} – ${last}`;
+}
