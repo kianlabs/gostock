@@ -1,7 +1,7 @@
 // Detail pesanan: aksi bayar/siap/serah terima/batal dan tambah-kurangi barang.
 import { orderItemName, orderOwnerName } from "@/api/orders";
 import { confirmDiscardDraft } from "@/lib/use-draft-guard";
-import { MessageCircle, Pencil, Plus } from "lucide-react";
+import { MessageCircle, Pencil, Plus, ReceiptText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
@@ -23,6 +23,8 @@ import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
 import { PaymentEntries } from "./payment-entries";
+import { canSendOrderTotal } from "./order-total";
+import { OrderTotalSheet } from "./order-total-sheet";
 import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data";
 
@@ -81,6 +83,7 @@ type OrderView = { order: OrderDetail; retryLoad?: () => void };
 function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
+  const [showTotal, setShowTotal] = useState(false);
   const active = order.status === "keep" || order.status === "prepared";
   const emptyActive = isRefundOnly(order);
   const editable = active && !emptyActive;
@@ -216,6 +219,13 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         )}
       </div>
     </InsetGroup>
+
+    {canSendOrderTotal(order) && (
+      <Button type="button" variant="secondary" aria-haspopup="dialog" className="h-12 rounded-full font-semibold"
+        disabled={order.has_unknown_price || !!retryLoad} onClick={() => setShowTotal(true)}>
+        <ReceiptText aria-hidden="true" className="size-4" /> {order.has_unknown_price ? "Lengkapi harga untuk kirim totalan" : "Kirim totalan ke pelanggan"}
+      </Button>
+    )}
 
     <section>
       <SectionLabel
@@ -402,6 +412,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </InsetGroup>
     </section>
 
+    {showTotal && <OrderTotalSheet order={order} onClose={() => setShowTotal(false)} />}
     {reducing && (
       <ReduceItemSheet
         order={order}
