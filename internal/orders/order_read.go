@@ -187,6 +187,21 @@ func scheduleRankSQL(now, dayStart, dayEnd int64) string {
 		ELSE 1 END`, now, dayStart, dayEnd, dayEnd)
 }
 
+// Daftar Pesanan juga mendahulukan Keep yang lewat batas agar sejalan dengan
+// orderGroupKeySQL; daftar persiapan tetap memakai urutan jadwal saja.
+func listRank(order Order, now, dayStart, dayEnd int64) int {
+	active := order.Status == "keep" || order.Status == "prepared"
+	if active && order.KeepUntil > 0 && order.KeepUntil <= now {
+		return 0
+	}
+	return scheduleRank(order.Status, order.FulfillmentAt, now, dayStart, dayEnd)
+}
+
+func listRankSQL(now, dayStart, dayEnd int64) string {
+	return fmt.Sprintf(`CASE WHEN o.status IN ('keep','prepared') AND o.keep_until>0 AND o.keep_until<=%d THEN 0
+		ELSE %s END`, now, scheduleRankSQL(now, dayStart, dayEnd))
+}
+
 const scheduleSortSQL = `CASE WHEN o.status IN ('keep','prepared') THEN o.fulfillment_at ELSE -o.fulfillment_at END`
 
 func scheduleCursorFilter(rankSQL string) string {
@@ -209,8 +224,10 @@ type OrderPage struct {
 
 // Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB.
 // Waktu pencatatan (created_at) tetap disimpan terpisah sebagai histori.
+// Pesanan aktif masuk 'overdue' saat jadwal atau batas Keep-nya lewat, mana yang lebih dulu.
 const orderGroupKeySQL = `CASE
 	WHEN o.status IN ('keep','prepared') AND o.fulfillment_at>0 AND o.fulfillment_at<? THEN 'overdue'
+	WHEN o.status IN ('keep','prepared') AND o.keep_until>0 AND o.keep_until<=? THEN 'overdue'
 	WHEN o.fulfillment_at=0 THEN 'unscheduled'
 	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
@@ -288,7 +305,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	}
 
 	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
-	// Urutan grup selaras dengan scheduleRankSQL: overdue (0) -> tanpa jadwal (1) -> hari ini & mendatang ASC (2) -> riwayat lampau DESC (3).
+	// Urutan grup selaras dengan listRankSQL: overdue (0) -> tanpa jadwal (1) -> hari ini & mendatang ASC (2) -> riwayat lampau DESC (3).
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
 		COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0)
@@ -297,7 +314,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 			CASE WHEN group_key='overdue' THEN 0 WHEN group_key='unscheduled' THEN 1 WHEN group_key>=? THEN 2 ELSE 3 END,
 			CASE WHEN group_key>=? AND group_key<>'unscheduled' THEN group_key ELSE '' END ASC,
 			group_key DESC`
-	groupArgs := append([]any{effectiveNow}, args...)
+	groupArgs := append([]any{effectiveNow, effectiveNow}, args...)
 	groupArgs = append(groupArgs, todayKey, todayKey)
 	conn, release, err := r.readSnapshot(ctx)
 	if err != nil {
@@ -325,7 +342,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		return OrderPage{}, err
 	}
 
-	rankSQL := scheduleRankSQL(effectiveNow, dayStart, dayEnd)
+	rankSQL := listRankSQL(effectiveNow, dayStart, dayEnd)
 	pageTests, pageArgs := append([]string{}, tests...), append([]any{}, args...)
 	if f.Cursor != "" {
 		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
@@ -353,7 +370,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		page.Orders = page.Orders[:30]
 		last := page.Orders[29]
 		page.Next = orderPageCursor{
-			Rank:  scheduleRank(last.Status, last.FulfillmentAt, effectiveNow, dayStart, dayEnd),
+			Rank:  listRank(last, effectiveNow, dayStart, dayEnd),
 			Sort:  scheduleSort(last.Status, last.FulfillmentAt),
 			NegID: -last.ID,
 			Now:   effectiveNow,

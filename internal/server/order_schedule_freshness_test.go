@@ -129,3 +129,68 @@ func TestCommittedOrderRetryReplaysAfterMidnightWithoutDuplicate(t *testing.T) {
 		t.Fatalf("orders after rejection = %d err %v, want 1", orders, err)
 	}
 }
+
+// Jadwal yang dipilih per tanggal berakhir 23.59, sedangkan batas Keep pukul 15.00.
+// Setelah 15.00 pesanan itu harus pindah ke grup terlambat, termasuk di halaman berikutnya.
+func TestKeepPastDeadlineLeavesItsDayGroup(t *testing.T) {
+	f := newInventoryFixture(t)
+	customer := createMVPCustomer(t, f, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
+	cutoff := time.Date(2026, 12, 28, 15, 0, 0, 0, orders.WIB)
+	dayEnd := time.Date(2026, 12, 28, 23, 59, 0, 0, orders.WIB)
+	// Nomor ganjil lewat batas pukul 15.00, genap sudah Pending sampai besok.
+	for id := 1; id <= 70; id++ {
+		keep := cutoff
+		if id%2 == 0 {
+			keep = cutoff.AddDate(0, 0, 1)
+		}
+		if _, err := f.db.Exec(`INSERT INTO orders
+			(id,customer_id,customer_name,customer_phone,owner,channel,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at,revision)
+			VALUES(?,?,'Uji','6281234567890','Mama','btc','keep','unpaid','cash',70000,?,?,?,?,?,1)`,
+			id, customer.ID, keep.Unix(), cutoff.Unix(), cutoff.Add(-5*time.Hour).Unix(), dayEnd.Unix(), cutoff.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Barang Sinergi memberi jumlah pcs agar pesanan tidak dianggap tinggal refund.
+	if _, err := f.db.Exec(`INSERT INTO partner_stores(id,name,created_at,updated_at) VALUES(1,'Toko',1,1);
+		INSERT INTO synergy_items(order_id,store_id,store_name,item_name,quantity,share_price,created_at,updated_at)
+		SELECT id,1,'Toko','Barang',1,70000,1,1 FROM orders`); err != nil {
+		t.Fatal(err)
+	}
+	repo := orders.New(f.db, notifications.NewEphemeral(f.db))
+	before, err := repo.List(t.Context(), orders.OrderFilter{Now: cutoff.Unix() - 1})
+	if err != nil || len(before.Groups) != 1 || before.Groups[0].Key != "date:2026-12-28" {
+		t.Fatalf("before cutoff groups = %+v, %v", before.Groups, err)
+	}
+	filter := orders.OrderFilter{Now: cutoff.Unix()}
+	seen := map[int]bool{}
+	var got []int
+	for {
+		page, err := repo.List(t.Context(), filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Groups) != 2 || page.Groups[0] != (orders.OrderGroup{Key: "overdue", Count: 35, Quantity: 35}) ||
+			page.Groups[1] != (orders.OrderGroup{Key: "date:2026-12-28", Count: 35, Quantity: 35}) {
+			t.Fatalf("after cutoff groups = %+v", page.Groups)
+		}
+		for _, order := range page.Orders {
+			if seen[order.ID] {
+				t.Fatalf("order #%d repeated across pages", order.ID)
+			}
+			seen[order.ID] = true
+			got = append(got, order.ID)
+		}
+		if page.Next == "" {
+			break
+		}
+		filter.Cursor = page.Next
+	}
+	if len(got) != 70 {
+		t.Fatalf("visited %d orders, want 70", len(got))
+	}
+	for i, id := range got {
+		if (id%2 == 1) != (i < 35) {
+			t.Fatalf("overdue orders must come first, got %v", got)
+		}
+	}
+}
