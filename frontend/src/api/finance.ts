@@ -32,7 +32,16 @@ export interface FinanceEntry {
   source_id: number;
   correction_of?: number;
   is_historical: boolean;
+  is_corrected: boolean;
   created_at: number;
+}
+
+// key: tanggal WIB (YYYY-MM-DD) atau "historical" untuk waktu estimasi.
+export interface FinanceDay {
+  key: string;
+  count: number;
+  in: number;
+  out: number;
 }
 
 export interface FinanceSummary {
@@ -41,6 +50,7 @@ export interface FinanceSummary {
   difference: number;
   by_method: Record<string, { in: number; out: number }>;
   by_account: { account_id: number; account_label: string; method: string; in: number; out: number }[];
+  days: FinanceDay[];
   entries: FinanceEntry[];
   next_cursor?: string;
   total_entries: number;
