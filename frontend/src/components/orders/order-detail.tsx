@@ -83,7 +83,12 @@ type OrderView = { order: OrderDetail; retryLoad?: () => void };
 function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
-  const [showTotal, setShowTotal] = useState(false);
+  const [preview, setPreview] = useState<OrderDetail>();
+  const canPreview = canSendOrderTotal(order) && !order.has_unknown_price && !retryLoad;
+  if (preview && (!canPreview || preview.id !== order.id || preview.revision !== order.revision
+    || preview.customer_phone !== order.customer_phone)) {
+    setPreview(undefined);
+  }
   const active = order.status === "keep" || order.status === "prepared";
   const emptyActive = isRefundOnly(order);
   const editable = active && !emptyActive;
@@ -223,7 +228,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
 
     {canSendOrderTotal(order) && (
       <Button type="button" variant="secondary" aria-haspopup="dialog" className="h-12 rounded-full font-semibold"
-        disabled={order.has_unknown_price || !!retryLoad} onClick={() => setShowTotal(true)}>
+        disabled={!canPreview} onClick={() => setPreview(order)}>
         <ReceiptText aria-hidden="true" className="size-4" /> {order.has_unknown_price ? "Lengkapi harga untuk kirim totalan" : "Kirim totalan ke pelanggan"}
       </Button>
     )}
@@ -413,7 +418,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </InsetGroup>
     </section>
 
-    {showTotal && <OrderTotalSheet order={order} onClose={() => setShowTotal(false)} />}
+    {preview && <OrderTotalSheet order={order} onClose={() => setPreview(undefined)} />}
     {reducing && (
       <ReduceItemSheet
         order={order}

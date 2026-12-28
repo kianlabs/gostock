@@ -87,17 +87,33 @@ export function OrderCard({ order, now, showCustomer = true, onOpen }: { order: 
 function useOrderList(params: URLSearchParams) {
   const filters = params.toString();
   const day = useWibDay();
-  return useInfiniteQuery({
+  const result = useInfiniteQuery({
     // Saat hari WIB berganti, buang cursor dan grup lama, tetapi pertahankan pencarian dan filter.
     queryKey: [...ordersKey, "list", filters, day],
-    queryFn: ({ signal, pageParam }) => {
+    queryFn: async ({ signal, pageParam }) => {
       const query = new URLSearchParams(filters);
       if (pageParam) query.set("before", pageParam);
-      return fetchOrders(query, signal);
+      const page = await fetchOrders(query, signal);
+      const refreshAt = page.refresh_at && page.server_now
+        ? Date.now() + (page.refresh_at - page.server_now) * 1000 : undefined;
+      return { ...page, refreshAt };
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
   });
+
+  // Halaman lanjutan memakai waktu cursor. Refetch dari awal agar seluruh grup ikut berpindah.
+  const refreshAt = result.data?.pages[0]?.refreshAt;
+  const { refetch } = result;
+  useEffect(() => {
+    if (!refreshAt) return;
+    const delay = refreshAt - Date.now();
+    // Hari WIB berikutnya sudah memakai query baru. Jangan jadwalkan timer lintas bulan.
+    if (delay > 86_400_000) return;
+    const timer = window.setTimeout(() => { void refetch(); }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [refreshAt, refetch]);
+  return result;
 }
 
 export function OrdersScreen({ params }: { params: URLSearchParams }) {

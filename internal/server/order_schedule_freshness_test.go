@@ -44,6 +44,9 @@ func TestOrderGroupMovesToOverdueAcrossWIBMidnight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if beforePage.RefreshAt != beforeMidnight.Unix()+1 || afterPage.RefreshAt != 0 {
+		t.Fatalf("refresh jadwal = %d, sesudah = %d", beforePage.RefreshAt, afterPage.RefreshAt)
+	}
 	beforeKey := "date:" + beforeMidnight.Format("2006-01-02")
 	if len(beforePage.Groups) != 1 || beforePage.Groups[0].Key != beforeKey {
 		t.Fatalf("before midnight groups = %+v, want %q", beforePage.Groups, beforeKey)
@@ -160,6 +163,15 @@ func TestKeepPastDeadlineLeavesItsDayGroup(t *testing.T) {
 	before, err := repo.List(t.Context(), orders.OrderFilter{Now: cutoff.Unix() - 1})
 	if err != nil || len(before.Groups) != 1 || before.Groups[0].Key != "date:2026-12-28" {
 		t.Fatalf("before cutoff groups = %+v, %v", before.Groups, err)
+	}
+	if before.RefreshAt != cutoff.Unix() {
+		t.Fatalf("refresh Keep = %d", before.RefreshAt)
+	}
+	for status, at := range map[string]int64{"overdue": cutoff.Unix(), "expiring": cutoff.Unix() - 7200} {
+		empty, err := repo.List(t.Context(), orders.OrderFilter{Now: at - 1, Status: status})
+		if err != nil || len(empty.Orders) != 0 || empty.RefreshAt != at {
+			t.Fatalf("refresh %s = %d, err = %v", status, empty.RefreshAt, err)
+		}
 	}
 	filter := orders.OrderFilter{Now: cutoff.Unix()}
 	seen := map[int]bool{}
