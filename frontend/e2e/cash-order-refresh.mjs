@@ -33,7 +33,17 @@ try {
   const field = cash.getByLabel("Nominal (Rp)");
   await field.pressSequentially("1250000");
   assert.equal(await field.inputValue(), "1.250.000");
+  await field.fill("5000");
+  await cash.keyboard.insertText("000");
+  assert.equal(await field.inputValue(), "5.000.000");
+  await field.fill("50000");
+  await field.pressSequentially(",50");
+  assert.equal(await field.inputValue(), "50.000");
+  assert.ok(await cash.getByRole("button", { name: /^Simpan uang masuk/ }).isDisabled());
+  await button("Pakai nominal sebelumnya").click();
+  assert.ok(await cash.getByRole("button", { name: /^Simpan uang masuk/ }).isEnabled());
   await field.fill("50,000.00");
+  assert.equal(await field.inputValue(), "50.000");
   assert.ok(await button("Simpan uang masuk").isDisabled());
   await field.fill("Rp50.000,00 ");
   assert.equal(await field.inputValue(), "50.000");
@@ -65,6 +75,41 @@ try {
   assert.equal(await history.getByText("Koreksi catatan ini").count(), 0);
   await history.close();
   console.log("CASH_PAGES PASS");
+
+  // A second write during automatic recovery must not take down the whole screen.
+  const busy = await ctx.newPage();
+  let readsOfFirstPage = 0;
+  await busy.route("**/api/finance?*", async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("limit", "2");
+    const response = await route.fetch({ url: url.href });
+    if (!url.searchParams.has("cursor") && ++readsOfFirstPage <= 2) {
+      await post("finance/manual", { category: "mama_order_payment", account_id: 1,
+        amount: 1000, occurred_at: Math.floor(Date.now() / 1000), note: "bersamaan" });
+    }
+    await route.fulfill({ response });
+  });
+  const secondCursorPage = busy.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return readsOfFirstPage === 2 && url.pathname === "/api/finance" && url.searchParams.has("cursor");
+  });
+  await busy.goto("/#/kas");
+  await secondCursorPage;
+  await busy.getByText(/Catatan kas berubah/).waitFor();
+  assert.equal(readsOfFirstPage, 2);
+  assert.ok(await busy.getByLabel("Ringkasan buku kas").isVisible());
+  assert.equal(await busy.getByLabel("Riwayat kas").count(), 0);
+  await busy.getByRole("button", { name: "Filter", exact: true }).click();
+  await busy.getByLabel("Kas / rekening").waitFor();
+  await busy.getByRole("button", { name: "Catat Uang Keluar" }).click();
+  await busy.getByLabel("Nominal (Rp)").waitFor();
+  await busy.getByRole("button", { name: "Tutup" }).click();
+  await busy.getByRole("button", { name: "Coba lagi" }).click();
+  await busy.locator('ul[aria-label="Riwayat kas"] ul li').nth(4).waitFor();
+  assert.equal(readsOfFirstPage, 3);
+  assert.equal(await busy.getByText(/Catatan kas berubah/).count(), 0);
+  await busy.close();
+  console.log("CASH_CONCURRENT_REFRESH PASS");
 
   const model = await post("products", { name: "Uji", price: 85000,
     initial_motif: { name: "Polos", variants: [{ size: "M", stock: 10 }] } });

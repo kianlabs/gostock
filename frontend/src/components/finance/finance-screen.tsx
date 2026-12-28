@@ -11,7 +11,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/inset-ui";
-import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useWibDay } from "@/components/orders/use-wib-day";
 import { FinanceDayList } from "./finance-day-list";
@@ -110,14 +110,15 @@ export function FinanceScreen() {
   // Koreksi perangkat lain bisa mengubah baris halaman pertama saat halaman berikut dimuat.
   const pages = summary.data?.pages;
   const changed = pages && pages[0].revision !== pages.at(-1)?.revision;
-  const data = changed ? undefined : pages?.[0];
+  // Setiap respons memuat ringkasan lengkap. Hanya riwayat yang perlu digabung.
+  const data = pages?.at(-1);
   const { fetchNextPage, refetch } = summary;
   useEffect(() => {
     // Coba otomatis sekali. Bila revisi terus berganti, beri pilihan muat ulang.
     if (changed) void refetch({ cancelRefetch: false });
   }, [changed, refetch]);
   const loadMore = useCallback(() => { void fetchNextPage({ cancelRefetch: false }); }, [fetchNextPage]);
-  const entries = useMemo(() => summary.data?.pages.flatMap((page) => page.entries) ?? [], [summary.data]);
+  const entries = useMemo(() => changed ? [] : pages?.flatMap((page) => page.entries) ?? [], [changed, pages]);
   const alreadyCorrected = correcting && entries.some((entry) => entry.id === correcting.id && entry.is_corrected);
   const methodLabel = (method: string) =>
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
@@ -146,9 +147,9 @@ export function FinanceScreen() {
       <UncertainFeedback error={correct.error} busy={correct.busy}
         retryOnly={correct.retryOnly} onRetry={correct.retry} />
 
-      {summary.isPending || (changed && summary.isFetching) ? <CatalogState status={{ kind: "loading" }} />
+      {summary.isPending ? <CatalogState status={{ kind: "loading" }} />
         : !data ? <CatalogState status={{ kind: "error",
-          message: changed ? "Catatan kas berubah. Muat ulang untuk melihat data terbaru." : "Buku kas gagal dimuat.",
+          message: "Buku kas gagal dimuat.",
           onRetry: () => { void refetch(); },
         }} />
         : <>
@@ -239,7 +240,7 @@ export function FinanceScreen() {
             </Field>
             <div className="flex gap-2">
               <Button type="button" className="h-11 rounded-full px-4"
-                disabled={!correctionReason.trim() || locked || alreadyCorrected}
+                disabled={!correctionReason.trim() || locked || changed || alreadyCorrected}
                 onClick={() => correct.send({ id: correcting.id, reason: correctionReason.trim() })}>
                 Simpan koreksi
               </Button>
@@ -321,7 +322,10 @@ export function FinanceScreen() {
               </div>
             )}
 
-            <FinanceDayList
+            {changed && (summary.isFetching
+              ? <p role="status" className="text-sm text-muted-foreground">Memperbarui riwayat kas…</p>
+              : <RefetchErrorBanner message="Catatan kas berubah. Muat ulang riwayat." onRetry={() => { void refetch(); }} />)}
+            {!changed && <FinanceDayList
               days={data.days}
               entries={entries}
               locked={locked}
@@ -330,7 +334,7 @@ export function FinanceScreen() {
               loadFailed={summary.isFetchNextPageError}
               onLoadMore={loadMore}
               onCorrect={setCorrecting}
-            />
+            />}
           </section>
         </>}
     </div>

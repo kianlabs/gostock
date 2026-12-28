@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { selectOnFocus } from "@/lib/select-on-focus";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import type { UncertainMutation } from "@/lib/use-uncertain-mutation";
-import { caretAfterFormat, formatAmountInput } from "./amount-input";
+import { editAmount } from "./amount-input";
 
 export type ManualCashKind = "in" | "out";
 export type ManualCashPayload = Parameters<typeof createManualFinance>[0];
@@ -58,6 +58,7 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
   const [date, setDate] = useState(() => todayWibDate());
   const [time, setTime] = useState(() => currentWibTime());
   const [note, setNote] = useState("");
+  const pastedText = useRef<string | null>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const keyboardInset = useKeyboardInset();
 
@@ -73,7 +74,7 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
   }, [amount]);
 
   const activeAccounts = (accounts.data?.accounts ?? []).filter((account) => account.active);
-  const parsedAmount = parseRupiahAmount(amount.value);
+  const parsedAmount = amount.invalid ? undefined : parseRupiahAmount(amount.value);
   const timeValid = useCurrentTime || resolveManualOccurredAt(date, time, false) !== undefined;
   const ready = parsedAmount !== undefined && category !== "" && timeValid
     && activeAccounts.some((account) => account.id === accountId);
@@ -93,19 +94,21 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
           disabled={locked} aria-invalid={amount.invalid} value={amount.value} {...selectOnFocus}
           style={{ width: `${amountWidth(amount.value)}ch` }}
           className="max-w-[80%] min-w-0 rounded-search bg-transparent text-[clamp(28px,10vw,40px)] leading-tight font-semibold tracking-[-0.02em] tabular-nums placeholder:text-muted-foreground/50 focus-visible:outline-none disabled:opacity-45"
+          onPaste={(event) => { pastedText.current = event.clipboardData.getData("text/plain"); }}
           onChange={(event) => {
             const input = event.currentTarget;
             const { inputType, data } = event.nativeEvent as InputEvent;
-            const editing = inputType?.startsWith("delete") || (inputType === "insertText" && /^[\d.]$/.test(data ?? ""));
-            const value = formatAmountInput(input.value, editing);
-            const invalid = input.value !== "" && !value;
-            setAmount({ value, invalid, caret: caretAfterFormat(input.value, input.selectionStart ?? input.value.length, value) });
+            const inserted = inputType === "insertFromPaste" ? data ?? pastedText.current : data;
+            pastedText.current = null;
+            setAmount(editAmount(amount, input.value, input.selectionStart ?? input.value.length, inserted, inputType?.startsWith("delete")));
           }} />
       </div>
 
-      {amount.invalid && <p role="alert" className="text-center text-sm text-destructive">
-        Format nominal tidak valid. Masukkan rupiah bulat, misalnya 50000.
-      </p>}
+      {amount.invalid && <div className="text-center text-sm">
+        <p role="alert" className="text-destructive">Input ditolak. Masukkan rupiah bulat, misalnya 50000.</p>
+        {amount.value && <button type="button" disabled={locked} className="min-h-11 px-2 font-semibold text-info"
+          onClick={() => setAmount({ ...amount, invalid: false })}>Pakai nominal sebelumnya</button>}
+      </div>}
 
       {kind === "out"
         ? <ChoiceChips legend="Kategori" options={expenseCategories} value={category} disabled={locked} onChange={setCategory} />
