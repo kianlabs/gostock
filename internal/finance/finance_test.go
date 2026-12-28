@@ -44,11 +44,12 @@ func TestListSnapshotConsistentWithConcurrentWriter(t *testing.T) {
 	if summary.TotalIn != 10000 || summary.Total != 1 || len(summary.Entries) != 1 {
 		t.Fatalf("snapshot bocor penulis tengah: %+v", summary)
 	}
+	revision := summary.Revision
 	summary, err = list(t.Context(), db, Filter{Period: "all", Limit: 200}, time.Unix(2000, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.TotalIn != 15000 || summary.Total != 2 || len(summary.Entries) != 2 {
+	if summary.Revision <= revision || summary.TotalIn != 15000 || summary.Total != 2 || len(summary.Entries) != 2 {
 		t.Fatalf("bacaan berikut tidak utuh: %+v", summary)
 	}
 }
@@ -60,7 +61,11 @@ func TestListDayTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}

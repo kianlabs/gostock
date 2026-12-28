@@ -1,18 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { caretAfterFormat, formatAmountInput } from "./src/components/finance/amount-input.ts";
+import { caretAfterFormat, editAmount, formatAmountInput } from "./src/components/finance/amount-input.ts";
 import { financePeriodLabel, isCurrentPeriod, shiftFinancePeriod } from "./src/components/finance/finance-days.ts";
 import { parseRupiahAmount } from "./src/components/orders/payment-entry-data.ts";
 
 test("nominal diketik mendapat titik ribuan dan tetap terbaca parser", () => {
   const cases: [string, string][] = [
-    ["", ""], ["5", "5"], ["5000", "5.000"], ["50.0000", "500.000"], ["50.00", "5.000"],
+    ["", ""], ["5", "5"], ["5000", "5.000"], ["50.0000", ""], ["50.00", ""],
+    ["Rp50.000,00 ", "50.000"], ["\u00a0Rp 50.000,00\u00a0", "50.000"],
+    ["50.000,05", ""], ["50,000.00", ""], ["50.000,00 IDR", ""], ["-5000", ""],
     ["Rp 1.250.000", "1.250.000"], ["50.000,00", "50.000"], ["50,000", "50.000"], ["007", "7"], ["0", "0"], ["abc", ""],
   ];
+  assert.equal(formatAmountInput("50.0000", true), "500.000");
+  assert.equal(formatAmountInput("50.00", true), "5.000");
   for (const [raw, want] of cases) assert.equal(formatAmountInput(raw), want, raw);
   assert.equal(parseRupiahAmount(formatAmountInput("1250000")), 1_250_000);
   // Digit berlebih tidak boleh diam-diam berubah menjadi angka lain.
   assert.equal(parseRupiahAmount(formatAmountInput("9".repeat(17))), undefined);
+});
+
+test("input ditolak mempertahankan nominal dan memblokir lanjutan pecahan", () => {
+  const draft = { value: "50.000", caret: 6, invalid: false };
+  for (const invalid of [",", "x", ",50"]) {
+    const rejected = editAmount(draft, draft.value + invalid, 6 + invalid.length, invalid, false);
+    assert.deepEqual(rejected, { ...draft, invalid: true });
+    assert.deepEqual(editAmount(rejected, "50.0005", 7, "5", false), rejected);
+    assert.deepEqual(editAmount(rejected, "50.0000", 7, "0", false), rejected);
+    assert.deepEqual(editAmount(rejected, "7000", 4, "7000", false), { value: "7.000", caret: 5, invalid: false });
+    assert.deepEqual(editAmount(rejected, "", 0, null, true), { value: "", caret: 0, invalid: false });
+  }
+});
+
+test("sisipan digit di tengah dan akhir tetap dibedakan dari tempelan rusak", () => {
+  const draft = { value: "5.000", caret: 5, invalid: false };
+  assert.equal(editAmount(draft, "5.000000", 8, "000", false).value, "5.000.000");
+  assert.equal(editAmount(draft, "5.01200", 5, "12", false).value, "501.200");
+  assert.deepEqual(editAmount(draft, "5.000000", 8, "5.000000", false), { ...draft, invalid: true });
 });
 
 test("kursor tetap pada digit yang sama setelah titik ditambahkan", () => {

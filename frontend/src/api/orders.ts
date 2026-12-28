@@ -145,7 +145,7 @@ export interface PreparationPage {
 }
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return apiRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
+  return apiRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number; refresh_at?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
   return apiRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);

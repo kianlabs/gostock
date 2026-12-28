@@ -244,9 +244,11 @@ func TestSettlementExampleAndCredit(t *testing.T) {
 		t.Fatalf("preview kredit = %+v", preview)
 	}
 	// Bayar penuh tanpa mengurangi kredit (kelebihan) ditolak.
-	createSettlement(t, f, "kredit-overpay", synergy.SettlementInput{StoreID: creditStore.ID,
+	createSettlement(t, f, "kredit-overpay", synergy.SettlementInput{StoreID: creditStore.ID, ExpectedTotalDue: &preview.TotalDue,
 		Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 250000}}}, http.StatusConflict)
-	settled = createSettlement(t, f, "kredit-settle-2", synergy.SettlementInput{StoreID: creditStore.ID,
+	createSettlement(t, f, "kredit-tanpa-total", synergy.SettlementInput{StoreID: creditStore.ID,
+		Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 160000}}}, http.StatusConflict)
+	settled = createSettlement(t, f, "kredit-settle-2", synergy.SettlementInput{StoreID: creditStore.ID, ExpectedTotalDue: &preview.TotalDue,
 		Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 160000}}}, http.StatusCreated)
 	if settled.CreditApplied != 90000 || settled.CashPaid != 160000 {
 		t.Fatalf("settlement kredit = %+v", settled)
@@ -474,6 +476,7 @@ func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
 
 	// Barang baru menaikkan total: ditolak tanpa memakai kredit sama sekali.
 	second, _ := deliver("baru", 60000)
+	createSettlement(t, f, "guard-tanpa-total", synergy.SettlementInput{StoreID: store.ID}, http.StatusConflict)
 	createSettlement(t, f, "guard-berubah", input, http.StatusConflict)
 	after := settlementPreview(t, f, store.ID)
 	if after.TotalDue != 90000 || after.CreditBalance != 190000 || len(after.Items) != 2 {
@@ -498,6 +501,9 @@ func TestSettlementRejectsChangedTotalCoveredByCredit(t *testing.T) {
 	if replay := createSettlement(t, f, "guard-sama", input, http.StatusCreated); replay.ID != settled.ID {
 		t.Fatalf("replay = %+v", replay)
 	}
-	// Klien lama tanpa total tetap diterima.
-	createSettlement(t, f, "guard-lama", synergy.SettlementInput{StoreID: store.ID}, http.StatusCreated)
+	// Tanpa total tinjauan, kredit tidak boleh terpakai diam-diam.
+	createSettlement(t, f, "guard-lama", synergy.SettlementInput{StoreID: store.ID}, http.StatusConflict)
+	if remaining := settlementPreview(t, f, store.ID); remaining.CreditBalance != 150000 || remaining.TotalDue != 60000 {
+		t.Fatalf("permintaan lama mengubah saldo: %+v", remaining)
+	}
 }

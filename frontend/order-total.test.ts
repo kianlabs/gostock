@@ -84,3 +84,13 @@ test("tautan membuka chat pelanggan, atau pilihan kontak jika nomor kosong", () 
   assert.equal(orderTotalLink("", text).url, `https://wa.me/?text=${encodeURIComponent(text)}`);
   assert.equal(orderTotalLink("6281234567890", "a".repeat(4000)).tooLong, true);
 });
+
+test("batas tautan WhatsApp dihitung setelah encoding dengan atau tanpa nomor", () => {
+  for (const phone of ["", "6281234567890"]) {
+    const prefix = orderTotalLink(phone, "A & B").url;
+    const exact = "A & B" + "x".repeat(3500 - prefix.length);
+    assert.equal(orderTotalLink(phone, exact.slice(0, -1)).tooLong, false);
+    assert.equal(orderTotalLink(phone, exact).tooLong, false);
+    assert.equal(orderTotalLink(phone, exact + "x").tooLong, true);
+  }
+});

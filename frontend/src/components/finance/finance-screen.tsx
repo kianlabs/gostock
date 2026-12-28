@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, SlidersHorizontal } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { dailyReportKey } from "@/api/daily-report";
 import {
   correctFinanceEntry, createManualFinance, fetchFinance, financeCategoryLabels,
@@ -11,7 +11,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/inset-ui";
-import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useWibDay } from "@/components/orders/use-wib-day";
 import { FinanceDayList } from "./finance-day-list";
@@ -51,7 +51,7 @@ export function FinanceScreen() {
       return fetchFinance(query, signal);
     },
     initialPageParam: "",
-    getNextPageParam: (last) => last.next_cursor || undefined,
+    getNextPageParam: (last, pages) => last.revision === pages[0].revision ? last.next_cursor || undefined : undefined,
   });
   const accounts = useQuery({
     queryKey: paymentAccountsKey,
@@ -107,11 +107,19 @@ export function FinanceScreen() {
     locked ? UNCERTAIN_MESSAGE : undefined,
   );
 
-  // Tiap halaman membawa ringkasan utuh; pakai yang terakhir dibaca agar cocok dengan daftar.
-  const data = summary.data?.pages.at(-1);
-  const { fetchNextPage } = summary;
-  const loadMore = useCallback(() => { void fetchNextPage(); }, [fetchNextPage]);
-  const entries = useMemo(() => summary.data?.pages.flatMap((page) => page.entries) ?? [], [summary.data]);
+  // Koreksi perangkat lain bisa mengubah baris halaman pertama saat halaman berikut dimuat.
+  const pages = summary.data?.pages;
+  const changed = pages && pages[0].revision !== pages.at(-1)?.revision;
+  // Setiap respons memuat ringkasan lengkap. Hanya riwayat yang perlu digabung.
+  const data = pages?.at(-1);
+  const { fetchNextPage, refetch } = summary;
+  useEffect(() => {
+    // Coba otomatis sekali. Bila revisi terus berganti, beri pilihan muat ulang.
+    if (changed) void refetch({ cancelRefetch: false });
+  }, [changed, refetch]);
+  const loadMore = useCallback(() => { void fetchNextPage({ cancelRefetch: false }); }, [fetchNextPage]);
+  const entries = useMemo(() => changed ? [] : pages?.flatMap((page) => page.entries) ?? [], [changed, pages]);
+  const alreadyCorrected = correcting && entries.some((entry) => entry.id === correcting.id && entry.is_corrected);
   const methodLabel = (method: string) =>
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
 
@@ -140,8 +148,11 @@ export function FinanceScreen() {
         retryOnly={correct.retryOnly} onRetry={correct.retry} />
 
       {summary.isPending ? <CatalogState status={{ kind: "loading" }} />
-        : summary.isError && !data ? <CatalogState status={{ kind: "error", message: "Buku kas gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />
-        : data && <>
+        : !data ? <CatalogState status={{ kind: "error",
+          message: "Buku kas gagal dimuat.",
+          onRetry: () => { void refetch(); },
+        }} />
+        : <>
           {/* Ringkasan kas utama di atas */}
           <InsetGroup ariaLabel="Ringkasan buku kas">
             <div className="tabular-nums">
@@ -222,13 +233,14 @@ export function FinanceScreen() {
               {financeCategoryLabels[correcting.category]} · {formatRupiah(correcting.amount)}.
               Koreksi membuat baris pembalik; catatan lama tidak dihapus.
             </p>
+            {alreadyCorrected && <p role="alert" className="text-sm text-destructive">Catatan ini sudah dikoreksi.</p>}
             <Field label="Alasan koreksi">
               <input className={fieldClass} disabled={locked} maxLength={300} value={correctionReason} autoFocus
                 onChange={(event) => setCorrectionReason(event.currentTarget.value)} />
             </Field>
             <div className="flex gap-2">
               <Button type="button" className="h-11 rounded-full px-4"
-                disabled={!correctionReason.trim() || locked}
+                disabled={!correctionReason.trim() || locked || changed || alreadyCorrected}
                 onClick={() => correct.send({ id: correcting.id, reason: correctionReason.trim() })}>
                 Simpan koreksi
               </Button>
@@ -310,7 +322,10 @@ export function FinanceScreen() {
               </div>
             )}
 
-            <FinanceDayList
+            {changed && (summary.isFetching
+              ? <p role="status" className="text-sm text-muted-foreground">Memperbarui riwayat kas…</p>
+              : <RefetchErrorBanner message="Catatan kas berubah. Muat ulang riwayat." onRetry={() => { void refetch(); }} />)}
+            {!changed && <FinanceDayList
               days={data.days}
               entries={entries}
               locked={locked}
@@ -319,7 +334,7 @@ export function FinanceScreen() {
               loadFailed={summary.isFetchNextPageError}
               onLoadMore={loadMore}
               onCorrect={setCorrecting}
-            />
+            />}
           </section>
         </>}
     </div>
