@@ -31,6 +31,23 @@ try {
   await cash.getByLabel("Nominal (Rp)").waitFor({ state: "hidden" });
   await button("Catat Uang Masuk").click();
   const field = cash.getByLabel("Nominal (Rp)");
+  const saveCash = cash.getByRole("button", { name: /^Simpan uang masuk/ });
+  await field.pressSequentially("50000.50");
+  assert.equal(await field.inputValue(), "50.000");
+  assert.ok(await saveCash.isDisabled());
+  await field.press("Backspace");
+  assert.equal(await field.inputValue(), "50.000");
+  assert.ok(await saveCash.isEnabled());
+  await field.press(",");
+  await field.press("Backspace");
+  assert.equal(await field.inputValue(), "50.000");
+  await field.fill("");
+  await field.pressSequentially("1.250.00");
+  assert.ok(await saveCash.isDisabled());
+  await field.press("0");
+  assert.equal(await field.inputValue(), "1.250.000");
+  assert.ok(await saveCash.isEnabled());
+  await field.fill("");
   await field.pressSequentially("1250000");
   assert.equal(await field.inputValue(), "1.250.000");
   await field.fill("5000");
@@ -39,17 +56,49 @@ try {
   await field.fill("50000");
   await field.pressSequentially(",50");
   assert.equal(await field.inputValue(), "50.000");
-  assert.ok(await cash.getByRole("button", { name: /^Simpan uang masuk/ }).isDisabled());
+  assert.ok(await saveCash.isDisabled());
   await button("Pakai nominal sebelumnya").click();
-  assert.ok(await cash.getByRole("button", { name: /^Simpan uang masuk/ }).isEnabled());
+  assert.ok(await field.evaluate((el) => document.activeElement === el));
+  assert.ok(await saveCash.isEnabled());
   await field.fill("50,000.00");
   assert.equal(await field.inputValue(), "50.000");
   assert.ok(await button("Simpan uang masuk").isDisabled());
+  // WebKit strips the trailing newline from the input but keeps it in the paste event.
+  await cash.evaluate(() => {
+    const source = document.createElement("textarea");
+    source.id = "clipboard-source";
+    source.value = "60000\n";
+    document.querySelector("form").append(source);
+    source.select();
+  });
+  await cash.keyboard.press("Control+c");
+  await cash.locator("#clipboard-source").evaluate((el) => el.remove());
+  await field.focus();
+  await field.press("Control+a");
+  await field.press("Control+v");
+  assert.equal(await field.inputValue(), "60.000");
+  assert.ok(await saveCash.isEnabled());
   await field.fill("Rp50.000,00 ");
   assert.equal(await field.inputValue(), "50.000");
+  if (engine === "chromium") {
+    // Use a real browser composition range, not a sequence of unrelated key presses.
+    const session = await ctx.newCDPSession(cash);
+    await field.fill("");
+    for (const text of ["5", "50", "500", "5000", "50000"]) {
+      await session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      assert.equal(await field.inputValue(), text);
+      assert.ok(await saveCash.isDisabled());
+    }
+    await session.send("Input.insertText", { text: "50000" });
+    assert.equal(await field.inputValue(), "50.000");
+    assert.ok(await saveCash.isEnabled());
+    await session.detach();
+  }
   const saved = cash.waitForResponse((r) => r.url().endsWith("/api/finance/manual"));
-  await cash.getByRole("button", { name: /^Simpan uang masuk/ }).click();
-  assert.equal((await saved).status(), 201);
+  await saveCash.click();
+  const receipt = await saved;
+  assert.equal(receipt.status(), 201);
+  assert.equal(receipt.request().postDataJSON().amount, 50000);
   assert.equal((await (await api.get("/api/finance?period=all")).json()).total_in, 50000);
   await cash.close();
   console.log("CASH_INPUT PASS");
@@ -96,6 +145,7 @@ try {
   await busy.goto("/#/kas");
   await secondCursorPage;
   await busy.getByText(/Catatan kas berubah/).waitFor();
+  assert.equal(await busy.getByText(/Menampilkan data terakhir/).count(), 0);
   assert.equal(readsOfFirstPage, 2);
   assert.ok(await busy.getByLabel("Ringkasan buku kas").isVisible());
   assert.equal(await busy.getByLabel("Riwayat kas").count(), 0);

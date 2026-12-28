@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { selectOnFocus } from "@/lib/select-on-focus";
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import type { UncertainMutation } from "@/lib/use-uncertain-mutation";
-import { editAmount } from "./amount-input";
+import { editAmount, type AmountDraft } from "./amount-input";
 
 export type ManualCashKind = "in" | "out";
 export type ManualCashPayload = Parameters<typeof createManualFinance>[0];
@@ -50,7 +50,10 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
     queryKey: paymentAccountsKey,
     queryFn: ({ signal }) => fetchPaymentAccounts(false, signal),
   });
-  const [amount, setAmount] = useState({ value: "", caret: 0, invalid: false });
+  const [amount, setAmount] = useState<AmountDraft>({ value: "", caret: 0, invalid: false });
+  // Selama IME menyusun teks, jangan ubah nilai atau posisi kursor milik keyboard.
+  const [composition, setComposition] = useState<string | null>(null);
+  const displayAmount = composition ?? amount.value;
   // Pengeluaran wajib dipilih sendiri agar tidak tercatat sebagai gaji karena lupa mengganti.
   const [category, setCategory] = useState(kind === "in" ? "mama_order_payment" : "");
   const [accountId, setAccountId] = useState(initialAccountId);
@@ -64,17 +67,17 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
 
   const { locked } = mutation;
   // Saat hasil belum pasti, permintaan asli dijaga layar induk sehingga panel boleh ditutup.
-  const draft = useDraftGuard(!locked && (amount.value !== "" || note.trim() !== ""
+  const draft = useDraftGuard(!locked && (displayAmount !== "" || note.trim() !== ""
     || accountId !== initialAccountId || !useCurrentTime || (kind === "out" && category !== "")));
 
   useEffect(() => { amountRef.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
     const input = amountRef.current;
-    if (input && document.activeElement === input) input.setSelectionRange(amount.caret, amount.caret);
-  }, [amount]);
+    if (composition === null && input && document.activeElement === input) input.setSelectionRange(amount.caret, amount.caret);
+  }, [amount, composition]);
 
   const activeAccounts = (accounts.data?.accounts ?? []).filter((account) => account.active);
-  const parsedAmount = amount.invalid ? undefined : parseRupiahAmount(amount.value);
+  const parsedAmount = composition !== null || amount.invalid ? undefined : parseRupiahAmount(amount.value);
   const timeValid = useCurrentTime || resolveManualOccurredAt(date, time, false) !== undefined;
   const ready = parsedAmount !== undefined && category !== "" && timeValid
     && activeAccounts.some((account) => account.id === accountId);
@@ -91,23 +94,41 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
       <div className="flex items-baseline justify-center gap-1.5 pt-2">
         <span aria-hidden="true" className="text-xl font-semibold text-muted-foreground">Rp</span>
         <input ref={amountRef} aria-label="Nominal (Rp)" inputMode="numeric" autoComplete="off" placeholder="0"
-          disabled={locked} aria-invalid={amount.invalid} value={amount.value} {...selectOnFocus}
-          style={{ width: `${amountWidth(amount.value)}ch` }}
+          disabled={locked} aria-invalid={amount.invalid} value={displayAmount} {...selectOnFocus}
+          style={{ width: `${amountWidth(displayAmount)}ch` }}
           className="max-w-[80%] min-w-0 rounded-search bg-transparent text-[clamp(28px,10vw,40px)] leading-tight font-semibold tracking-[-0.02em] tabular-nums placeholder:text-muted-foreground/50 focus-visible:outline-none disabled:opacity-45"
+          onCompositionStart={(event) => setComposition(event.currentTarget.value)}
+          onCompositionEnd={(event) => {
+            const input = event.currentTarget;
+            setComposition(null);
+            if (input.value !== amount.value) {
+              setAmount(editAmount(amount, input.value, input.selectionStart ?? input.value.length, event.data, false));
+            }
+          }}
           onPaste={(event) => { pastedText.current = event.clipboardData.getData("text/plain"); }}
           onChange={(event) => {
             const input = event.currentTarget;
-            const { inputType, data } = event.nativeEvent as InputEvent;
-            const inserted = inputType === "insertFromPaste" ? data ?? pastedText.current : data;
+            const { inputType, data, isComposing } = event.nativeEvent as InputEvent;
+            if (isComposing || composition !== null) {
+              setComposition(input.value);
+              return;
+            }
+            const inserted = inputType === "insertFromPaste" ? pastedText.current ?? data : data;
             pastedText.current = null;
             setAmount(editAmount(amount, input.value, input.selectionStart ?? input.value.length, inserted, inputType?.startsWith("delete")));
           }} />
       </div>
 
-      {amount.invalid && <div className="text-center text-sm">
-        <p role="alert" className="text-destructive">Input ditolak. Masukkan rupiah bulat, misalnya 50000.</p>
+      {composition === null && amount.manualGrouping && !amount.invalid && /\.\d{0,2}$/.test(amount.value) && (
+        <p role="status" className="text-center text-sm text-muted-foreground">Lengkapi tiga angka setelah titik ribuan.</p>
+      )}
+      {composition === null && amount.invalid && <div className="text-center text-sm">
+        <p role="alert" className="text-destructive">Masukkan rupiah bulat tanpa desimal. Titik ribuan ditambahkan otomatis.</p>
         {amount.value && <button type="button" disabled={locked} className="min-h-11 px-2 font-semibold text-info"
-          onClick={() => setAmount({ ...amount, invalid: false })}>Pakai nominal sebelumnya</button>}
+          onClick={() => {
+            setAmount({ ...amount, invalid: false });
+            amountRef.current?.focus({ preventScroll: true });
+          }}>Pakai nominal sebelumnya</button>}
       </div>}
 
       {kind === "out"
