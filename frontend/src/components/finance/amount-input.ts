@@ -9,15 +9,35 @@ export function formatAmountInput(raw: string, editingDigits = false): string {
   return digits.replace(/\B(?=(\d{3})+$)/g, ".");
 }
 
-type AmountDraft = { value: string; caret: number; invalid: boolean };
+export type AmountDraft = { value: string; caret: number; invalid: boolean; manualGrouping?: boolean };
 
 export function editAmount(previous: AmountDraft, raw: string, caret: number, inserted: string | null, deleting: boolean): AmountDraft {
-  const digitsOnly = /^\d+$/.test(inserted ?? "");
-  const value = formatAmountInput(raw, deleting || digitsOnly || inserted === ".");
+  // Input satu baris membuang akhir baris clipboard. Jangan gabungkan dua nominal.
+  const text = inserted?.replace(/[\r\n]+$/, "");
+  if (/[\r\n]/.test(text ?? "")) return { ...previous, invalid: true };
+  if (!raw) return { value: "", caret: 0, invalid: false };
+  if (previous.invalid && deleting && raw.length === previous.value.length - 1) {
+    return { ...previous, invalid: false };
+  }
+
+  // Titik yang diketik sendiri harus diikuti tepat tiga digit. Jangan hapus
+  // titik desimal lalu menyambungkan pecahan ke angka yang sudah diformat.
+  const digitsOnly = /^\d+$/.test(text ?? "");
+  const manual = previous.manualGrouping || (text === "." && /^\d{1,3}$/.test(previous.value));
+  if (manual && !previous.invalid && raw !== text && (digitsOnly || text === "." || deleting)
+    && /^\d{1,3}(?:\.\d{3})*\.\d{0,3}$/.test(raw)) {
+    return { value: raw, caret, invalid: false, manualGrouping: true };
+  }
+  const value = formatAmountInput(raw, deleting || digitsOnly);
+  // Pertahankan awalan yang ditolak agar "-50000" tidak menjadi 50000.
+  // Backspace menghapus awalan, seleksi penuh bisa langsung diganti.
+  if (!previous.value && !value && raw.length === 1) {
+    return { value: raw, caret: 1, invalid: true };
+  }
   // Setelah koma ditolak, jangan sambungkan digit pecahan ke nominal lama.
   // Pengguna bisa mengganti seluruh isi, menghapus, atau memakai nilai sebelumnya.
-  const continuingInvalid = previous.invalid && previous.value && !deleting && raw !== inserted;
-  if (raw && (!value || continuingInvalid)) return { ...previous, invalid: true };
+  const continuingInvalid = previous.invalid && previous.value && !deleting && raw !== text;
+  if (!value || continuingInvalid) return { ...previous, invalid: true };
   return { value, caret: caretAfterFormat(raw, caret, value), invalid: false };
 }
 

@@ -11,7 +11,7 @@ import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/inset-ui";
-import { Field, fieldClass, panelClass, RefetchErrorBanner, ScreenHeader } from "@/components/layout/mvp-ui";
+import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
 import { useWibDay } from "@/components/orders/use-wib-day";
 import { FinanceDayList } from "./finance-day-list";
@@ -324,7 +324,11 @@ export function FinanceScreen() {
 
             {changed && (summary.isFetching
               ? <p role="status" className="text-sm text-muted-foreground">Memperbarui riwayat kas…</p>
-              : <RefetchErrorBanner message="Catatan kas berubah. Muat ulang riwayat." onRetry={() => { void refetch(); }} />)}
+              : <div role="alert" className="flex items-center justify-between gap-3 rounded-search bg-secondary px-3 py-2 text-sm">
+                <span>Catatan kas berubah. Muat ulang untuk melihat riwayat terbaru.</span>
+                <Button type="button" variant="outline" className="h-11 shrink-0 rounded-full px-4"
+                  onClick={() => { void refetch(); }}>Coba lagi</Button>
+              </div>)}
             {!changed && <FinanceDayList
               days={data.days}
               entries={entries}

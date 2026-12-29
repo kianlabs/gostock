@@ -31,6 +31,26 @@ test("input ditolak mempertahankan nominal dan memblokir lanjutan pecahan", () =
   }
 });
 
+test("titik desimal tidak mengalikan nominal dan Backspace pertama membatalkan input salah", () => {
+  const draft = { value: "50.000", caret: 6, invalid: false };
+  for (const mark of [".", ","]) {
+    const rejected = editAmount(draft, draft.value + mark, 7, mark, false);
+    assert.deepEqual(rejected, { ...draft, invalid: true });
+    assert.deepEqual(editAmount(rejected, "50.0005", 7, "5", false), rejected);
+    assert.deepEqual(editAmount(rejected, "50.00", 5, null, true), draft);
+    assert.equal(editAmount(draft, "50.00", 5, null, true).value, "5.000");
+  }
+});
+
+test("tempelan pengganti dari WebKit menerima akhir baris tetapi menolak dua baris angka", () => {
+  const draft = { value: "50.000", caret: 6, invalid: true };
+  for (const ending of ["\n", "\r", "\r\n"]) {
+    assert.deepEqual(editAmount(draft, "60000", 5, "60000" + ending, false),
+      { value: "60.000", caret: 6, invalid: false });
+  }
+  assert.deepEqual(editAmount({ ...draft, invalid: false }, "60000", 5, "60\n000", false), draft);
+});
+
 test("sisipan digit di tengah dan akhir tetap dibedakan dari tempelan rusak", () => {
   const draft = { value: "5.000", caret: 5, invalid: false };
   assert.equal(editAmount(draft, "5.000000", 8, "000", false).value, "5.000.000");
@@ -77,4 +97,17 @@ test("label periode ringkas dan jelas di pergantian bulan serta tahun", () => {
   assert.equal(financePeriodLabel("week", "2026-12-01", today), "30 Nov – 6 Des 2026");
   assert.equal(financePeriodLabel("week", "2026-12-28", today), "28 Des 2026 – 3 Jan 2027");
   assert.equal(financePeriodLabel("month", "2026-11-15", today), "November 2026");
+});
+
+test("awalan yang ditolak tidak boleh hilang lalu mengubah digit berikutnya menjadi uang masuk", () => {
+  const empty = { value: "", caret: 0, invalid: false };
+  for (const prefix of ["-", ".", ",", "−"]) {
+    const rejected = editAmount(empty, prefix, 1, prefix, false);
+    assert.equal(rejected.invalid, true);
+    const next = editAmount(rejected, rejected.value + "5", 2, "5", false);
+    assert.equal(next.invalid, true);
+    assert.equal(parseRupiahAmount(next.value), undefined);
+    assert.deepEqual(editAmount(next, "", 0, null, true), empty);
+    assert.equal(editAmount(next, "50000", 5, "50000", false).value, "50.000");
+  }
 });
