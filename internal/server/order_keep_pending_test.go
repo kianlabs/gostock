@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +88,7 @@ func TestExtendKeepConcurrentOnlyOnce(t *testing.T) {
 	variant := a.createMotif(model, `[{"size":"M","stock":3}]`).Variants[0]
 	customer := createMVPCustomer(t, a, customers.CustomerInput{Name: "Uji", Phone: "081234567890"})
 	id := createMVPOrder(t, a, mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: variant.ID, Quantity: 1}), "keep-race-create").ID
+	before := mvpOrderDetail(t, a, id)
 	ready := make(chan struct{})
 	result := make(chan int, 2)
 	for i, fixture := range []inventoryFixture{a, b} {
@@ -98,8 +101,67 @@ func TestExtendKeepConcurrentOnlyOnce(t *testing.T) {
 	if !(x == 200 && y == 409 || x == 409 && y == 200) {
 		t.Fatalf("concurrent extension statuses %d and %d", x, y)
 	}
-	if got := mvpOrderDetail(t, a, id); got.KeepExtensionCount != 1 || got.Revision != 2 {
+	if got := mvpOrderDetail(t, a, id); got.KeepExtensionCount != 1 || got.Revision != 2 || got.FulfillmentAt != before.FulfillmentAt+86400 {
 		t.Fatalf("concurrent extension applied twice: %+v", got.Order)
 	}
 	a.count("SELECT COUNT(*) FROM order_events WHERE kind='extend_keep'", 1)
+}
+
+func TestPendingMovesOrderAndPreparationToWednesday(t *testing.T) {
+	e := newReportEnv(t)
+	f := e.f
+	now := time.Now().In(orders.WIB)
+	tue := time.Date(now.Year(), now.Month(), now.Day()+7+int(time.Tuesday-now.Weekday()), 18, 30, 0, 0, orders.WIB)
+	wed := tue.AddDate(0, 0, 1)
+	input := mvpOrderInput(e.customer, orders.OrderSelection{VariantID: e.variantID, Quantity: 1})
+	input.FulfillmentAt = tue.Unix()
+	id := createMVPOrder(t, f, input, "tuesday").ID
+	e.pay(t, id)
+	before := mvpOrderDetail(t, f, id)
+	report := e.report(t, dayD)
+	if report.ReviewFingerprint == "" || report.Totals.OwnPcs != 1 {
+		t.Fatal("expected a non-empty report before Pending")
+	}
+	f.count("SELECT COUNT(*) FROM finance_entries WHERE direction='in' AND amount=71000", 1)
+	checkDay := func(day time.Time, count int) {
+		t.Helper()
+		date := day.Format(time.DateOnly)
+		response := f.json(http.MethodGet, "/api/orders?channel=btc&payment=paid&date="+date, "", "")
+		requireInventoryStatus(t, response, http.StatusOK)
+		page := decodeInventoryResponse[orders.OrderPage](t, response)
+		if len(page.Orders) != count || len(page.Groups) != count {
+			t.Fatalf("%s: %d orders, %d groups, want %d", date, len(page.Orders), len(page.Groups), count)
+		}
+		if count == 1 && (page.Groups[0].Key != "date:"+date || page.Orders[0].ID != id) {
+			t.Fatalf("%s groups: %+v", date, page.Groups)
+		}
+	}
+	checkDay(tue, 1)
+	action := orders.OrderAction{Action: "extend_keep", ExpectedRevision: before.Revision}
+	sendOrderAction(t, f, id, "pending-wed", action, http.StatusOK)
+	sendOrderAction(t, f, id, "pending-wed", action, http.StatusOK)
+	after := mvpOrderDetail(t, f, id)
+	if after.FulfillmentAt != wed.Unix() || after.KeepUntil != before.KeepUntil+86400 || after.Revision != before.Revision+1 {
+		t.Fatalf("after replay schedule=%s deadline=%s revision=%d", time.Unix(after.FulfillmentAt, 0).In(orders.WIB), time.Unix(after.KeepUntil, 0).In(orders.WIB), after.Revision)
+	}
+	if !reflect.DeepEqual(before.Payments, after.Payments) || after.OutstandingAmount != 0 || after.AmountPaid != 71000 || after.PaymentStatus != "paid" {
+		t.Fatal("payment changed")
+	}
+	f.count("SELECT COUNT(*) FROM variants WHERE stock=10 AND reserved=1", 1)
+	f.count("SELECT COUNT(*) FROM order_events WHERE kind='extend_keep'", 1)
+	f.count("SELECT COUNT(*) FROM finance_entries", 1)
+	if len(after.Events) == 0 || !strings.Contains(after.Events[0].Detail, wed.Format("02 Jan 2006 15.04")) {
+		t.Fatalf("history: %+v", after.Events)
+	}
+	if e.report(t, dayD).ReviewFingerprint != report.ReviewFingerprint {
+		t.Fatal("daily report changed")
+	}
+	checkDay(tue, 0)
+	checkDay(wed, 1)
+	r := f.json(http.MethodGet, "/api/orders/preparation?channel=btc&pending=1", "", "")
+	requireInventoryStatus(t, r, http.StatusOK)
+	prep := decodeInventoryResponse[orders.PreparationPage](t, r)
+	if len(prep.Groups) != 1 || prep.Groups[0].Key != "date:"+wed.Format(time.DateOnly) || len(prep.Orders) != 1 || prep.Orders[0].FulfillmentAt != wed.Unix() {
+		t.Fatalf("preparation: %+v", prep.Groups)
+	}
 }

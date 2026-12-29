@@ -257,8 +257,52 @@ try {
     await detail.setViewportSize({ width, height: 840 });
     assert.equal(await detail.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   }
-  assert.deepEqual(errors, []);
   console.log("ORDER_TOTAL PASS");
+  await detail.close();
+
+  // Gunakan Selasa mendatang agar jadwal selalu valid, termasuk saat CI berjalan malam WIB.
+  const tuesday = new Date(Date.now() + 7 * 3600_000);
+  tuesday.setUTCDate(tuesday.getUTCDate() + 7 + 2 - tuesday.getUTCDay());
+  tuesday.setUTCHours(18 - 7, 30, 0, 0);
+  const scheduled = tuesday.getTime() / 1000;
+  const pending = await post("orders", { customer_id: customer.id, owner: "Kyan", channel: "btc",
+    payment_status: "unpaid", payment_method: "cash", confirmed_total: 85000, fulfillment_at: scheduled,
+    items: [{ variant_id: model.motifs[0].variants[0].id, quantity: 1, expected_size: "M" }] });
+  const page = await ctx.newPage();
+  const pendingPath = "/api/orders/" + pending.id;
+  await page.goto("/#/pesanan/" + pending.id);
+  await page.getByRole("button", { name: /^Pending sampai/ }).click();
+  await page.getByText(/Jadwal ambil.*bergeser satu hari/).waitFor();
+  const savedPending = page.waitForResponse((r) => r.url().endsWith(pendingPath + "/actions"));
+  await page.getByRole("button", { name: "Ya, Pending" }).click();
+  assert.equal((await savedPending).status(), 200);
+  await page.getByText(/Pending sudah dipakai/).waitFor();
+  await page.reload();
+  await page.getByText(/Pending sudah dipakai/).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Pending sampai/ }).count(), 0);
+  const shifted = await (await api.get(pendingPath)).json();
+  assert.equal(shifted.fulfillment_at, scheduled + 86400);
+  assert.equal(shifted.keep_until, shifted.keep_initial_until + 86400);
+  await page.getByRole("button", { name: "Edit info" }).click();
+  const date = new Date((shifted.fulfillment_at + 7 * 3600) * 1000).toISOString().slice(0, 10);
+  await page.getByLabel("Jadwal penerimaan (WIB)").fill(date + "T19:30");
+  const savedEdit = page.waitForResponse((r) => r.url().endsWith(pendingPath + "/actions"));
+  await page.getByRole("button", { name: "Simpan info" }).click();
+  assert.equal((await savedEdit).status(), 200);
+  await page.getByLabel("Jadwal penerimaan (WIB)").waitFor({ state: "hidden" });
+  const edited = await (await api.get(pendingPath)).json();
+  assert.equal(edited.fulfillment_at, shifted.fulfillment_at + 3600);
+  assert.equal(edited.keep_until, shifted.keep_until);
+  const wednesday = new Intl.DateTimeFormat("id-ID", {
+    weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Jakarta",
+  }).format(edited.fulfillment_at * 1000);
+  for (const screen of ["pesanan", "siapkan"]) {
+    await page.goto("/#/" + screen);
+    await page.reload();
+    await page.getByText(wednesday, { exact: true }).first().waitFor();
+  }
+  assert.deepEqual(errors, []);
+  console.log("PENDING_SCHEDULE PASS");
 } finally {
   await browser.close();
 }

@@ -145,6 +145,31 @@ pada tanggal ambil/kirim. Cutoff harian jatuh hari ini jika pesanan dicatat
 sebelum 15.00 WIB dan besok jika dicatat mulai 15.00 WIB. Pending manual
 hanya sekali, sampai 15.00 WIB sehari setelah batas awal.
 
+**Pending dan perubahan jadwal**
+
+Di detail pesanan, **Pending** menggeser jadwal ambil/kirim satu hari
+kalender WIB pada jam yang sama. Jika jadwal tersimpan kosong, jadwal tetap
+kosong. Jadwal dan batas Keep bergeser dalam satu transaksi tanpa mengubah
+reservasi, pembayaran, atau rekap. Contoh untuk jadwal Selasa pukul 18.30 WIB:
+
+| Dicatat Selasa | Batas awal | Jadwal setelah Pending | Batas Pending |
+| --- | --- | --- | --- |
+| 14.59 | Selasa 15.00 | Rabu 18.30 | Rabu 15.00 |
+| 15.00 atau sesudahnya | Rabu 15.00 | Rabu 18.30 | Kamis 15.00 |
+
+Pesanan dan Siapkan Barang memakai tanggal jadwal. Di Pesanan, aturan
+**Lewat jadwal** tetap berlaku saat batas Keep tercapai atau jam jadwal lewat.
+
+Pesanan yang sudah Pending sebelum pembaruan tidak diubah otomatis.
+Jika pelanggan sudah mengonfirmasi tanggalnya, gunakan **Edit info** untuk
+menyelaraskan jadwal. Koreksi jam pada hari yang sama atau pemilihan tanggal
+batas awal atau batas Pending mempertahankan kedua batas, termasuk bila
+sudah lewat. Pindah ke tanggal lain tetap menghitung ulang batas awal dan
+menerapkan satu hari Pending yang sudah dipakai. Hak Pending tidak direset.
+
+Lihat [extendKeep](internal/orders/order_write.go), [rescheduleKeep](internal/orders/order.go)
+dan [tes perpindahan grup](internal/server/order_keep_pending_test.go).
+
 Migrasi 022 hanya menggeser batas awal ke waktu yang lebih akhir untuk
 pesanan keep/prepared dengan jadwal. Tambahan satu hari untuk Pending
 tetap berlaku. Migrasi ini tidak mengubah stok atau pembayaran.

@@ -667,6 +667,12 @@ function EditOrderInfoSheet({ order: latest, retryLoad, onClose }: OrderView & {
           <input type="datetime-local" className={fieldClass} value={fulfillment} disabled={mutation.busy || mutation.retryOnly}
             onChange={(e) => setDraft({ ...draft, fulfillment: e.currentTarget.value })} />
         </Field>
+        {order.keep_extension_count > 0 && parsedSchedule != null && (
+          <p className="text-xs text-muted-foreground">
+            Pending sudah dipakai. Koreksi jam atau pindah ke tanggal batas awal atau Pending tidak menambah waktu.
+            Jika memilih tanggal lain, batas Pending dihitung ulang sehari setelah batas Keep baru.
+          </p>
+        )}
         <Field label="Catatan pesanan (opsional)">
           <textarea rows={2} maxLength={500} className={fieldClass} value={notes} disabled={mutation.busy || mutation.retryOnly}
             onChange={(e) => setDraft({ ...draft, notes: e.currentTarget.value })} />
@@ -798,7 +804,10 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         <p className="text-sm">
           Batas Keep berubah dari {orderDate.format(order.keep_until * 1000)} WIB menjadi Pending sampai{" "}
           <strong>{orderDate.format(pendingDeadline(order.keep_initial_until || order.keep_until) * 1000)} WIB</strong>.
-          Pending hanya bisa dipakai satu kali. Jadwal ambil/kirim tidak berubah.
+          Pending hanya bisa dipakai satu kali.{" "}
+          {order.fulfillment_at > 0
+            ? <>Jadwal ambil/kirim bergeser satu hari ke <strong>{fulfillmentLabel(order.fulfillment_at + 86_400)}</strong>.</>
+            : "Pesanan tetap tanpa jadwal."}
         </p>
       )}
       {action === "cancel" && <>

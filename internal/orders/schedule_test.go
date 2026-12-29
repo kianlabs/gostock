@@ -147,3 +147,59 @@ func TestOrderScheduleAfter1500WIBToday2359PreservesKeepCutoff(t *testing.T) {
 		t.Fatalf("fulfillment_at = %s, want %s", time.Unix(fulfillment, 0).In(WIB), time.Unix(today2359, 0).In(WIB))
 	}
 }
+
+func TestPendingShiftsScheduleIndependentlyOfCutoff(t *testing.T) {
+	at := func(day, hour, minute int) time.Time {
+		return time.Date(2026, 12, day, hour, minute, 0, 0, WIB)
+	}
+	for _, tc := range []struct {
+		name                              string
+		now, scheduled, shifted, deadline time.Time
+	}{
+		{"before cutoff", at(29, 14, 59), at(29, 23, 59), at(30, 23, 59), at(30, 15, 0)},
+		{"at cutoff", at(29, 15, 0), at(29, 18, 30), at(30, 18, 30), at(31, 15, 0)},
+		{"after cutoff", at(29, 16, 0), at(29, 23, 59), at(30, 23, 59), at(31, 15, 0)},
+		{"week", at(26, 9, 0), at(27, 8, 15), at(28, 8, 15), at(28, 15, 0)},
+		{"year", at(31, 10, 0), at(31, 21, 5), at(32, 21, 5), at(32, 15, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := keepDeadline(tc.scheduled.Unix(), tc.now)
+			o := Order{Channel: "btc", FulfillmentAt: tc.scheduled.Unix(), KeepUntil: initial, KeepInitialUntil: initial}
+			if _, err := o.extendKeep(tc.now); err != nil {
+				t.Fatal(err)
+			}
+			if o.FulfillmentAt != tc.shifted.Unix() || o.KeepUntil != tc.deadline.Unix() || o.KeepInitialUntil != initial {
+				t.Fatalf("schedule %s, deadline %s", time.Unix(o.FulfillmentAt, 0).In(WIB), time.Unix(o.KeepUntil, 0).In(WIB))
+			}
+		})
+	}
+	o := Order{KeepInitialUntil: at(29, 15, 0).Unix(), KeepUntil: at(29, 15, 0).Unix()}
+	if _, err := o.extendKeep(at(29, 10, 0)); err != nil || o.FulfillmentAt != 0 || o.KeepUntil != at(30, 15, 0).Unix() {
+		t.Fatalf("unscheduled: %+v, %v", o, err)
+	}
+}
+
+func TestPendingScheduleCorrectionDoesNotExtendAgain(t *testing.T) {
+	at := func(day, hour int) int64 { return time.Date(2026, 12, day, hour, 0, 0, 0, WIB).Unix() }
+	for _, tc := range []struct {
+		name                    string
+		originalDay, initialDay int
+	}{
+		{"align old schedule", 29, 29},
+		{"align old schedule after cutoff", 29, 30},
+		{"correct hour", 30, 29},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initial, pending := at(tc.initialDay, 15), at(tc.initialDay+1, 15)
+			o := Order{Channel: "btc", FulfillmentAt: at(tc.originalDay, 23),
+				KeepInitialUntil: initial, KeepUntil: pending, KeepExtensionCount: 1}
+			next := at(30, 17)
+			if _, err := o.editInfo(OrderAction{FulfillmentAt: &next}, time.Unix(at(30, 16), 0)); err != nil {
+				t.Fatal(err)
+			}
+			if o.FulfillmentAt != next || o.KeepUntil != pending || o.KeepInitialUntil != initial {
+				t.Fatalf("correction changed cutoff: %+v", o)
+			}
+		})
+	}
+}

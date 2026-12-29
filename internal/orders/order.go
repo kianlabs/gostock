@@ -310,6 +310,23 @@ func orderConflict(message string) error {
 	return fmt.Errorf("%w: %s", database.ErrConflict, message)
 }
 
+// Koreksi jam atau penyelarasan jadwal lama ke hari Pending bukan perpanjangan.
+// Pindah ke tanggal lain tetap mengikuti aturan penjadwalan ulang.
+func (order *Order) rescheduleKeep(next int64, now time.Time) {
+	if order.KeepExtensionCount > 0 {
+		start, end := warehouseDay(next)
+		onDay := func(at int64) bool { return at >= start && at < end }
+		if onDay(order.FulfillmentAt) || onDay(order.KeepInitialUntil) || onDay(order.KeepUntil) {
+			return
+		}
+	}
+	order.KeepInitialUntil = keepDeadline(next, now)
+	order.KeepUntil = order.KeepInitialUntil
+	if order.KeepExtensionCount > 0 {
+		order.KeepUntil = pendingDeadline(order.KeepInitialUntil)
+	}
+}
+
 // Validasi seluruh perubahan sebelum memperbarui pesanan dan menyusun rincian histori.
 func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) {
 	nextChannel := order.Channel
@@ -357,12 +374,7 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 	}
 	if nextFulfillment != order.FulfillmentAt {
 		changes = append(changes, "jadwal")
-		// Pending yang sudah dipakai tetap dihitung satu hari dari batas awal baru.
-		order.KeepInitialUntil = keepDeadline(nextFulfillment, now)
-		order.KeepUntil = order.KeepInitialUntil
-		if order.KeepExtensionCount > 0 {
-			order.KeepUntil = pendingDeadline(order.KeepInitialUntil)
-		}
+		order.rescheduleKeep(nextFulfillment, now)
 	}
 	if nextNotes != order.Notes {
 		changes = append(changes, "catatan")
