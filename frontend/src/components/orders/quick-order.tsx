@@ -6,13 +6,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { customerKey, fetchCustomer } from "@/api/customers";
 import { fetchOrder, orderNumber, payments, statuses } from "@/api/orders";
 import { fetchProducts, productsQueryKey } from "@/api/products";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { StockMutationError } from "@/components/inventory/stock-controls";
 import { AppLayout } from "@/components/layout/app-layout";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { ActionBar, actionClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { emitToast } from "@/lib/toast";
+import { getBackHash } from "@/lib/navigation";
 import { pushDraftStepState } from "@/lib/use-draft-guard";
 import { OrderPicker, type OrderDraft, type OrderPickerView } from "./order-picker";
 import { OrderInformation } from "./order-information";
@@ -42,13 +44,12 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const [review, setReview] = useState<{ revision?: number; signature: string }>();
   const [enterFrom, setEnterFrom] = useState<"right" | "left">("right");
   const step = review ? 2 : 1;
-  const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [draft, setDraft] = useState<OrderFormDraft>(initialOrderForm);
   const [submitError, setSubmitError] = useState<string>();
   const customerId = existing ? 0 : Number(params.get("pelanggan"));
   const customer = useQuery({ queryKey: [...customerKey, customerId], queryFn: ({ signal }) => fetchCustomer(customerId, signal), enabled: customerId > 0 });
   const existingOrder = useQuery({ queryKey: ["orders", existing], queryFn: ({ signal }) => fetchOrder(existing!, signal), enabled: !!existing });
-  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal) });
+  const catalog = useQuery({ queryKey: productsQueryKey, queryFn: ({ signal }) => fetchProducts(signal), staleTime: 30_000 });
   const hasDraft = Object.values(selection).some((quantity) => quantity > 0) || draft !== initialOrderForm;
   const mutation = useOrderWrite((id) => {
     emitToast({
@@ -57,7 +58,16 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
       href: `#/pesanan/${id}`,
     });
     window.location.hash = `/pesanan/${id}`;
-  }, hasDraft);
+  }, hasDraft, [], (orderId) => {
+    // Receipt confirmed by the server; discard the original draft and return
+    // to the current order or list, rather than creating the same order again.
+    setSelection({});
+    setReview(undefined);
+    setDraft(initialOrderForm);
+    setSubmitError(undefined);
+    const target = orderId ?? existing;
+    window.location.hash = target ? `/pesanan/${target}` : "/pesanan";
+  });
   const products = catalog.data ?? [];
   const lines = selectedLines(products, selection);
   const items = lines.map(({ variant, quantity }) => ({
@@ -66,7 +76,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = lines.reduce((sum, item) => sum + item.quantity * item.variant.price, 0);
   const order = existingOrder.data;
-  const active = order?.status === "keep" || order?.status === "prepared";
+  const active = !!order && (order.status === "keep" || order.status === "prepared") && order.quantity > 0;
   const fees = existing ? (order?.shipping_fee ?? 0) : (draft.channel !== "btc" ? (parseShippingFee(draft.fee) ?? 0) : 0);
   const total = subtotal + (order?.subtotal ?? 0) + fees;
   const totalOverflow = total > maxOrderTotal;
@@ -81,9 +91,9 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const { day, now } = useWibClock();
   const formError = existing ? undefined : orderFormError(draft, now);
   const input = buildOrderInput(draft, items, now);
-  const locked = mutation.busy || mutation.retryOnly;
-  const canSave = existing ? order?.payment_status !== "paid" || paidConfirmed : !!input;
-  const back = existing ? `#/pesanan/${existing}` : "#/pesanan";
+  const locked = mutation.locked;
+  const canSave = existing ? true : !!input;
+  const back = existing ? `#/pesanan/${existing}` : getBackHash("#/pesanan");
   const reviewRequired = stale && !locked;
 
   const isOurStep2State = (state: unknown) => {
@@ -95,10 +105,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     mutation.reset();
     setEnterFrom("left");
     setReview(undefined);
-    if (resetPayment) {
-      setPaidConfirmed(false);
-      if (draft.paid) setDraft((prev) => ({ ...prev, paid: false }));
-    }
+    if (resetPayment && draft.paid) setDraft((prev) => ({ ...prev, paid: false }));
   }
 
   function next() {
@@ -139,7 +146,6 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
           setEnterFrom("left");
           setReview(undefined);
           if (current.reviewRequired) {
-            setPaidConfirmed(false);
             setDraft((prev) => (prev.paid ? { ...prev, paid: false } : prev));
           }
         });
@@ -172,7 +178,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     if (locked || !ready || !canSave || stale) return;
     if (existing && review?.revision) {
       mutation.send(`/api/orders/${existing}/actions`, {
-        action: "add_items", items, paid_confirmed: paidConfirmed,
+        action: "add_items", items,
         expected_revision: review.revision, confirmed_total: total,
       });
     } else if (!existing) {
@@ -192,8 +198,11 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
   const buttonClass = "h-[52px] max-w-[52%] rounded-full text-sm font-semibold whitespace-normal";
   return <AppLayout key={step} footer={<ActionBar className="justify-between">
     <div className="min-w-0 pl-1 text-sm wrap-anywhere">
-      <p className={review ? "text-muted-foreground" : "text-base font-semibold"}><span className="app-count" key={quantity}>{quantity}</span> pcs {existing ? "tambahan" : "dipilih"}</p>
-      <p className={review ? "text-xl font-semibold tabular-nums" : "text-xs text-muted-foreground tabular-nums"}>
+      <p className="flex flex-wrap items-baseline gap-x-1.5">
+        <QuantityValue value={<span className="app-count" key={quantity}>{catalogNumber.format(quantity)}</span>} scale="item" />
+        <span className="text-xs text-muted-foreground">{existing ? "tambahan" : "dipilih"}</span>
+      </p>
+      <p className={review ? "mt-0.5 text-lg font-semibold tabular-nums" : "mt-0.5 text-xs text-muted-foreground tabular-nums"}>
         {formatRupiah(existing ? subtotal : total)}{!review && " · Belum dikunci"}
       </p>
     </div>
@@ -217,7 +226,7 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
     {existing && existingOrder.isError && <CatalogState status={{
       kind: "error", message: "Pesanan gagal dimuat.", onRetry: () => { void existingOrder.refetch(); },
     }} />}
-    {order && !active && <p role="alert" className="text-sm text-keep">Pesanan sudah selesai atau dibatalkan.</p>}
+    {order && !active && <p role="alert" className="text-sm text-keep">Pesanan sudah selesai, dibatalkan, atau hanya menunggu refund.</p>}
     {step === 1 && missingItems && !catalog.isError && <CatalogState status={{
       kind: "empty", message: "Sebagian barang sudah tidak ada di katalog.",
       action: { label: "Hapus yang hilang", onClick: () => setSelection(Object.fromEntries(items.map((item) => [item.variant_id, item.quantity]))) },
@@ -236,20 +245,27 @@ export function QuickOrder({ params, existing }: { params: URLSearchParams; exis
             <p>Total saat ini {formatRupiah(order.subtotal + fees)} termasuk ongkir</p>
             <strong>Total baru {formatRupiah(total)}</strong>
           </div>}
-          {order?.status === "prepared" && (
+          {order && order.prepared_quantity > 0 && (
             <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
-              Menambah barang akan mengembalikan status pesanan ke <strong>Keep aktif</strong> untuk disiapkan ulang.
+              Barang lama yang sudah disiapkan tetap siap. Barang tambahan ditandai <strong>Baru</strong> dan perlu disiapkan.
             </p>
           )}
-          {order?.payment_status === "paid" && <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4 accent-info" checked={paidConfirmed && !reviewRequired} disabled={locked || reviewRequired}
-              onChange={(e) => setPaidConfirmed(e.currentTarget.checked)} /> Pembayaran tambahan {formatRupiah(subtotal)} sudah diterima
-          </label>}
+          {order && order.amount_paid - order.amount_refunded > 0 && (
+            <p role="status" className="rounded-search bg-secondary p-3 text-sm text-keep">
+              Setelah ditambah, sisa tagihan menjadi {formatRupiah(order.outstanding_amount + subtotal)}.
+              Catat pembayaran tambahan dari detail pesanan; serah terima menunggu lunas.
+            </p>
+          )}
         </section> : <OrderInformation draft={draft} update={(next) => { setDraft(next); setSubmitError(undefined); }}
-          locked={locked || reviewRequired} error={formError ?? submitError} day={day} />}
-        <ul className="mt-4 divide-y divide-border rounded-motif bg-card px-3">
-          {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex justify-between gap-2 py-2 text-sm">
-            <span>{name} · {variant.size} × {quantity}</span><span className="tabular-nums">{formatRupiah(variant.price * quantity)}</span>
+          locked={locked || reviewRequired} error={formError ?? submitError} day={day} total={total} />}
+        <ul className="mt-4 divide-y divide-border rounded-motif border border-border/80 bg-card px-3.5 dark:border-border/50">
+          {lines.map(({ variant, quantity, name }) => <li key={variant.id} className="flex items-center justify-between gap-2.5 py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-foreground wrap-anywhere">{name}</p>
+              <p className="text-xs text-muted-foreground">Ukuran {variant.size}</p>
+            </div>
+            <QuantityValue value={catalogNumber.format(quantity)} scale="order" className="shrink-0" />
+            <span className="shrink-0 font-semibold text-foreground tabular-nums">{formatRupiah(variant.price * quantity)}</span>
           </li>)}
           {fees > 0 && (
             <li className="flex justify-between gap-2 py-2 text-sm text-muted-foreground">

@@ -1,24 +1,36 @@
 // Routing hash katalog stok; layar pesanan/pelanggan ada di workspace-app.
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { fetchProducts, productsQueryKey } from "@/api/products";
-import { AddModelScreen } from "@/components/catalog/add-model-screen";
 import { CatalogScreen, type ModelFilter } from "@/components/catalog/catalog-screen";
-import type { CatalogStatus } from "@/components/catalog/catalog-ui";
+import { CatalogState, type CatalogStatus } from "@/components/catalog/catalog-ui";
 import { MotifDetailScreen } from "@/components/catalog/motif-detail-screen";
 import { MotifGalleryScreen } from "@/components/catalog/motif-gallery-screen";
 import { InventoryManagementSheet } from "@/components/inventory/archive-sheet";
-import { MotifEditor } from "@/components/inventory/motif-editor";
-import { RestockScreen } from "@/components/inventory/restock-screen";
+import { DeleteCatalogSheet } from "@/components/inventory/delete-catalog-sheet";
 import { StockAdjustSheet, type StockAdjustMode } from "@/components/inventory/stock-adjust-sheet";
-import { StockHistoryScreen } from "@/components/inventory/stock-history-screen";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { Button } from "@/components/ui/button";
-import { catalogHref, useCatalogNavigation, type CatalogRoute } from "@/lib/catalog-navigation";
-import { toCatalogModel, toMotifDetail, toMotifGallery } from "@/lib/catalog-view-data";
+import { catalogHref, useCatalogNavigation, type CatalogLink, type CatalogRoute } from "@/lib/catalog-navigation";
+import { toCatalogModel, toMotifDetail, toMotifGallery, isLowOrOutReady, sortProductsAZ } from "@/lib/catalog-view-data";
+import { getCatalogEntryReturnHash } from "@/lib/navigation";
+import { confirmDiscardDraft, hasUnsavedDraft } from "@/lib/use-draft-guard";
+
+// Layar tulis & riwayat katalog dimuat terpisah agar bundle awal tetap ringan di iPhone Safari.
+const AddModelScreen = lazy(() => import("@/components/catalog/add-model-screen").then((m) => ({ default: m.AddModelScreen })));
+const MotifEditor = lazy(() => import("@/components/inventory/motif-editor").then((m) => ({ default: m.MotifEditor })));
+const RestockScreen = lazy(() => import("@/components/inventory/restock-screen").then((m) => ({ default: m.RestockScreen })));
+const StockReconcileScreen = lazy(() => import("@/components/inventory/stock-reconcile-screen").then((m) => ({ default: m.StockReconcileScreen })));
+const StockHistoryScreen = lazy(() => import("@/components/inventory/stock-history-screen").then((m) => ({ default: m.StockHistoryScreen })));
+
+const subscreenFallback = (
+  <div className="mx-auto max-w-md px-4 pt-8">
+    <CatalogState status={{ kind: "loading" }} />
+  </div>
+);
 
 type InventoryDialog =
-  | { kind: "select-model" | "add-motif" | "manage-model" | "manage"; route: string }
+  | { kind: "select-model" | "manage" | "delete-mistake"; route: string }
   | { kind: "adjust"; route: string; motifId: number; delta: number; mode?: StockAdjustMode };
 
 function App() {
@@ -38,6 +50,7 @@ function App() {
   const catalog = useQuery({
     queryKey: productsQueryKey,
     queryFn: ({ signal }) => fetchProducts(signal),
+    staleTime: 30_000,
   });
 
   const modelRoute = { kind: "models", modelSearch: route?.modelSearch ?? "" } as const;
@@ -51,9 +64,26 @@ function App() {
     }} />;
   }
 
+  const externalReturn = getCatalogEntryReturnHash();
+  function entryBackLink(): CatalogLink {
+    if (!externalReturn) return linkTo(modelRoute, true);
+    const target = externalReturn;
+    return {
+      href: target,
+      onClick(event) {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void (async () => {
+          if (hasUnsavedDraft() && !await confirmDiscardDraft()) return;
+          window.location.hash = target.slice(1);
+        })();
+      },
+    };
+  }
+
   if (route.kind === "create") {
-    return <AddModelScreen
-      backLink={linkTo(modelRoute, true)}
+    return <Suspense fallback={subscreenFallback}><AddModelScreen
+      backLink={entryBackLink()}
       enterFrom={enterFrom}
       onCheckCatalog={() => {
         setFeedback(undefined);
@@ -65,7 +95,7 @@ function App() {
         notify(`${product.name} berhasil disimpan.`, destination);
         replaceRoute(destination);
       }}
-    />;
+    /></Suspense>;
   }
 
   const refetchNotice = catalog.isError && catalog.data ? "Daftar stok gagal diperbarui. Menampilkan data terakhir." : undefined;
@@ -80,8 +110,8 @@ function App() {
     };
   }
 
-  const products = catalog.data ?? [];
-  function openDialog(kind: "select-model" | "add-motif" | "manage" | "manage-model") {
+  const products = sortProductsAZ(catalog.data ?? []);
+  function openDialog(kind: "select-model" | "manage" | "delete-mistake") {
     if (href) setDialog({ kind, route: href });
   }
 
@@ -101,7 +131,10 @@ function App() {
   const newModel = () => navigate({ kind: "create", modelSearch: "" });
   if (route.kind === "models") {
     if (catalog.data && route.view === "restock") {
-      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={linkTo(modelRoute, true)} onSaved={(message) => complete(message, modelRoute)} />;
+      return <Suspense fallback={subscreenFallback}><RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} backLink={entryBackLink()} onSaved={(message) => complete(message, modelRoute)} /></Suspense>;
+    }
+    if (catalog.data && route.view === "cocokkan") {
+      return <Suspense fallback={subscreenFallback}><StockReconcileScreen products={products} backLink={linkTo(modelRoute, true)} onFinished={(message) => complete(message, modelRoute)} /></Suspense>;
     }
     const query = searchTerm(route.modelSearch);
     const setSearch = (modelSearch: string) => {
@@ -145,6 +178,7 @@ function App() {
         notice={notice ?? refetchNotice}
         onAddMany={!status && products.length ? () => openDialog("select-model") : undefined}
         onRestockMany={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "restock" }) : undefined}
+        onReconcile={!status && products.some(({ motifs }) => motifs.length > 0) ? () => navigate({ ...route, view: "cocokkan" }) : undefined}
       />
       {(activeDialog?.kind === "select-model" || (!status && route.view === "pilih-model")) && <InventorySheet title="Pilih model" onClose={() => {
         closeDialog();
@@ -170,7 +204,7 @@ function App() {
     const galleryRoute = { ...route, view: undefined };
     const gallery = product && toMotifGallery(product);
     if (product && route.view === "edit-model") {
-      return <AddModelScreen
+      return <Suspense fallback={subscreenFallback}><AddModelScreen
         key={product.id}
         product={product}
         backLink={linkTo(galleryRoute, true)}
@@ -180,29 +214,26 @@ function App() {
           navigate(galleryRoute, true);
         }}
         onSaved={(saved) => complete(`${saved.name} berhasil diperbarui.`, galleryRoute)}
-      />;
+      /></Suspense>;
     }
     if (product && route.view === "restock") {
-      return <RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} initialProductId={product.id} backLink={linkTo(galleryRoute, true)}
-        onSaved={(message, productId) => complete(message, { ...galleryRoute, productId, filter: "all", motifSearch: "" })} />;
+      return <Suspense fallback={subscreenFallback}><RestockScreen onCreate={newModel} onFirstStock={addFirstStock} products={products} initialProductId={product.id} backLink={linkTo(galleryRoute, true)}
+        onSaved={(message, productId) => complete(message, { ...galleryRoute, productId, filter: "all", motifSearch: "" })} /></Suspense>;
     }
     if (product && (route.view === "single" || route.view === "bulk")) {
-      return <MotifEditor key={`${product.id}/${route.view}`} product={product} mode={route.view}
-        onClose={() => navigate(galleryRoute, true)} onSaved={(message) => complete(message, { ...galleryRoute, filter: "all", motifSearch: "" })} />;
+      return <Suspense fallback={subscreenFallback}><MotifEditor key={`${product.id}/${route.view}`} product={product} mode={route.view}
+        onClose={() => navigate(galleryRoute, true)} onSaved={(message) => complete(message, { ...galleryRoute, filter: "all", motifSearch: "" })} /></Suspense>;
     }
     const query = searchTerm(route.motifSearch);
     const motifs = gallery?.motifs
       .filter((motif) => matches(motif.name, query) && matchesStock(motif.ready, route.filter))
-      .map((motif) => {
-        const control = motif.stockControl;
-        if (control?.kind === "stepper") {
-          return { ...motif, stockControl: {
-            ...control, onDecrease: control.physical > motif.keep ? () => openStock(motif.id, -1, "reduce") : undefined,
-            onIncrease: () => openStock(motif.id, 1, "add"),
-          } };
-        }
-        return control ? { ...motif, stockControl: { ...control, onAdjust: () => openStock(motif.id) } } : motif;
-      });
+      .map((motif) => ({
+        ...motif,
+        keepHref: `#/pesanan/catat?model=${route.productId}&motif=${motif.id}`,
+        onRestock: product?.motifs.find(({ id }) => id === motif.id)?.variants.length
+          ? () => openStock(motif.id, 0, "add")
+          : undefined,
+      }));
 
     if (!status && gallery?.motifs.length && motifs?.length === 0) {
       status = {
@@ -234,17 +265,15 @@ function App() {
         enterFrom={enterFrom}
         notice={notice ?? refetchNotice}
         onManageModel={product ? () => openDialog("manage") : undefined}
+        onDeleteModelMistake={product && product.motifs.length === 0 ? () => openDialog("delete-mistake") : undefined}
         onFirstStock={() => addFirstStock(route.productId)}
-        onAddMotif={product ? () => openDialog("add-motif") : undefined}
+        onAddMotif={product ? () => navigate({ ...route, view: "single" }) : undefined}
         onAddMany={product ? () => navigate({ ...route, view: "bulk" }) : undefined}
         onRestockMany={product?.motifs.length ? () => navigate({ ...route, view: "restock" }) : undefined}
       />
-      {product && activeDialog?.kind === "add-motif" && <InventorySheet title="Tambah motif" onClose={closeDialog}>
-        <div className="mt-4 grid gap-2">
-          <Button className="h-11 rounded-full" onClick={() => { closeDialog(); navigate({ ...route, view: "single" }); }}>Tambah satu motif</Button>
-          <Button variant="secondary" className="h-11 rounded-full" onClick={() => { closeDialog(); navigate({ ...route, view: "bulk" }); }}>Tambah banyak motif</Button>
-        </div>
-      </InventorySheet>}
+      {product && activeDialog?.kind === "delete-mistake" && <DeleteCatalogSheet kind="produk" name={product.name} label={product.name}
+        variants={product.motifs.flatMap(({ variants }) => variants)} path={`/api/products/${product.id}`}
+        onClose={closeDialog} onDeleted={() => complete("Produk berhasil dihapus.", modelRoute)} />}
       {product && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="produk" name={product.name} variants={product.motifs.flatMap(({ variants }) => variants)} path={`/api/products/${product.id}`}
         onClose={closeDialog} onEdit={() => { closeDialog(); navigate({ ...route, view: "edit-model" }); }}
         onArchived={() => complete("Produk berhasil diarsipkan.", modelRoute)}
@@ -263,12 +292,13 @@ function App() {
   const currentRoute = detailRoute;
   const backFromSubView = detailRoute;
   if (product && motif && route.view === "edit-motif") {
-    return <MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
-      onClose={() => navigate(backFromSubView, true)} onSaved={(message) => complete(message, backFromSubView)} />;
+    return <Suspense fallback={subscreenFallback}><MotifEditor key={motif.id} product={product} motif={motif} mode="edit"
+      onClose={() => navigate(backFromSubView, true)} onSaved={(message) => complete(message, backFromSubView)} /></Suspense>;
   }
   if (product && motif && route.view === "history") {
-    return <StockHistoryScreen product={product} motif={motif} backLink={linkTo(backFromSubView, true)} />;
+    return <Suspense fallback={subscreenFallback}><StockHistoryScreen product={product} motif={motif} backLink={linkTo(backFromSubView, true)} /></Suspense>;
   }
+  const canDeleteMotifMistake = !!motif && motif.variants.every((variant) => variant.reserved === 0);
   return <>
     <MotifDetailScreen
       key={`${route.productId}/${motifId}`}
@@ -281,11 +311,16 @@ function App() {
       onAdjustStock={motif?.variants.length ? (mode) => openStock(motif.id, 0, mode) : undefined}
       onRestock={motif?.variants.length ? () => navigate({ ...galleryRoute, view: "restock" }) : undefined}
       onManageMotif={motif ? () => openDialog("manage") : undefined}
+      onDeleteMistake={canDeleteMotifMistake ? () => openDialog("delete-mistake") : undefined}
       onManageSizes={motif ? () => navigate({ ...detailRoute, view: "edit-motif" }) : undefined}
       orderHref={motif && detail && detail.ready > 0 ? `#/pesanan/catat?model=${route.productId}&motif=${motifId}` : undefined}
     />
     {product && motif && activeDialog?.kind === "adjust" && <StockAdjustSheet product={product} motif={motif}
       mode={activeDialog.mode} onClose={closeDialog} onSaved={(message) => notify(message, currentRoute)} />}
+    {product && motif && activeDialog?.kind === "delete-mistake" && <DeleteCatalogSheet kind="motif" name={motif.name}
+      label={`${product.name} · ${motif.name}`} variants={motif.variants}
+      path={`/api/products/${product.id}/motifs/${motif.id}`} onClose={closeDialog}
+      onDeleted={() => complete("Motif berhasil dihapus.", galleryRoute)} />}
     {product && motif && activeDialog?.kind === "manage" && <InventoryManagementSheet kind="motif" name={motif.name} variants={motif.variants}
       label={`${product.name} · ${motif.name}`}
       path={`/api/products/${product.id}/motifs/${motif.id}`} onClose={closeDialog}
@@ -295,7 +330,8 @@ function App() {
   </>;
 }
 
-function matchesModelFilter(model: { motifCount?: number; ready?: number }, filter: ModelFilter) {
+function matchesModelFilter(model: { motifCount?: number; ready?: number; attentionCount?: number }, filter: ModelFilter) {
+  if (filter === "attention") return (model.attentionCount ?? 0) > 0;
   if (filter === "ready") return (model.ready ?? 0) > 0;
   if (filter === "out") return (model.motifCount ?? 0) > 0 && (model.ready ?? 0) === 0;
   if (filter === "empty") return (model.motifCount ?? 0) === 0;
@@ -311,6 +347,7 @@ function matches(name: string, query: string) {
 }
 
 function matchesStock(ready: number, filter: Extract<CatalogRoute, { kind: "gallery" }>["filter"]) {
+  if (filter === "attention") return isLowOrOutReady(ready);
   if (filter === "ready") return ready > 0;
   if (filter === "out-of-stock") return ready === 0;
   return true;

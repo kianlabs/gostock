@@ -5,7 +5,7 @@ const [engine, baseURL, model, customer] = process.argv.slice(2);
 const playwright = await import(process.env.PLAYWRIGHT_MODULE);
 const browser = await playwright[engine].launch();
 try {
-  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);
   const login = await page.request.post("/api/auth/login", { data: { pin: process.env.FIXTURE_PIN } });
   assert.equal(login.status(), 200);
@@ -90,14 +90,17 @@ try {
   assert.deepEqual(edits[1], edits[0]);
 
   await page.locator('header a[href="#/pesanan"]').click();
-  const group = page.locator("button[aria-expanded=true]").filter({ hasText: "1 pesanan" });
-  await group.click();
+  const group = page.locator("button[aria-expanded=false]").filter({ hasText: "1 pesanan" }).first();
+  await group.waitFor();
   const orderLink = page.locator('.app-collapse[aria-hidden="true"] a[href^="#/pesanan/"]');
   assert.equal(await orderLink.evaluate((link) => {
     link.focus();
     return document.activeElement === link;
   }), false);
-  await page.locator("button[aria-expanded=false]").filter({ hasText: "1 pesanan" }).click();
+  await group.click();
+  const storeGroup = page.locator("button[aria-expanded=false]").filter({ hasText: "Stok sendiri" });
+  await storeGroup.waitFor();
+  await storeGroup.click();
   await page.getByRole("link", { name: /Pelanggan Uji/ }).focus();
   assert.ok(await page.evaluate(() => document.activeElement.matches('a[href^="#/pesanan/"]')));
 } finally {

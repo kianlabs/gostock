@@ -53,7 +53,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
       aria-labelledby={titleId} aria-describedby={descriptionId}
       onCancel={(event) => { event.preventDefault(); answer(false); }}
       onClick={(event) => { if (event.target === dialog.current) answer(false); }}
-      className="fixed inset-0 m-auto h-fit w-[calc(100%-32px)] max-w-[380px] rounded-[14px] bg-card p-[17px] text-foreground backdrop:bg-[#07080a]/80">
+      className="fixed inset-0 m-auto h-fit w-[calc(100%-32px)] max-w-[380px] rounded-[16px] border border-border/80 bg-card p-[17px] text-foreground dark:border-border/50 backdrop:bg-black/50 dark:backdrop:bg-[#07080a]/80">
       <h2 id={titleId} className="text-lg font-semibold">{current.title}</h2>
       <p id={descriptionId} className="mt-1 text-base whitespace-pre-line">{current.message}</p>
       <div className="mt-5 grid grid-cols-2 gap-2">

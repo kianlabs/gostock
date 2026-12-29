@@ -1,9 +1,12 @@
+import { PackagePlus } from "lucide-react";
 import { useState } from "react";
 import { CatalogPhoto } from "@/components/catalog/catalog-photo";
 import { CatalogSearch, CatalogState } from "@/components/catalog/catalog-ui";
-import { formatRupiah } from "@/components/catalog/catalog-format";
+import { catalogNumber, formatRupiah } from "@/components/catalog/catalog-format";
+import { StockAdjustSheet } from "@/components/inventory/stock-adjust-sheet";
 import { InventorySheet } from "@/components/inventory/stock-sheet";
 import { StockQuantity } from "@/components/inventory/stock-controls";
+import { QuantityValue } from "@/components/layout/inset-ui";
 import { actionClass, fieldClass, Field } from "@/components/layout/mvp-ui";
 import { Button } from "@/components/ui/button";
 import { useDraftGuard } from "@/lib/use-draft-guard";
@@ -16,6 +19,13 @@ export interface OrderPickerView {
   productId?: number;
   search: string;
   readyOnly: boolean;
+}
+
+function AddStockButton({ label, onClick, className = "" }: { label: string; onClick: () => void; className?: string }) {
+  return <Button type="button" variant="secondary" className={`h-11 rounded-search px-3 text-xs ${className}`}
+    aria-label={`Tambah stok ${label}`} onClick={onClick}>
+    <PackagePlus aria-hidden="true" className="size-4" />Tambah stok
+  </Button>;
 }
 
 export function OrderPicker({ products, selection, onChange, initialProduct, initialMotif, view, onViewChange }: {
@@ -31,6 +41,7 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
   const [localSearch, setLocalSearch] = useState("");
   const [localReadyOnly, setLocalReadyOnly] = useState(true);
   const [editing, setEditing] = useState<number | undefined>(initialMotif);
+  const [restocking, setRestocking] = useState<number>();
   const [editingText, setEditingText] = useState<Record<number, string>>({});
   const [limitNotice, setLimitNotice] = useState<{ variantId: number; message: string }>();
   const productId = view?.productId ?? localProductId;
@@ -56,6 +67,10 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     motif.name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")) &&
     (!readyOnly || motif.variants.some((variant) => variant.available > 0 || selection[variant.id] > 0))) ?? [];
   const motif = product?.motifs.find(({ id }) => id === editing);
+  const restockMotif = product?.motifs.find(({ id }) => id === restocking);
+  const limitMotif = limitNotice && product?.motifs.find(({ variants }) => variants.some(({ id }) => id === limitNotice.variantId));
+  const hiddenMatches = readyOnly && !!search.trim() && !!product?.motifs.some(({ name }) =>
+    name.toLocaleLowerCase("id-ID").includes(search.trim().toLocaleLowerCase("id-ID")));
   const currentVariantIds = new Set(product?.motifs.flatMap((m) => m.variants.map((v) => v.id)) ?? []);
   const otherModelPieces = Object.entries(selection).reduce((sum, [id, qty]) => (qty > 0 && !currentVariantIds.has(Number(id)) ? sum + qty : sum), 0);
 
@@ -101,6 +116,10 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
       kind: "empty", message: "Belum ada stok awal untuk model ini. Pilih model lain atau isi stok.",
       action: { label: "Isi stok awal", onClick: () => { window.location.hash = `/stok/${product.id}?aksi=single`; } },
     }} />;
+    if (hiddenMatches) return <CatalogState status={{
+      kind: "empty", message: "Motif ini terdaftar, tetapi stoknya habis atau sedang di-keep.",
+      action: { label: "Tampilkan motif habis", onClick: () => setReadyOnly(false) },
+    }} />;
     if (search.trim()) return <CatalogState status={{
       kind: "empty", message: "Tidak ada motif yang cocok dengan pencarian dan filter.",
       action: { label: "Hapus pencarian", onClick: () => setSearch("") },
@@ -121,9 +140,10 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
     {otherModelPieces > 0 && <p role="status" className="mt-2 rounded-search bg-card px-3 py-2 text-xs text-info">
       {otherModelPieces} pcs sudah dipilih dari model lain.
     </p>}
-    {limitNotice && <p role="alert" className="mt-2 rounded-search bg-destructive/10 px-3 py-2 text-sm text-destructive">
-      {limitNotice.message}
-    </p>}
+    {limitNotice && <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-search bg-destructive/10 px-3 py-2">
+      <p role="alert" className="text-sm text-destructive">{limitNotice.message}</p>
+      {limitMotif && <AddStockButton label={limitMotif.name} onClick={() => { setLimitNotice(undefined); setRestocking(limitMotif.id); }} />}
+    </div>}
     {!only && !!product?.motifs.length && <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 border-b pb-3">
       <CatalogSearch label="Cari motif" search={{ value: search, onChange: setSearch }} />
       <Button variant="secondary" className={actionClass} aria-pressed={readyOnly} onClick={() => setReadyOnly(!readyOnly)}>
@@ -141,13 +161,17 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
         {only.variants.map((variant) => {
           const chosen = selection[variant.id] ?? 0;
           return <li key={variant.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div><p className="font-semibold">{variant.size}</p>
-              <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · {variant.available} ready</p>
+            <div><p className="text-[15px] font-semibold text-foreground">{variant.size}</p>
+              <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground tabular-nums">
+                <span>{formatRupiah(variant.price)}</span>
+                <QuantityValue value={catalogNumber.format(variant.available)} unit="ready" scale="order" tone={variant.available > 0 ? "ready" : "destructive"} />
+              </p>
             </div>
-            <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
-              disabled={!variant.available && !chosen} value={editingText[variant.id] ?? String(chosen)}
-              onChange={(raw) => changeQuantity(variant, raw, `${product.name} ${variant.size}`)}
-              onBlur={() => blurQuantity(variant)} />
+            {!variant.available && !chosen ? <AddStockButton label={`${product.name} ${variant.size}`} onClick={() => setRestocking(only.id)} /> :
+              <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
+                value={editingText[variant.id] ?? String(chosen)}
+                onChange={(raw) => changeQuantity(variant, raw, `${product.name} ${variant.size}`)}
+                onBlur={() => blurQuantity(variant)} />}
           </li>;
         })}
       </ul> : <CatalogState status={{
@@ -166,11 +190,16 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
           <div className="mx-1 mt-2 border-b pb-2 text-sm text-muted-foreground min-[380px]:mx-3">
             <p className="font-semibold text-base text-foreground wrap-anywhere">{item.name}</p>
             <p>{Number.isFinite(price) ? formatRupiah(price) : "—"}</p>
-            <p className="wrap-anywhere">{item.variants.length ? `${single ? "" : "Ukuran "}${item.variants.map((variant) => variant.size).join(", ")}` : "Belum ada ukuran"}</p>
-            <p className={ready ? "text-ready" : "text-destructive"}>{ready} pcs ready</p>
+            <p className="wrap-anywhere text-xs">{item.variants.length ? `${single ? "" : "Ukuran "}${item.variants.map((variant) => variant.size).join(", ")}` : "Belum ada ukuran"}</p>
+            <div className="mt-1">
+              {ready > 0
+                ? <QuantityValue value={catalogNumber.format(ready)} unit="pcs ready" scale="order" tone="ready" />
+                : <span className="text-sm font-semibold text-destructive">Habis</span>}
+            </div>
           </div>
-          {single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">
-            <StockQuantity label={`Jumlah ${item.name} ${single.size}`} min={0} max={single.available} disabled={!ready && !chosen}
+          {!ready && !chosen && item.variants.length ? <AddStockButton label={item.name} className="mx-auto mt-1 flex w-full min-[380px]:w-[calc(100%-24px)]"
+            onClick={() => setRestocking(item.id)} /> : single ? <div className="mt-1 flex justify-center max-[360px]:[&>div]:gap-0">
+            <StockQuantity label={`Jumlah ${item.name} ${single.size}`} min={0} max={single.available}
               value={editingText[single.id] ?? String(chosen)}
               onChange={(raw) => changeQuantity(single, raw, `${item.name} ${single.size}`)}
               onBlur={() => blurQuantity(single)} />
@@ -182,14 +211,18 @@ export function OrderPicker({ products, selection, onChange, initialProduct, ini
       })}
     </ul> : <div className="mt-4">{emptySelection()}</div>}
     {!only && product && motif && <OrderSizes key={motif.id} motif={motif} modelName={product.name} selection={selection}
-      onClose={() => setEditing(undefined)} onSave={(values) => { onChange({ ...selection, ...values }); setEditing(undefined); }} />}
+      onRestock={() => setRestocking(motif.id)} onClose={() => setEditing(undefined)} onSave={(values) => { onChange({ ...selection, ...values }); setEditing(undefined); }} />}
+    {/* Panel stok ditumpuk di atas pilihan ukuran agar isian pesanan tidak hilang. */}
+    {product && restockMotif && <StockAdjustSheet key={`restock-${restockMotif.id}`} product={product} motif={restockMotif} mode="add"
+      onClose={() => setRestocking(undefined)} onSaved={() => setRestocking(undefined)} />}
   </>;
 }
 
-function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
+function OrderSizes({ motif, modelName, selection, onRestock, onClose, onSave }: {
   motif: Motif;
   modelName: string;
   selection: OrderDraft;
+  onRestock: () => void;
   onClose: () => void;
   onSave: (draft: OrderDraft) => void;
 }) {
@@ -243,14 +276,17 @@ function OrderSizes({ motif, modelName, selection, onClose, onSave }: {
           <p className="font-semibold">Ukuran {variant.size}</p>
           <p className="text-xs text-muted-foreground">{formatRupiah(variant.price)} · <span className="text-ready">Tersedia {variant.available} pcs</span></p>
         </div>
-        <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
-          value={editingText[variant.id] ?? String(quantityFor(variant.id))}
-          disabled={!variant.available && !quantityFor(variant.id)}
-          onChange={(value) => changeVariant(variant, value)}
-          onBlur={() => blurVariant(variant)} />
+        {!variant.available && !quantityFor(variant.id) ? <AddStockButton label={`ukuran ${variant.size}`} className="bg-card" onClick={onRestock} /> :
+          <StockQuantity label={`Jumlah ${variant.size}`} min={0} max={variant.available}
+            value={editingText[variant.id] ?? String(quantityFor(variant.id))}
+            onChange={(value) => changeVariant(variant, value)}
+            onBlur={() => blurVariant(variant)} />}
       </li>)}
     </ul>
-    {limitNotice && <p role="alert" className="mt-3 text-sm text-destructive">{limitNotice.message}</p>}
+    {limitNotice && <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <p role="alert" className="text-sm text-destructive">{limitNotice.message}</p>
+      <AddStockButton label={motif.name} onClick={() => { setLimitNotice(undefined); onRestock(); }} />
+    </div>}
     <Button className={`mt-4 w-full ${actionClass}`}
       onClick={() => onSave(Object.fromEntries(motif.variants.map(({ id }) => [id, editingText[id] === "" ? 0 : quantityFor(id)])))}>
       Simpan pilihan ukuran

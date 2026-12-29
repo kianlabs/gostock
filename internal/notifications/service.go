@@ -70,6 +70,11 @@ type Service struct {
 	limiterWindow int64
 	limiterCount  int
 	limiterMax    int
+
+	testLimiterMu     sync.Mutex
+	testLimiterWindow int64
+	testLimiterCount  int
+	testLimiterMax    int
 }
 
 // NewService membuat layanan dengan kunci VAPID yang sudah dimuat. Sender nil
@@ -83,7 +88,7 @@ func NewService(db *sql.DB, keys Keys, subject string, sender Sender) *Service {
 	}
 	return &Service{
 		db: db, keys: keys, subject: subject, sender: sender,
-		now: time.Now, wake: make(chan struct{}, 1), limiterMax: 60,
+		now: time.Now, wake: make(chan struct{}, 1), limiterMax: 60, testLimiterMax: 6,
 	}
 }
 
@@ -193,10 +198,14 @@ func (s *Service) DisableSubscription(ctx context.Context, deviceID string) erro
 //
 // Snapshot payload dibangun dari data transaksi aktual: nama pelanggan dan
 // total dibaca dari baris pesanan, ringkasan barang dari delta yang
-// diberikan pemanggil atau dari order_items saat ini.
+// diberikan pemanggil atau dari stok sendiri dan Sinergi saat ini.
 func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now time.Time) error {
 	if !event.Type.IsValid() || event.OrderID <= 0 {
 		return fmt.Errorf("peristiwa notifikasi tidak valid")
+	}
+	// Perubahan barang tetap dicatat pada order_events, tanpa Web Push.
+	if !event.Type.pushEnabled() {
+		return nil
 	}
 	var customerName string
 	var subtotal, shippingFee int64
@@ -244,9 +253,11 @@ func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now ti
 
 func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]ItemDelta, error) {
 	if len(event.Items) == 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT model_name, SUM(quantity)
-			FROM order_items WHERE order_id=? GROUP BY model_name ORDER BY model_name`,
-			event.OrderID)
+		rows, err := tx.QueryContext(ctx, `SELECT model_name, quantity, 0 FROM order_items WHERE order_id=?
+			UNION ALL
+			SELECT item_name, quantity, 1 FROM synergy_items
+			WHERE order_id=? AND (fulfillment_status NOT IN ('cancelled','returned') OR (? AND fulfillment_status='cancelled'))`,
+			event.OrderID, event.OrderID, event.Type == OrderCancelled)
 		if err != nil {
 			return nil, fmt.Errorf("baca barang pesanan untuk notifikasi: %w", err)
 		}
@@ -254,7 +265,7 @@ func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]
 		var items []ItemDelta
 		for rows.Next() {
 			var item ItemDelta
-			if err := rows.Scan(&item.ModelName, &item.Quantity); err != nil {
+			if err := rows.Scan(&item.ModelName, &item.Quantity, &item.Synergy); err != nil {
 				return nil, err
 			}
 			items = append(items, item)
@@ -284,8 +295,124 @@ func (s *Service) Register(router *gin.Engine) {
 	group.GET("/config", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"vapid_public_key": s.keys.Public})
 	})
+	group.GET("/status", s.subscriptionStatus)
 	group.PUT("/subscriptions", s.registerSubscription)
 	group.POST("/subscriptions/disable", s.disableSubscription)
+	group.POST("/test", s.sendTestNotification)
+}
+
+func (s *Service) subscriptionStatus(c *gin.Context) {
+	deviceID := strings.TrimSpace(c.Query("device_id"))
+	serverSubscribed := false
+	if validDeviceID(deviceID) {
+		var exists int
+		err := s.db.QueryRowContext(c.Request.Context(),
+			"SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE device_id=? AND enabled=1)",
+			strings.ToLower(deviceID)).Scan(&exists)
+		if err != nil {
+			httpapi.WriteError(c, fmt.Errorf("periksa status notifikasi: %w", err))
+			return
+		}
+		serverSubscribed = exists == 1
+	}
+	var activeDevices int
+	if err := s.db.QueryRowContext(c.Request.Context(),
+		"SELECT COUNT(*) FROM push_subscriptions WHERE enabled=1").Scan(&activeDevices); err != nil {
+		httpapi.WriteError(c, fmt.Errorf("hitung perangkat notifikasi: %w", err))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"server_subscribed": serverSubscribed,
+		"active_devices":    activeDevices,
+		"vapid_configured":  len(s.keys.Public) >= 20,
+	})
+}
+
+func (s *Service) allowTestSend() bool {
+	s.testLimiterMu.Lock()
+	defer s.testLimiterMu.Unlock()
+	window := s.now().Unix() / 60
+	if window != s.testLimiterWindow {
+		s.testLimiterWindow = window
+		s.testLimiterCount = 0
+	}
+	if s.testLimiterCount >= s.testLimiterMax {
+		return false
+	}
+	s.testLimiterCount++
+	return true
+}
+
+func (s *Service) sendTestNotification(c *gin.Context) {
+	if !s.allowTestSend() {
+		c.Header("Retry-After", "60")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Terlalu banyak notifikasi tes dalam satu menit. Tunggu sebentar lalu coba lagi."})
+		return
+	}
+	var input struct {
+		DeviceID string `json:"device_id"`
+	}
+	if err := readLimitedJSON(c, &input); err != nil {
+		httpapi.WriteError(c, err)
+		return
+	}
+	if !validDeviceID(input.DeviceID) {
+		httpapi.WriteError(c, httpapi.InputError("ID perangkat tidak valid."))
+		return
+	}
+	deviceID := strings.ToLower(input.DeviceID)
+	var sub Subscription
+	err := s.db.QueryRowContext(c.Request.Context(),
+		"SELECT id, device_id, endpoint, p256dh, auth, enabled FROM push_subscriptions WHERE device_id=? AND enabled=1",
+		deviceID).Scan(&sub.ID, &sub.DeviceID, &sub.Endpoint, &sub.P256dh, &sub.Auth, &sub.Enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Perangkat ini belum terdaftar aktif di server. Matikan lalu aktifkan ulang notifikasi."})
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(c, fmt.Errorf("baca langganan tes: %w", err))
+		return
+	}
+	payload, err := json.Marshal(Payload{
+		Title:     "Tes notifikasi GoStock",
+		Body:      "Permintaan push ke perangkat ini berhasil diterima.",
+		EventType: "test",
+		URL:       "/#/pesanan",
+	})
+	if err != nil {
+		httpapi.WriteError(c, fmt.Errorf("susun payload tes: %w", err))
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	status, _, sendErr := s.sender.Send(sendCtx, sub, payload)
+	if sendErr != nil {
+		category := sendFailureCategory(sendErr)
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": fmt.Sprintf("Layanan push gagal dihubungi (%s). Periksa koneksi lalu coba lagi.", category),
+		})
+		return
+	}
+	if status == http.StatusNotFound || status == http.StatusGone {
+		_, _ = s.db.ExecContext(c.Request.Context(),
+			"UPDATE push_subscriptions SET enabled=0, updated_at=? WHERE id=?",
+			s.now().Unix(), sub.ID)
+		c.JSON(http.StatusGone, gin.H{
+			"error": "Langganan perangkat ini sudah kedaluwarsa. Nonaktifkan lalu aktifkan ulang notifikasi.",
+		})
+		return
+	}
+	if status < 200 || status >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": fmt.Sprintf("Layanan push menolak permintaan (HTTP %d). Coba lagi nanti.", status),
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"accepted": true,
+		"status":   status,
+		"message":  fmt.Sprintf("Permintaan notifikasi tes diterima layanan push (HTTP %d). Periksa layar perangkat ini; jika tidak muncul, cek izin & mode Fokus/Jangan Ganggu.", status),
+	})
 }
 
 type subscriptionInput struct {

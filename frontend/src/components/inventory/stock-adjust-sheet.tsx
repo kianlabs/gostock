@@ -1,6 +1,7 @@
 import { useDraftGuard } from "@/lib/use-draft-guard";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { emitUndoStockToast } from "@/api/inventory-undo";
 import { productsQueryKey } from "@/api/products";
 import { catalogNumber } from "@/components/catalog/catalog-format";
 import { Button } from "@/components/ui/button";
@@ -36,8 +37,9 @@ export function StockAdjustSheet({ product, motif, initialDelta = 0, mode, onClo
   const [draft, setDraft] = useState(() => initialDraft(motif, initialDelta));
   const [reason, setReason] = useState<StockReason>(mode === "reduce" || mode === "correct" || initialDelta < 0 ? "koreksi" : "barang_masuk");
   const releaseRef = useRef<() => void>(() => {});
-  const mutation = useStockMutation(product.id, (count) => {
+  const mutation = useStockMutation(product.id, (count, receipts) => {
     releaseRef.current();
+    emitUndoStockToast(queryClient, product.id, `Stok ${count} ukuran diperbarui`, receipts);
     onSaved(`Stok ${count} ukuran berhasil diperbarui.`);
   });
   const locked = mutation.pending || mutation.uncertain || mutation.conflict;

@@ -30,7 +30,7 @@ func (r *ProductRepository) findProducts(ctx context.Context, productID int) ([]
 		query += " AND p.id = ?"
 		args = append(args, productID)
 	}
-	query += " ORDER BY p.id, m.id, v.id"
+	query += " ORDER BY p.name COLLATE NOCASE ASC, p.id ASC, m.id ASC, v.id ASC"
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {

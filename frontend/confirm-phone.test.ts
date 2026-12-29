@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   confirmAction, confirmQueue, registerConfirmProvider, settleConfirm,
@@ -36,4 +37,17 @@ test("phone validation mirrors backend contract", () => {
   assert.equal(normalizePhoneInput("08123"), undefined);
   assert.equal(normalizePhoneInput("+620812345678"), undefined);
   assert.equal(normalizePhoneInput("bukan nomor"), undefined);
+});
+
+test("nomor WA pelanggan opsional dan tombol WhatsApp disembunyikan saat nomor kosong", () => {
+  const form = readFileSync(new URL("./src/components/customers/customer-form.tsx", import.meta.url), "utf8");
+  const screen = readFileSync(new URL("./src/components/customers/customers-screen.tsx", import.meta.url), "utf8");
+  const picker = readFileSync(new URL("./src/components/customers/customer-picker.tsx", import.meta.url), "utf8");
+  const orderDetail = readFileSync(new URL("./src/components/orders/order-detail.tsx", import.meta.url), "utf8");
+
+  assert.ok(form.includes("draft.phone.trim() && !normalizePhoneInput(draft.phone)"));
+  assert.ok(form.includes("Nomor WhatsApp (opsional)"));
+  assert.ok(screen.includes("{customer.phone && <Button"));
+  assert.ok(orderDetail.includes("{order.customer_phone && <Button"));
+  assert.ok(picker.includes("Tanpa nomor WhatsApp"));
 });

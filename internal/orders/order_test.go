@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestCreateAndEditDeliveryRules(t *testing.T) {
 			if (err == nil) != tc.editOK {
 				t.Fatalf("edit: %v", err)
 			}
-			if err != nil && edited != original {
+			if err != nil && !reflect.DeepEqual(edited, original) {
 				t.Fatal("invalid edit changed order")
 			}
 			if tc.editOK && (edited.Address != input.Address || edited.ShippingFee != int64(input.ShippingFee) || edited.Notes != input.Notes || edited.FulfillmentAt != original.FulfillmentAt) {
@@ -42,5 +43,25 @@ func TestCreateAndEditDeliveryRules(t *testing.T) {
 				t.Fatal("pickup retained delivery costs")
 			}
 		})
+	}
+}
+
+func TestSyncPaymentStatusOnCancelledOrder(t *testing.T) {
+	unpaidCancelled := Order{Status: "cancelled", Subtotal: 105000, AmountPaid: 0, AmountRefunded: 0}
+	syncPaymentStatus(&unpaidCancelled)
+	if unpaidCancelled.PaymentStatus != "unpaid" {
+		t.Fatalf("cancelled unpaid order payment_status = %q, want unpaid", unpaidCancelled.PaymentStatus)
+	}
+
+	refundedCancelled := Order{Status: "cancelled", Subtotal: 105000, AmountPaid: 105000, AmountRefunded: 105000}
+	syncPaymentStatus(&refundedCancelled)
+	if refundedCancelled.PaymentStatus != "refunded" {
+		t.Fatalf("cancelled refunded order payment_status = %q, want refunded", refundedCancelled.PaymentStatus)
+	}
+
+	activePaid := Order{Status: "keep", Subtotal: 105000, AmountPaid: 105000, AmountRefunded: 0}
+	syncPaymentStatus(&activePaid)
+	if activePaid.PaymentStatus != "paid" {
+		t.Fatalf("active paid order payment_status = %q, want paid", activePaid.PaymentStatus)
 	}
 }

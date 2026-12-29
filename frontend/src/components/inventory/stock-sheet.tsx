@@ -58,13 +58,14 @@ export function InventorySheet({ title, onClose, beforeClose, dismissible = true
         if (event.target === ref.current) void requestClose();
       }}
       className={cn(
-        "inventory-sheet fixed inset-x-0 mx-auto max-h-[90dvh] overflow-y-auto overscroll-contain bg-card text-foreground backdrop:bg-[#07080a]/80",
-        centered ? "inset-y-0 my-auto w-[calc(100%-32px)] max-w-[380px] rounded-[14px] p-[17px]" :
-          "top-auto bottom-0 w-full max-w-md rounded-t-(--radius-sheet) px-[max(17px,env(safe-area-inset-left,0px))] pt-3 pb-[max(32px,env(safe-area-inset-bottom,0px))] md:max-w-lg",
+        "inventory-sheet fixed inset-x-0 mx-auto max-h-[90dvh] overflow-y-auto overscroll-contain border border-border/80 bg-card text-foreground dark:border-border/50 backdrop:bg-black/50 dark:backdrop:bg-[#07080a]/80",
+        centered ? "inset-y-0 my-auto w-[calc(100%-32px)] max-w-[380px] rounded-[16px] p-[17px]" :
+          "top-auto bottom-0 w-full max-w-md rounded-t-(--radius-sheet) border-b-0 px-[max(17px,env(safe-area-inset-left,0px))] pt-2.5 pb-[max(32px,env(safe-area-inset-bottom,0px))] md:max-w-lg",
         centered ? (closing ? "app-menu-exit" : "app-menu-enter") :
           closing ? "app-sheet-exit" : "app-sheet-enter",
       )}
     >
+      {!centered && <div aria-hidden="true" className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-muted-foreground/30" />}
       <header className="flex min-h-11 items-center gap-3">
         {centered && <span className="grid size-11 shrink-0 place-items-center rounded-full border border-destructive bg-secondary text-destructive">
           <TriangleAlert aria-hidden="true" size={20} />

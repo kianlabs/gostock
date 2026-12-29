@@ -1,8 +1,13 @@
 import { getDeviceId } from "../lib/device-id.ts";
+import type { PaymentEntryInput, PaymentRecord } from "./payments.ts";
+import type { SynergyInput, SynergyItem } from "./synergy.ts";
+export type { SynergyInput, SynergyItem };
+
+export type { PaymentEntryInput, PaymentRecord };
 import { apiRequest } from "./inventory.ts";
 
 export type Delivery = "btc" | "courier" | "direct";
-export type Payment = "cash" | "transfer";
+export type Payment = "cash" | "transfer" | "mixed";
 export type OrderStatus = "keep" | "prepared" | "completed" | "cancelled";
 
 export interface OrderSelection {
@@ -17,6 +22,10 @@ export interface OrderItem extends OrderSelection {
   motif_name: string;
   hide_motif_name?: boolean;
   size: string;
+  // Penuh (sama dengan quantity) berarti barang ini sudah disiapkan.
+  prepared_quantity: number;
+  // Lebih baru dari created_at pesanan berarti barang tambahan (label Baru).
+  created_at: number;
   unit_price: number;
   photo_url: string;
 }
@@ -30,20 +39,35 @@ export interface OrderInput {
   notes: string;
   payment_status: "paid" | "unpaid";
   payment_method: Payment;
+  payments?: PaymentEntryInput[];
   keep_until?: number;
   fulfillment_at?: number;
   items: OrderSelection[];
+  synergy_items?: SynergyInput[];
 }
-export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "payment_status" | "keep_until" | "fulfillment_at"> {
+export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "synergy_items" | "payment_status" | "keep_until" | "fulfillment_at" | "payments"> {
   id: number;
   customer_name: string;
   customer_phone: string;
   status: OrderStatus;
   payment_status: "paid" | "unpaid" | "refunded";
   subtotal: number;
+  total_amount: number;
+  amount_paid: number;
+  amount_refunded: number;
+  outstanding_amount: number;
+  compensation_amount?: number;
+  refund_due?: number;
   quantity: number;
+  synergy_quantity: number;
+  store_names?: string[];
+  has_unknown_price: boolean;
+  prepared_quantity: number;
   photo_url: string;
   keep_until: number;
+  keep_initial_until: number;
+  keep_extended_at?: number;
+  keep_extension_count: number;
   fulfillment_at: number;
   created_at: number;
   revision: number;
@@ -51,18 +75,25 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "p
 }
 export interface OrderDetail extends Order {
   items: OrderItem[];
+  synergy_items: SynergyItem[];
   events: { kind: string; detail?: string; created_at: number }[];
+  payments: PaymentRecord[];
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep" | "refund";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;
+  payments?: PaymentEntryInput[];
+  refund_reason?: string;
+  refund_kind?: "compensation" | "correction";
   payment_method?: Payment;
   items?: OrderSelection[];
+  synergy_items?: SynergyInput[];
   item_id?: number;
   remove_quantity?: number;
+  prepared?: boolean;
   channel?: Delivery;
   delivery_address?: string;
   shipping_fee?: number;
@@ -79,6 +110,7 @@ export interface PreparationRow {
   status: OrderStatus;
   delivery_address: string;
   fulfillment_at: number;
+  created_at: number;
   items: OrderItem[];
 }
 
@@ -91,7 +123,13 @@ export interface OrderGroup {
 export const ordersKey = ["orders"] as const;
 export const deliveries: Record<Delivery, string> = { btc: "Ambil di toko BTC", courier: "Kirim ekspedisi", direct: "Diantar langsung" };
 export const statuses: Record<OrderStatus, string> = { keep: "Keep aktif", prepared: "Siap diserahkan", completed: "Selesai", cancelled: "Dibatalkan" };
-export const payments = { unpaid: "Belum bayar", paid: "Lunas", refunded: "Dikembalikan" };
+export const payments = { unpaid: "Belum lunas", paid: "Lunas", refunded: "Dikembalikan" };
+export const paymentFilters = { ...payments, refund_due: "Perlu refund / pembatalan" };
+export function isRefundOnly(order: Pick<Order, "status" | "quantity">): boolean {
+  return (order.status === "keep" || order.status === "prepared") && order.quantity === 0;
+}
+
+export const paymentMethods: Record<Payment, string> = { cash: "Tunai", transfer: "Transfer", mixed: "Kombinasi" };
 export const orderDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
 export const orderNumber = (id: number) => `#${String(id).padStart(3, "0")}`;
 
@@ -107,7 +145,7 @@ export interface PreparationPage {
 }
 
 export function fetchOrders(params: URLSearchParams, signal?: AbortSignal) {
-  return apiRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number }>(`/api/orders?${params}`, { signal }, 15_000);
+  return apiRequest<{ orders: Order[]; groups: OrderGroup[]; next: string; server_now?: number; refresh_at?: number }>(`/api/orders?${params}`, { signal }, 15_000);
 }
 export function fetchOrder(id: number, signal?: AbortSignal) {
   return apiRequest<OrderDetail>(`/api/orders/${id}`, { signal }, 15_000);

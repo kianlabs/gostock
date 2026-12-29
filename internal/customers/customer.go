@@ -76,6 +76,10 @@ func validateCustomer(input CustomerInput) (CustomerInput, error) {
 		utf8.RuneCountInString(input.Address) > 500 || utf8.RuneCountInString(input.Notes) > 500 {
 		return input, httpapi.InputError("Nama wajib diisi (maks. 120 karakter). Alamat dan catatan maks. 500 karakter.")
 	}
+	input.Phone = strings.TrimSpace(input.Phone)
+	if input.Phone == "" {
+		return input, nil
+	}
 	phone, err := normalizePhone(input.Phone)
 	input.Phone = phone
 	return input, err
@@ -125,9 +129,12 @@ func (r *repository) customer(ctx context.Context, id int) (Customer, error) {
 	return customer, err
 }
 
-func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput) (Customer, error) {
+func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInput, expected *CustomerInput, op database.Operation) (Customer, error) {
 	var result Customer
 	err := database.Transact(ctx, r.db, func(tx *sql.Tx) error {
+		if replayed, err := op.Replay(ctx, tx, &result); replayed || err != nil {
+			return err
+		}
 		if id != 0 {
 			var current CustomerInput
 			if err := tx.QueryRowContext(ctx, "SELECT name, phone, address, notes FROM customers WHERE id=?", id).
@@ -138,7 +145,7 @@ func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInp
 				return fmt.Errorf("%w: data pelanggan berubah. Muat ulang sebelum mengedit.", database.ErrConflict)
 			}
 			// Nomor tersimpan sudah mencakup kode negara, termasuk 81 dan 82.
-			if input.Phone == current.Phone {
+			if current.Phone != "" && input.Phone == current.Phone {
 				input.Phone = "+" + input.Phone
 			}
 		}
@@ -146,12 +153,14 @@ func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInp
 		if err != nil {
 			return err
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE phone = ? AND id <> ?)", input.Phone, id).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			return fmt.Errorf("%w: nomor WhatsApp sudah terdaftar", database.ErrConflict)
+		if input.Phone != "" {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE phone = ? AND id <> ?)", input.Phone, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return fmt.Errorf("%w: nomor WhatsApp sudah terdaftar", database.ErrConflict)
+			}
 		}
 		if id == 0 {
 			err := tx.QueryRowContext(ctx, `INSERT INTO customers(name, phone, address, notes) VALUES (?, ?, ?, ?) RETURNING id`,
@@ -166,7 +175,7 @@ func (r *repository) saveCustomer(ctx context.Context, id int, input CustomerInp
 			}
 		}
 		result = Customer{ID: id, CustomerInput: input}
-		return nil
+		return op.Save(ctx, tx, result)
 	})
 	return result, err
 }
@@ -228,7 +237,16 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected)
+		var op database.Operation
+		if id == 0 {
+			var err error
+			op, err = httpapi.Operation(c, "customer:create", request.CustomerInput, nil)
+			if err != nil {
+				httpapi.WriteError(c, err)
+				return
+			}
+		}
+		customer, err := repo.saveCustomer(c.Request.Context(), id, request.CustomerInput, request.Expected, op)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = httpapi.NotFoundError("Pelanggan tidak ditemukan.")
 		}

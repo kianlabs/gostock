@@ -3,6 +3,7 @@ import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
 import type { BottomNavProps } from "@/components/layout/bottom-nav";
+import { InsetGroup, QuantityValue } from "@/components/layout/inset-ui";
 import { Button } from "@/components/ui/button";
 import type { CatalogLink } from "@/lib/catalog-navigation";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,7 @@ import { MotifCard, type CatalogMotif } from "./motif-card";
 
 const filterOptions = [
   { id: "all", label: "Semua" },
+  { id: "attention", label: "Perlu dicek" },
   { id: "ready", label: "Ready" },
   { id: "out-of-stock", label: "Habis" },
 ] as const;
@@ -40,6 +42,7 @@ export interface MotifGalleryScreenProps {
   onFilterChange?: (filter: MotifFilter) => void;
   notice?: string;
   onManageModel?: () => void;
+  onDeleteModelMistake?: () => void;
   onAddMotif?: () => void;
   onFirstStock: () => void;
   onAddMany?: () => void;
@@ -48,7 +51,7 @@ export interface MotifGalleryScreenProps {
 
 export function MotifGalleryScreen({
   modelName, modelPrice, motifCount, summary, motifs = [], status, search, filter = "all", navigation, enterFrom, backLink,
-  motifLink, onFilterChange, onAddMotif, onFirstStock, onAddMany, onRestockMany, notice, onManageModel,
+  motifLink, onFilterChange, onAddMotif, onFirstStock, onAddMany, onRestockMany, notice, onManageModel, onDeleteModelMistake,
 }: MotifGalleryScreenProps) {
   const [showStockFilter, setShowStockFilter] = useState(true);
   const filterId = useId();
@@ -85,6 +88,11 @@ export function MotifGalleryScreen({
           </p>
           <Button className="mt-4 h-12 w-full rounded-full" onClick={onFirstStock}>Tambah motif</Button>
           <Button className="mt-2 h-11 w-full rounded-full" variant="secondary" onClick={onAddMany}>Tambah banyak motif</Button>
+          {onDeleteModelMistake && (
+            <Button className="mt-2 h-11 w-full rounded-full text-destructive" variant="ghost" onClick={onDeleteModelMistake}>
+              Hapus model salah input
+            </Button>
+          )}
         </section>
       ) : <>
         <div className={cn("grid grid-cols-[minmax(0,1fr)_44px] gap-2", summary ? "mt-[19px]" : "mt-4")}>
@@ -103,27 +111,32 @@ export function MotifGalleryScreen({
           </Button>
         </div>
         <div id={filterId} className="app-collapse mt-3" data-open={showStockFilter ? "true" : "false"} aria-hidden={!showStockFilter} inert={!showStockFilter}>
-          <div role="group" aria-label="Status stok" className="grid grid-cols-3 gap-1 rounded-search bg-card px-[3px]">
+          <div role="group" aria-label="Status stok" className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {filterOptions.map(({ id, label }) => (
-              <button
+              <Button
                 key={id}
                 type="button"
-                tabIndex={showStockFilter ? 0 : -1}
+                variant="secondary"
                 aria-pressed={filter === id}
-                onClick={onFilterChange ? () => onFilterChange(id) : undefined}
                 disabled={!onFilterChange}
-                className="app-control relative h-11 rounded-search text-xs font-medium before:absolute before:inset-x-0 before:inset-y-[3px] before:rounded-[9px] aria-pressed:before:bg-border enabled:hover:before:bg-border disabled:opacity-50"
+                className="h-11 shrink-0 rounded-full border border-border/80 bg-card px-4 text-xs font-medium text-foreground dark:border-border/50 aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                onClick={() => onFilterChange?.(id)}
               >
-                <span className="relative">{label}</span>
-              </button>
+                {label}
+              </Button>
             ))}
           </div>
+          {filter === "attention" && (
+            <p className="mt-1 px-1 text-xs text-muted-foreground">
+              Motif habis atau ready 1–2 pcs (terpisah dari stok fisik dan Keep).
+            </p>
+          )}
         </div>
         <div className="mt-[9px]">
           <CatalogBatchActions compact onAddMany={onAddMany} onRestockMany={onRestockMany} />
         </div>
       </>}
-      {notice && <p role="status" className="mt-2 rounded-search bg-card p-3 text-sm text-ready">{notice}</p>}
+      {notice && <p role="status" className="mt-2 rounded-[14px] border border-border/80 bg-card px-4 py-3 text-sm text-ready dark:border-border/50">{notice}</p>}
       {!needsFirstStock && <div className="mt-[13px]">
         {contentStatus ? <CatalogState status={contentStatus} /> : (
           <ul ref={list} className="app-list-enter grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-label="Daftar motif">
@@ -138,23 +151,24 @@ export function MotifGalleryScreen({
 }
 
 function GalleryStockSummary({ summary }: { summary: StockSummary }) {
-  const metrics = [
-    { label: "Fisik", value: summary.physical, color: "text-foreground" },
-    { label: "Keep", value: summary.keep, color: "text-keep" },
-    { label: "Ready", value: summary.ready, color: "text-ready" },
+  const metrics: { label: string; value: number; tone: "foreground" | "keep" | "ready" }[] = [
+    { label: "Fisik", value: summary.physical, tone: "foreground" },
+    { label: "Keep", value: summary.keep, tone: summary.keep > 0 ? "keep" : "foreground" },
+    { label: "Ready", value: summary.ready, tone: "ready" },
   ];
 
   return (
-    <dl className="mt-[25px] grid grid-cols-3 divide-x divide-border tabular-nums">
-      {metrics.map(({ label, value, color }) => (
-        <div key={label} className="min-w-0 px-3.25 nth-2:pl-3.75 nth-3:pl-4.5">
-          <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
-          <dd className="mt-[5px] flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("text-2xl leading-6 font-semibold wrap-anywhere", color)}>{catalogNumber.format(value)}</span>
-            <span className="text-xs leading-4 text-muted-foreground">pcs</span>
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <InsetGroup className="mt-4">
+      <dl className="grid grid-cols-3 divide-x divide-border/70 text-center tabular-nums">
+        {metrics.map(({ label, value, tone }) => (
+          <div key={label} className="min-w-0 px-2 py-3">
+            <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
+            <dd className="mt-1 flex justify-center">
+              <QuantityValue value={catalogNumber.format(value)} scale="size" tone={tone} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </InsetGroup>
   );
 }

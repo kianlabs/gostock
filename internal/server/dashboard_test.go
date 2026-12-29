@@ -21,6 +21,7 @@ func TestMVPDashboardSummariesFollowOrderTransitions(t *testing.T) {
 	waiting := createMVPOrder(t, f, input, "dashboard-unpaid")
 	input = mvpOrderInput(customer.ID, orders.OrderSelection{VariantID: second.ID, Quantity: 1})
 	input.PaymentStatus = "paid"
+	input.Payments = []orders.PaymentEntryInput{{AccountID: 2, Amount: 71000}}
 	input.ConfirmedTotal = new(int64(71000 * input.Items[0].Quantity))
 	paid := createMVPOrder(t, f, input, "dashboard-paid")
 	now := time.Now()

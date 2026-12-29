@@ -4,10 +4,43 @@ import { flushSync } from "react-dom";
 const settle = "cubic-bezier(.2,.8,.24,1)";
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+export function isIOSWebKit(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1);
+}
+
+let programmaticBackUntil = 0;
+export function markProgrammaticNavigation() {
+  programmaticBackUntil = Date.now() + 250;
+}
+
+export function consumeProgrammaticNavigation(): boolean {
+  if (Date.now() <= programmaticBackUntil) {
+    programmaticBackUntil = 0;
+    return true;
+  }
+  return false;
+}
+
 export function transitionPage(back: boolean, update: () => void, tabs = false) {
+  if (isIOSWebKit()) {
+    if (current) {
+      try { current.skipTransition?.(); } catch { /* already finished */ }
+      current = undefined;
+    }
+    delete document.documentElement.dataset.travel;
+    update();
+    return;
+  }
   if (!document.startViewTransition || reducedMotion() || document.hidden) {
     update();
     return;
+  }
+  // Batalkan transisi sebelumnya agar navigasi cepat tidak menumpuk snapshot dan berkedip.
+  if (current) {
+    try { current.skipTransition?.(); } catch { /* ignore */ }
+    current = undefined;
   }
   const root = document.documentElement;
   root.dataset.travel = tabs ? "tabs" : back ? "back" : "forward";
@@ -41,7 +74,7 @@ export function useMovingList() {
   const previous = useRef(new Map<HTMLElement, { x: number; y: number }>());
   useLayoutEffect(() => {
     const list = ref.current;
-    if (!list || reducedMotion() || !Element.prototype.animate) {
+    if (!list || isIOSWebKit() || reducedMotion() || !Element.prototype.animate) {
       previous.current.clear();
       return;
     }

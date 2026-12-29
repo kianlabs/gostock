@@ -52,12 +52,57 @@ export function scheduleDateLabel(date: string): string {
 }
 
 // Samakan pengelompokan dengan orderGroupKeySQL di order_read.go.
-export function orderGroupKey(order: Order, now: number): string {
-  if ((order.status === "keep" || order.status === "prepared") && order.fulfillment_at > 0 && order.fulfillment_at < now) return "overdue";
+export function orderGroupKey(order: Pick<Order, "status" | "fulfillment_at" | "keep_until">, now: number): string {
+  const active = order.status === "keep" || order.status === "prepared";
+  if (active && order.fulfillment_at > 0 && order.fulfillment_at < now) return "overdue";
+  if (active && order.keep_until > 0 && order.keep_until <= now) return "overdue";
   if (!order.fulfillment_at) return "unscheduled";
   return `date:${wibDateValue(order.fulfillment_at)}`;
 }
 
+// Kelompokkan pesanan di dalam tiap hari ke setiap nama toko terkait
+// (Stok sendiri dan/atau tiap toko Sinergi). Pesanan campuran muncul pada
+// masing-masing tokonya dengan jumlah pcs khusus toko tersebut (bila tersedia
+// pada payload daftar) sementara ringkasan harian tetap memakai total asli tanpa double counting.
+export function orderStoreGroups(
+  order: Pick<Order, "quantity" | "synergy_quantity" | "store_names">,
+): { key: string; label: string; rank: number; quantity?: number }[] {
+  const own = Math.max(0, order.quantity - order.synergy_quantity);
+  const rawStores = order.store_names ?? [];
+  const uniqueStores: { key: string; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const name of rawStores) {
+    const key = `store:${name.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueStores.push({ key, label: name });
+  }
+  const groups: { key: string; label: string; rank: number; quantity?: number }[] = [];
+  if (own > 0 || uniqueStores.length === 0) {
+    groups.push({ key: "own", label: "Stok sendiri", rank: 0, quantity: own });
+  }
+  for (const store of uniqueStores) {
+    groups.push({
+      key: store.key,
+      label: store.label,
+      rank: 1,
+      quantity: uniqueStores.length === 1 ? order.synergy_quantity : undefined,
+    });
+  }
+  return groups;
+}
+
 export function preparationGroupKey(order: Pick<Order, "fulfillment_at">): string {
   return order.fulfillment_at ? `date:${wibDateValue(order.fulfillment_at)}` : "unscheduled";
+}
+
+// Samakan cutoff backend: sebelum 15.00 WIB hari itu, mulai 15.00 besok.
+export function keepCutoff(nowUnix: number): number {
+  const date = wibDateValue(nowUnix);
+  const todayCutoff = Date.parse(`${date}T15:00:00+07:00`) / 1000;
+  return nowUnix < todayCutoff ? todayCutoff : Date.parse(`${addWibDays(date, 1)}T15:00:00+07:00`) / 1000;
+}
+
+export function pendingDeadline(initialUnix: number): number {
+  return Date.parse(`${addWibDays(wibDateValue(initialUnix), 1)}T15:00:00+07:00`) / 1000;
 }

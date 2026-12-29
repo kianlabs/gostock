@@ -48,7 +48,7 @@ export function updateMotif(productId: number, motifId: number, name: string, ex
   return apiRequest(motifPath(productId, motifId), { method: "PATCH", body });
 }
 
-export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Pick<Variant, "size" | "price" | "uses_default_price" | "stock"> }, variantId?: number) {
+export function saveMotifVariant(productId: number, motifId: number, input: Omit<MotifVariantInput, "stock"> & { stock?: number; expected?: Pick<Variant, "size" | "price" | "uses_default_price" | "stock"> }, variantId: number | undefined, key: string) {
   const path = `${motifPath(productId, motifId)}/variants`;
   const payload = {
     size: input.size,
@@ -65,15 +65,7 @@ export function saveMotifVariant(productId: number, motifId: number, input: Omit
   };
   return apiRequest<Variant>(variantId === undefined ? path : `${path}/${variantId}`, {
     method: variantId === undefined ? "POST" : "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(variantId ? {} : { "Idempotency-Key": key }) },
     body: JSON.stringify(payload),
-  });
-}
-
-export function previewMotifs(productId: number, motifs: NewMotif[]) {
-  return apiRequest<{ motifs: number; stock: number }>(`${motifPath(productId)}/preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: motifData(motifs),
   });
 }

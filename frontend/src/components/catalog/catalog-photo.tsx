@@ -33,6 +33,7 @@ function Poster({ photo, placeholder, className, eager, onUnavailable }: Catalog
           width={photo.width ?? 1024}
           height={photo.height ?? 1536}
           loading={eager ? "eager" : "lazy"}
+          decoding="async"
           onError={() => {
             setFailed(true);
             onUnavailable?.();
