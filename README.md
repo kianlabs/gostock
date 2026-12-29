@@ -5,6 +5,8 @@ Aplikasi ini dipakai untuk mencatat katalog produk, stok per motif dan
 ukuran, data pelanggan, serta pesanan dengan reservasi stok yang aman
 dari penjualan berlebih (oversell).
 
+Untuk pengembang, mulai dari [alur kas di Rekap Harian](docs/rekap-kas.md).
+
 ## Fitur
 
 - Katalog produk dengan motif, varian ukuran, dan foto produk

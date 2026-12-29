@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAILY_REPORT_CUTOFF_OPTIONS, dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
   reconcileDailyReport, saveWhatsAppPhone, setDailyReportClosedDay, whatsappSettingsKey,
-  type DailyReportCash, type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
+  type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
 } from "@/api/daily-report";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -24,6 +24,7 @@ import {
 import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { CashBreakdown } from "./cash-breakdown";
 
 function statusMeta({ status, closed_day }: DailyReportDraft) {
   if (closed_day) return { tone: "muted" as const, label: "Libur" };
@@ -112,76 +113,6 @@ function StoreDisclosureRow({
         </div>
       </div>
     </li>
-  );
-}
-
-function CashBreakdown({ cash, title }: { cash: DailyReportCash; title?: string }) {
-  return (
-    <InsetGroup ariaLabel={title ?? "Rincian kas harian"}>
-      {title && (
-        <div className="px-4 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {title}
-        </div>
-      )}
-      <div className="px-4 py-3">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Uang masuk</p>
-        {cash.in.length === 0 ? (
-          <p className="mt-1.5 text-sm text-muted-foreground">Belum ada penerimaan tercatat.</p>
-        ) : (
-          <ul className="mt-1.5 grid gap-1.5">
-            {cash.in.map((line) => (
-              <li key={line.label} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 text-foreground wrap-anywhere">{line.label}</span>
-                <span className="shrink-0 font-medium text-foreground tabular-nums">
-                  {formatSignedRupiah(line.amount)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="mt-2.5 flex items-baseline justify-between border-t border-border/60 pt-2 text-sm font-semibold">
-          <span>Total masuk</span>
-          <span className="text-ready tabular-nums">{formatSignedRupiah(cash.total_in)}</span>
-        </div>
-      </div>
-
-      <div className="px-4 py-3">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Uang keluar</p>
-        {cash.out.length === 0 ? (
-          <p className="mt-1.5 text-sm text-muted-foreground">Belum ada pengeluaran tercatat.</p>
-        ) : (
-          <ul className="mt-1.5 grid gap-1.5">
-            {cash.out.map((line) => (
-              <li key={line.label} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 text-foreground wrap-anywhere">{line.label}</span>
-                <span className="shrink-0 font-medium text-foreground tabular-nums">
-                  {formatSignedRupiah(line.amount)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="mt-2.5 flex items-baseline justify-between border-t border-border/60 pt-2 text-sm font-semibold">
-          <span>Total keluar</span>
-          <span className="text-foreground tabular-nums">{formatSignedRupiah(cash.total_out)}</span>
-        </div>
-      </div>
-
-      <div className="flex items-baseline justify-between gap-3 px-4 py-3.5">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-foreground">Selisih kas tercatat</p>
-          <p className="text-xs text-muted-foreground">Uang masuk − keluar (bukan laba bersih atau saldo bank)</p>
-        </div>
-        <span
-          className={cn(
-            "shrink-0 text-base font-semibold tabular-nums",
-            cash.difference < 0 ? "text-destructive" : cash.difference > 0 ? "text-ready" : "text-foreground",
-          )}
-        >
-          {formatSignedRupiah(cash.difference)}
-        </span>
-      </div>
-    </InsetGroup>
   );
 }
 
