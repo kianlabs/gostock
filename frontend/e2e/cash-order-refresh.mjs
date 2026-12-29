@@ -32,6 +32,18 @@ try {
   await button("Catat Uang Masuk").click();
   const field = cash.getByLabel("Nominal (Rp)");
   const saveCash = cash.getByRole("button", { name: /^Simpan uang masuk/ });
+  const writes = [];
+  cash.on("request", (request) => {
+    if (request.url().endsWith("/api/finance/manual") && request.method() === "POST") writes.push(request);
+  });
+  for (const invalid of ["-50000", ".50", ",50"]) {
+    await field.pressSequentially(invalid);
+    assert.ok(await saveCash.isDisabled(), invalid);
+    await field.press("Enter");
+    await field.press("Backspace");
+    assert.equal(await field.inputValue(), "");
+  }
+  assert.equal(writes.length, 0);
   await field.pressSequentially("50000.50");
   assert.equal(await field.inputValue(), "50.000");
   assert.ok(await saveCash.isDisabled());
@@ -98,8 +110,11 @@ try {
   await saveCash.click();
   const receipt = await saved;
   assert.equal(receipt.status(), 201);
+  assert.equal(writes.length, 1);
   assert.equal(receipt.request().postDataJSON().amount, 50000);
   assert.equal((await (await api.get("/api/finance?period=all")).json()).total_in, 50000);
+  // A 201 can arrive before the pending mutation is removed from browser storage.
+  await field.waitFor({ state: "hidden" });
   await cash.close();
   console.log("CASH_INPUT PASS");
 

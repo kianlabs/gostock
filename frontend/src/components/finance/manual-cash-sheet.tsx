@@ -124,7 +124,7 @@ export function ManualCashSheet({ kind, mutation, onClose }: {
       )}
       {composition === null && amount.invalid && <div className="text-center text-sm">
         <p role="alert" className="text-destructive">Masukkan rupiah bulat tanpa desimal. Titik ribuan ditambahkan otomatis.</p>
-        {amount.value && <button type="button" disabled={locked} className="min-h-11 px-2 font-semibold text-info"
+        {parseRupiahAmount(amount.value) !== undefined && <button type="button" disabled={locked} className="min-h-11 px-2 font-semibold text-info"
           onClick={() => {
             setAmount({ ...amount, invalid: false });
             amountRef.current?.focus({ preventScroll: true });

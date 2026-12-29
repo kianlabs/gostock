@@ -98,3 +98,16 @@ test("label periode ringkas dan jelas di pergantian bulan serta tahun", () => {
   assert.equal(financePeriodLabel("week", "2026-12-28", today), "28 Des 2026 – 3 Jan 2027");
   assert.equal(financePeriodLabel("month", "2026-11-15", today), "November 2026");
 });
+
+test("awalan yang ditolak tidak boleh hilang lalu mengubah digit berikutnya menjadi uang masuk", () => {
+  const empty = { value: "", caret: 0, invalid: false };
+  for (const prefix of ["-", ".", ",", "−"]) {
+    const rejected = editAmount(empty, prefix, 1, prefix, false);
+    assert.equal(rejected.invalid, true);
+    const next = editAmount(rejected, rejected.value + "5", 2, "5", false);
+    assert.equal(next.invalid, true);
+    assert.equal(parseRupiahAmount(next.value), undefined);
+    assert.deepEqual(editAmount(next, "", 0, null, true), empty);
+    assert.equal(editAmount(next, "50000", 5, "50000", false).value, "50.000");
+  }
+});

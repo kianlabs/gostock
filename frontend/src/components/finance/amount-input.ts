@@ -15,6 +15,7 @@ export function editAmount(previous: AmountDraft, raw: string, caret: number, in
   // Input satu baris membuang akhir baris clipboard. Jangan gabungkan dua nominal.
   const text = inserted?.replace(/[\r\n]+$/, "");
   if (/[\r\n]/.test(text ?? "")) return { ...previous, invalid: true };
+  if (!raw) return { value: "", caret: 0, invalid: false };
   if (previous.invalid && deleting && raw.length === previous.value.length - 1) {
     return { ...previous, invalid: false };
   }
@@ -28,10 +29,15 @@ export function editAmount(previous: AmountDraft, raw: string, caret: number, in
     return { value: raw, caret, invalid: false, manualGrouping: true };
   }
   const value = formatAmountInput(raw, deleting || digitsOnly);
+  // Pertahankan awalan yang ditolak agar "-50000" tidak menjadi 50000.
+  // Backspace menghapus awalan, seleksi penuh bisa langsung diganti.
+  if (!previous.value && !value && raw.length === 1) {
+    return { value: raw, caret: 1, invalid: true };
+  }
   // Setelah koma ditolak, jangan sambungkan digit pecahan ke nominal lama.
   // Pengguna bisa mengganti seluruh isi, menghapus, atau memakai nilai sebelumnya.
   const continuingInvalid = previous.invalid && previous.value && !deleting && raw !== text;
-  if (raw && (!value || continuingInvalid)) return { ...previous, invalid: true };
+  if (!value || continuingInvalid) return { ...previous, invalid: true };
   return { value, caret: caretAfterFormat(raw, caret, value), invalid: false };
 }
 
