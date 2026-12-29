@@ -257,3 +257,24 @@ func TestParseCutoffAndWindowForCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestCashOutLabel(t *testing.T) {
+	for _, tc := range []struct{ category, note, want string }{
+		{"settlement", "Setoran ke Dinan ", "Setoran Dinan"},
+		{"settlement", "Setoran ke  ", "Setoran Sinergi"},
+		{"settlement", "Javaz", "Setoran Javaz"},
+		{"other_operational", "  Parkir  ", "Parkir"},
+		{"other_operational", " ", "Pengeluaran lain"},
+		{"store_refund", "Dinan", "Pengembalian dana toko"},
+		{"customer_refund", "", "Refund pelanggan"},
+		{"salary", "catatan", "Gaji"},
+		{"opp_plastic", "", "Plastik OPP"},
+		{"tape", "", "Lakban"},
+		{"packing", "", "Packing"},
+		{"unknown", "catatan", "unknown"},
+	} {
+		if got := cashOutLabel(tc.category, tc.note); got != tc.want {
+			t.Errorf("cashOutLabel(%q, %q) = %q, want %q", tc.category, tc.note, got, tc.want)
+		}
+	}
+}
