@@ -217,7 +217,7 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 // add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
 // reduce_item: kelebihan bayar wajib direfund dalam transaksi yang sama.
 // set_item_prepared: centang siap per barang, idempoten.
-// extend_keep: Pending manual satu kali dari cutoff awal.
+// extend_keep: geser jadwal satu hari WIB, hitung Pending dari batas awal.
 // Status prepared hanya bila semua barang disiapkan penuh; barang lama
 // yang sudah siap tidak ikut ter-reset oleh tambah/kurangi/ganti penerimaan.
 // Semua aksi wajib expected_revision cocok; replay idempoten berhenti di awal.
@@ -752,7 +752,6 @@ func (order *Order) reduceItem(ctx context.Context, tx *sql.Tx, action OrderActi
 }
 
 func (order *Order) extendKeep(now time.Time) (string, error) {
-	var eventDetail string
 	// Pending manual satu kali; lewat batas tidak membatalkan apa pun.
 	if order.KeepExtensionCount >= 1 {
 		return "", orderConflict("Pending sudah dipakai satu kali untuk pesanan ini.")
@@ -765,9 +764,17 @@ func (order *Order) extendKeep(now time.Time) (string, error) {
 	if target <= now.Unix() {
 		return "", orderConflict("Batas Pending sudah terlewat. Hubungi pelanggan untuk keputusan Keep berikutnya.")
 	}
-	eventDetail = fmt.Sprintf("Batas Keep %s WIB menjadi Pending sampai %s WIB",
+	eventDetail := fmt.Sprintf("Batas Keep %s WIB menjadi Pending sampai %s WIB",
 		time.Unix(order.KeepUntil, 0).In(WIB).Format("02 Jan 2006 15.04"),
 		time.Unix(target, 0).In(WIB).Format("02 Jan 2006 15.04"))
+	// Jadwal dan cutoff bisa berbeda tanggal bila dibuat mulai pukul 15.00 WIB.
+	if order.FulfillmentAt > 0 {
+		previous := time.Unix(order.FulfillmentAt, 0).In(WIB)
+		next := previous.AddDate(0, 0, 1)
+		order.FulfillmentAt = next.Unix()
+		eventDetail += fmt.Sprintf(". Jadwal ambil/kirim dari %s menjadi %s WIB",
+			previous.Format("02 Jan 2006 15.04"), next.Format("02 Jan 2006 15.04"))
+	}
 	order.KeepUntil = target
 	order.KeepExtendedAt = now.Unix()
 	order.KeepExtensionCount = 1

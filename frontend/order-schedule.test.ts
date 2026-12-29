@@ -192,3 +192,12 @@ test("orderStoreGroups lists own stock, single partner store, and store-specific
     { key: "store:javaz", label: "Javaz", rank: 1, quantity: undefined },
   ]);
 });
+
+test("Pending setelah cutoff tetap masuk grup Rabu meskipun batasnya Kamis", () => {
+  const now = Date.parse("2026-12-29T16:00:00+07:00") / 1000;
+  const shifted = Date.parse("2026-12-30T23:59:00+07:00") / 1000;
+  const pending = { ...order("keep", shifted), keep_until: pendingDeadline(keepCutoff(now)) };
+  assert.equal(wibDateValue(pending.keep_until), "2026-12-31");
+  assert.equal(orderGroupKey(pending, now), "date:2026-12-30");
+  assert.equal(preparationGroupKey(pending), "date:2026-12-30");
+});
