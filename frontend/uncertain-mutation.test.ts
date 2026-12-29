@@ -103,7 +103,9 @@ test("layar terkait memakai mutasi uncertain dan pagination, bukan useMutation m
   assert.ok(settlement.includes("retryBlock"));
   assert.ok(settlement.includes("Muat lagi"));
   assert.ok(read("./src/components/synergy/synergy-screen.tsx").includes("Muat lagi"));
-  assert.ok(read("./src/components/finance/finance-screen.tsx").includes("Muat lagi"));
+  assert.ok(read("./src/components/finance/finance-screen.tsx").includes("hasMore={summary.hasNextPage}"));
+  // Buku Kas memuat halaman berikut otomatis sampai hari yang dibuka lengkap.
+  assert.ok(read("./src/components/finance/finance-day-list.tsx").includes("if (needsMore) onLoadMore()"));
 });
 
 test("kunci navigasi gabungan bertahan sampai semua anak uncertain selesai", () => {

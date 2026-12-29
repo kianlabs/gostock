@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -38,7 +38,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -53,7 +53,7 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -70,17 +70,23 @@ jobs:
           "$RUNNER_TEMP/node_modules/.bin/playwright" install --with-deps chromium webkit
           # Kedua fixture Go memeriksa hasil di database setelah interaksi browser.
           (cd .. && go test -count=1 -run '^(TestOrderRetryBrowser|TestDailyReportBrowser)$' ./internal/server)
-          for engine in chromium webkit; do (
-            export GOSTOCK_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/gostock-e2e-XXXXXX")"
+          run_browser_suite() (
+            local engine="$1" suite="$2"
+            GOSTOCK_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/gostock-e2e-XXXXXX")"
+            export GOSTOCK_DATA_DIR
             export GOSTOCK_ADDR=127.0.0.1:18747
             export GOSTOCK_FRONTEND_DIR="$PWD/dist"
             printf '123456\n123456\n' | "$RUNNER_TEMP/gostock-e2e" pin init
             "$RUNNER_TEMP/gostock-e2e" > "$RUNNER_TEMP/gostock-e2e.log" 2>&1 &
             pid=$!
-            trap 'kill "$pid" 2>/dev/null || true' EXIT
-            for i in $(seq 1 50); do
+            trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+            for _ in {1..50}; do
               if curl -fsS http://127.0.0.1:18747/health >/dev/null; then break; fi
               sleep 0.2
             done
-            FIXTURE_PIN=123456 node e2e/operational-integrity.mjs "$engine" http://127.0.0.1:18747
-          ); done
+            FIXTURE_PIN=123456 node "e2e/$suite.mjs" "$engine" http://127.0.0.1:18747
+          )
+          for engine in chromium webkit; do
+            run_browser_suite "$engine" operational-integrity
+            run_browser_suite "$engine" cash-order-refresh
+          done

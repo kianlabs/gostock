@@ -629,7 +629,11 @@ func TestMigrationV21ToV22KeepFollowsSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	for i := 0; i < 21; i++ {
 		if _, err := db.Exec(Migrations[i]); err != nil {

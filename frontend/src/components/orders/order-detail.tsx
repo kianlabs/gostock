@@ -1,7 +1,7 @@
 // Detail pesanan: aksi bayar/siap/serah terima/batal dan tambah-kurangi barang.
 import { orderItemName, orderOwnerName } from "@/api/orders";
 import { confirmDiscardDraft } from "@/lib/use-draft-guard";
-import { MessageCircle, Pencil, Plus } from "lucide-react";
+import { MessageCircle, Pencil, Plus, ReceiptText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
@@ -23,6 +23,8 @@ import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
 import { PaymentEntries } from "./payment-entries";
+import { canSendOrderTotal } from "./order-total";
+import { OrderTotalSheet } from "./order-total-sheet";
 import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data";
 
@@ -81,6 +83,12 @@ type OrderView = { order: OrderDetail; retryLoad?: () => void };
 function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
+  const [preview, setPreview] = useState<OrderDetail>();
+  const canPreview = canSendOrderTotal(order) && !order.has_unknown_price && !retryLoad;
+  if (preview && (!canPreview || preview.id !== order.id || preview.revision !== order.revision
+    || preview.customer_phone !== order.customer_phone)) {
+    setPreview(undefined);
+  }
   const active = order.status === "keep" || order.status === "prepared";
   const emptyActive = isRefundOnly(order);
   const editable = active && !emptyActive;
@@ -155,18 +163,19 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     </InsetGroup>
 
     <InsetGroup>
-      <dl className="grid grid-cols-3 divide-x divide-border/70 tabular-nums">
-        <div className="px-3.5 py-3">
+      {/* Kolom mengikuti isi dan huruf mengecil di layar sempit agar nominal jutaan tidak patah. */}
+      <dl className="grid grid-cols-[repeat(3,auto)] divide-x divide-border/70 tabular-nums">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Ongkir" : "Total"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Dana tertahan" : "Dibayar"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Wajib refund" : "Sisa"}</dt>
-          <dd className={`mt-0.5 text-[14px] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
+          <dd className={`mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
             {emptyActive ? formatRupiah(refundDue) : formatRupiah(order.status === "cancelled" ? 0 : order.outstanding_amount)}
           </dd>
         </div>
@@ -216,6 +225,13 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         )}
       </div>
     </InsetGroup>
+
+    {canSendOrderTotal(order) && (
+      <Button type="button" variant="secondary" aria-haspopup="dialog" className="h-12 rounded-full font-semibold"
+        disabled={!canPreview} onClick={() => setPreview(order)}>
+        <ReceiptText aria-hidden="true" className="size-4" /> {order.has_unknown_price ? "Lengkapi harga untuk kirim totalan" : "Kirim totalan ke pelanggan"}
+      </Button>
+    )}
 
     <section>
       <SectionLabel
@@ -402,6 +418,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </InsetGroup>
     </section>
 
+    {preview && <OrderTotalSheet order={order} onClose={() => setPreview(undefined)} />}
     {reducing && (
       <ReduceItemSheet
         order={order}
