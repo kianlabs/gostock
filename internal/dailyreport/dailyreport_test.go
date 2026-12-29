@@ -127,6 +127,34 @@ func TestBuildMessageMatchesCanonicalExample(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, msg)
 		}
 	}
+	// Setiap bagian dipisah satu baris kosong agar mudah dibaca di WhatsApp.
+	wantTail := `
+Kewajiban setoran: 1.415.000
+
+━━━━━━━━━━━━━━
+*REKAP KAS HARIAN*
+
+*UANG MASUK*
+Tunai: 500.000
+BRI: 1.200.000
+Mandiri: 350.000
+*Total: 2.050.000*
+
+*UANG KELUAR*
+Setoran Dinan: 795.000
+Setoran Javaz: 620.000
+Gaji: 100.000
+Plastik OPP: 25.000
+*Total: 1.540.000*
+
+*SELISIH KAS*
+510.000
+
+━━━━━━━━━━━━━━
+Rekap oleh gostock.`
+	if !strings.HasSuffix(msg, wantTail) {
+		t.Fatalf("jeda rekap kas salah:\n%s", msg)
+	}
 	d.IncludeCash = false
 	noCash := BuildMessage(d)
 	if strings.Contains(noCash, "REKAP KAS HARIAN") {
@@ -226,6 +254,27 @@ func TestParseCutoffAndWindowForCutoff(t *testing.T) {
 	for _, bad := range []string{"14:00", "15:15", "16:30", "15.00", "abc"} {
 		if _, _, _, err := ParseCutoff(bad); err == nil {
 			t.Fatalf("ParseCutoff(%q) should fail", bad)
+		}
+	}
+}
+
+func TestCashOutLabel(t *testing.T) {
+	for _, tc := range []struct{ category, note, want string }{
+		{"settlement", "Setoran ke Dinan ", "Setoran Dinan"},
+		{"settlement", "Setoran ke  ", "Setoran Sinergi"},
+		{"settlement", "Javaz", "Setoran Javaz"},
+		{"other_operational", "  Parkir  ", "Parkir"},
+		{"other_operational", " ", "Pengeluaran lain"},
+		{"store_refund", "Dinan", "Pengembalian dana toko"},
+		{"customer_refund", "", "Refund pelanggan"},
+		{"salary", "catatan", "Gaji"},
+		{"opp_plastic", "", "Plastik OPP"},
+		{"tape", "", "Lakban"},
+		{"packing", "", "Packing"},
+		{"unknown", "catatan", "unknown"},
+	} {
+		if got := cashOutLabel(tc.category, tc.note); got != tc.want {
+			t.Errorf("cashOutLabel(%q, %q) = %q, want %q", tc.category, tc.note, got, tc.want)
 		}
 	}
 }

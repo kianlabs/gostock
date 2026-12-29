@@ -5,6 +5,8 @@ Aplikasi ini dipakai untuk mencatat katalog produk, stok per motif dan
 ukuran, data pelanggan, serta pesanan dengan reservasi stok yang aman
 dari penjualan berlebih (oversell).
 
+Untuk pengembang, mulai dari [alur kas di Rekap Harian](docs/rekap-kas.md).
+
 ## Fitur
 
 - Katalog produk dengan motif, varian ukuran, dan foto produk
@@ -137,6 +139,16 @@ dan memeriksa efek retry langsung di database sementara.
 
 ## Kompatibilitas skema dan pesanan
 
+Skema 022 menyelaraskan batas Keep dengan jadwal. Untuk pesanan baru,
+gunakan waktu yang lebih akhir antara cutoff harian dan pukul 15.00 WIB
+pada tanggal ambil/kirim. Cutoff harian jatuh hari ini jika pesanan dicatat
+sebelum 15.00 WIB dan besok jika dicatat mulai 15.00 WIB. Pending manual
+hanya sekali, sampai 15.00 WIB sehari setelah batas awal.
+
+Migrasi 022 hanya menggeser batas awal ke waktu yang lebih akhir untuk
+pesanan keep/prepared dengan jadwal. Tambahan satu hari untuk Pending
+tetap berlaku. Migrasi ini tidak mengubah stok atau pembayaran.
+
 Skema 015 adalah migrasi data saja: menutup parent pesanan aktif tanpa barang
 yang dana bersihnya sudah nol (termasuk database kandidat lama skema 013/014).
 Status menjadi cancelled/refunded bila ada refund, cancelled/unpaid bila tidak
@@ -182,6 +194,12 @@ mengembalikan uang aktual (masuk Buku Kas) atau kredit settlement
 berikutnya (`store_credits` + `credit_allocations`); kredit bukan pemasukan
 kas dan tidak dapat dipakai dobel atau menjadi negatif.
 
+Untuk setoran baru yang memakai kredit sebagian atau penuh, kirim
+`expected_total_due` sesuai total yang ditinjau sebelum pengurangan kredit.
+Jika nilai hilang atau berubah, server mengembalikan 409 tanpa memakai
+kredit. Muat ulang rekap sebelum mencoba lagi. Pengiriman ulang dengan
+kunci dan isi identik tetap mengembalikan hasil yang sudah tercatat.
+
 `finance_entries` adalah Buku Kas sederhana, bukan akuntansi: uang masuk
 otomatis dari pembayaran pelanggan dan pengembalian aktual toko, uang
 keluar otomatis dari refund dan settlement (hanya uang aktual, bagian
@@ -196,6 +214,11 @@ rekening, riwayat, serta filter rekening, jenis, kategori, dan periode
 harian/mingguan (Senin-Minggu)/bulanan WIB. Migrasi mengisi Buku Kas dari
 ledger pembayaran lama apa adanya, termasuk rekening tidak diketahui;
 histori yang tidak diketahui tidak dikarang.
+
+Setiap halaman Buku Kas menyertakan `revision` dari entri terakhir
+seluruh buku. Koreksi di luar filter bisa mengubah status entri di dalam
+filter. Bila revisi berbeda, muat ulang mulai halaman pertama sebelum
+menggabungkan riwayat.
 
 Skema 011 menambahkan master penerima pembayaran `payment_accounts`
 (kas tunai; slot rekening bank BRI, Mandiri, dan BCA tanpa identitas pemilik
@@ -214,11 +237,11 @@ Refund setelah serah terima tidak mengembalikan stok otomatis.
 Skema 010 menyimpan cutoff Keep awal di `orders.keep_initial_until` beserta
 histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).
 Pesanan lama memakai `keep_until` yang sudah tercatat sebagai cutoff awal,
-tidak dihitung ulang. Cutoff pesanan baru pukul 15.00 WIB; pencatatan mulai
-15.00 jatuh tempo besok 15.00, dan Pending manual satu kali sampai 15.00
-hari berikutnya setelah cutoff awal. Lewat batas tidak membatalkan pesanan
-atau melepas stok otomatis. Daftar pesanan urut pencatatan terbaru dengan
-grup tanggal pencatatan WIB; daftar persiapan tetap urut jadwal.
+tidak dihitung ulang pada migrasi 010. Lihat perubahan pada skema 022
+di atas. Lewat batas tidak membatalkan pesanan atau melepas stok otomatis.
+Daftar pesanan memakai tanggal jadwal WIB. Pesanan aktif masuk kelompok
+Lewat jadwal saat batas Keep tercapai atau jadwal terlewati, mana yang
+lebih dulu. Daftar persiapan tetap mengikuti jadwal.
 
 Skema 009 menambahkan kesiapan per barang: `order_items.prepared_quantity`
 dan `order_items.created_at`. Saat migrasi, barang pada pesanan yang sudah
@@ -246,7 +269,7 @@ Skema 007 menyimpan urutan nomor motif per model di
 motif lama. Indeks unik mencegah dua motif bernomor sama dalam satu model.
 
 Verifier membandingkan seluruh definisi objek SQLite aplikasi dengan hasil
-migrasi resmi sesuai versi snapshot (001–021). Objek tambahan atau definisi SQL
+migrasi resmi sesuai versi snapshot (001–022). Objek tambahan atau definisi SQL
 manual yang berbeda dapat ditolak. Pada skema 007 ke atas, verifier juga
 memeriksa batas urutan motif; pada skema 008 ke atas, snapshot tidak boleh
 berisi pengiriman notifikasi tertunda; pada skema 009, verifier juga memeriksa
@@ -254,11 +277,8 @@ batas `prepared_quantity`; pada skema 010, verifier memeriksa cutoff awal dan
 batas Pending satu kali; pada skema 011, verifier memeriksa ledger pembayaran
 tidak melebihi total pesanan aktif/selesai; pada skema 012 ke atas, verifier
 memeriksa kredit tidak negatif, settlement seimbang, potongan tidak melebihi
-share, dan rekonsiliasi satu-ke-satu Buku Kas dengan ledger sumber. Prosedur
-upgrade dan rollback resmi dari production skema **009** ke **015** ada di
-bagian **Runbook upgrade dan rollback (009 ke 015)** di bawah (binary lama
-menolak database berskema lebih baru, jadi rollback wajib memakai pasangan
-binary + frontend + snapshot yang cocok).
+share, dan rekonsiliasi satu-ke-satu Buku Kas dengan ledger sumber. Lihat bagian Runbook upgrade dan rollback untuk cara
+menguji pemulihan dengan pasangan binary, frontend dan snapshot yang cocok.
 
 Sebelum upgrade dari skema 5, hentikan penulisan dan verifikasi snapshot.
 Saat startup, migrasi 006 menambahkan `orders.revision` dengan nilai awal 1.
@@ -279,11 +299,12 @@ tunai, transfer tanpa rekening ditolak. Setelah HTTP 409, muat ulang dan tinjau 
 sebelum mengirim permintaan baru. Jika respons hilang, ulangi isi dan kunci
 yang sama untuk mengambil hasil transaksi tanpa mencatatnya dua kali.
 
-## Runbook upgrade dan rollback (009 ke 015)
+## Runbook upgrade dan rollback
 
-Production berjalan di skema **009**; kandidat ini memakai skema **015**
-(migrasi aditif 010–015). Binary lama menolak database berskema lebih baru,
-sehingga **rollback tidak boleh mengganti binary saja**.
+Target pada revisi ini adalah skema **022**. Periksa versi sumber pada
+salinan snapshot dengan `PRAGMA user_version` sebelum menentukan jalur
+migrasi. Binary lama menolak database berskema lebih baru, sehingga
+**rollback tidak boleh mengganti binary saja**.
 
 1. Hentikan penulisan ke aplikasi sebelum upgrade.
 2. Buat snapshot pra-upgrade memakai `gostock backup <file>` dan pastikan
@@ -291,7 +312,7 @@ sehingga **rollback tidak boleh mengganti binary saja**.
    SQLite, foreign key, dan rekonsiliasi logis pembayaran/settlement/kredit/Buku Kas).
 3. Simpan pasangan binary, `frontend/dist`, pepper, dan kunci VAPID versi lama
    bersama snapshot pra-upgrade di direktori bersih terpisah.
-4. Uji pemulihan (restore) dan migrasi 009 ke 015 di salinan terisolasi terlebih
+4. Uji pemulihan (restore) dan migrasi dari versi sumber ke 022 di salinan terisolasi terlebih
    dahulu; jangan menguji langsung di database production.
 5. Setelah upgrade selesai, jalankan `gostock backup` dan `verify-backup` baru,
    lalu verifikasi health, login, daftar pesanan, Sinergi, dan Buku Kas.

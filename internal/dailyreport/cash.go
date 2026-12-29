@@ -32,11 +32,6 @@ type Cash struct {
 	Fingerprint string     `json:"fingerprint"`
 }
 
-var outLabels = map[string]string{
-	"customer_refund": "Refund pelanggan", "salary": "Gaji", "opp_plastic": "Plastik OPP",
-	"tape": "Lakban", "packing": "Packing",
-}
-
 // LoadCash menghitung kas tanggal kalender WIB day.
 func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, error) {
 	return loadCashRange(ctx, q, day, day)
@@ -88,26 +83,7 @@ func loadCashRange(ctx context.Context, q reportlog.DBTX, first, day time.Time) 
 			continue
 		}
 		cash.TotalOut += amount
-		name := outLabels[category]
-		switch category {
-		case "settlement":
-			store := strings.TrimSpace(strings.TrimPrefix(note, "Setoran ke "))
-			if store == "" {
-				name = "Setoran Sinergi"
-			} else {
-				name = "Setoran " + store
-			}
-		case "other_operational":
-			name = strings.TrimSpace(note)
-			if name == "" {
-				name = "Pengeluaran lain"
-			}
-		case "store_refund":
-			name = "Pengembalian dana toko"
-		}
-		if name == "" {
-			name = category
-		}
+		name := cashOutLabel(category, note)
 		l := outs[name]
 		if l == nil {
 			l = &CashLine{Label: name}
@@ -147,6 +123,37 @@ func loadCashRange(ctx context.Context, q reportlog.DBTX, first, day time.Time) 
 	cash.Difference = cash.TotalIn - cash.TotalOut
 	cash.Fingerprint = hex.EncodeToString(hash.Sum(nil))
 	return cash, nil
+}
+
+// Label juga menjadi kunci pengelompokan pengeluaran dalam rekap.
+func cashOutLabel(category, note string) string {
+	switch category {
+	case "settlement":
+		store := strings.TrimSpace(strings.TrimPrefix(note, "Setoran ke "))
+		if store == "" {
+			return "Setoran Sinergi"
+		}
+		return "Setoran " + store
+	case "other_operational":
+		if name := strings.TrimSpace(note); name != "" {
+			return name
+		}
+		return "Pengeluaran lain"
+	case "store_refund":
+		return "Pengembalian dana toko"
+	case "customer_refund":
+		return "Refund pelanggan"
+	case "salary":
+		return "Gaji"
+	case "opp_plastic":
+		return "Plastik OPP"
+	case "tape":
+		return "Lakban"
+	case "packing":
+		return "Packing"
+	default:
+		return category
+	}
 }
 
 func outRank(label string) int {
