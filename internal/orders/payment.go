@@ -41,7 +41,14 @@ func (o Order) outstanding() int64 {
 	if o.Status == "cancelled" || o.isFullyRefundedClosed() {
 		return 0
 	}
-	return o.totalAmount() - o.netPaid()
+	return o.totalAmount() - o.netPaid() - o.CompensationAmount
+}
+
+// ClampCompensation: kompensasi tidak boleh melebihi selisih total dan dana
+// bersih. Setelah retur, bagian yang sudah tertutup pengurangan tagihan gugur
+// agar koreksi berikutnya tidak ikut terbebas.
+func ClampCompensation(compensation, total, netPaid int64) int64 {
+	return min(compensation, max(0, total-netPaid))
 }
 
 // Status pembayaran selalu turunan ledger agar sisa tagihan tidak basi.
@@ -99,6 +106,9 @@ func recordPaymentEntries(ctx context.Context, tx *sql.Tx, orderID int, kind str
 	}
 	var details []string
 	methods := map[string]bool{}
+	// Satu refund boleh dibagi ke beberapa akun dengan referensi yang sama;
+	// hanya referensi dari pencatatan sebelumnya yang dianggap duplikat.
+	checked := map[string]bool{}
 	for _, entry := range entries {
 		var label, accountKind string
 		var active int
@@ -118,7 +128,8 @@ func recordPaymentEntries(ctx context.Context, tx *sql.Tx, orderID int, kind str
 			method = "cash"
 		}
 		methods[method] = true
-		if entry.Reference != "" {
+		if entry.Reference != "" && !checked[entry.Reference] {
+			checked[entry.Reference] = true
 			var exists bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM order_payments WHERE order_id=? AND kind=? AND reference=?)",
 				orderID, kind, entry.Reference).Scan(&exists); err != nil {
@@ -166,7 +177,7 @@ func ledgerTotals(ctx context.Context, tx *sql.Tx, orderID int) (paid, refunded 
 }
 
 // Shorthand refund tunai hanya boleh dipakai bila seluruh pembayaran aktual
-// di ledger terbukti all-cash, bukan berdasarkan kolom legacy payment_method (NEW15).
+// di ledger terbukti all-cash, bukan berdasarkan kolom legacy payment_method.
 func ledgerIsAllCash(ctx context.Context, tx *sql.Tx, orderID int) (bool, error) {
 	var totalCount, nonCashCount int
 	err := tx.QueryRowContext(ctx, `SELECT

@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kianlabs/gostock/internal/database"
@@ -111,7 +113,7 @@ func TestBackupRejectsNonSnapshotAndReservedDestination(t *testing.T) {
 func TestBackupLogicalReconciliationAndV9ToV14Restore(t *testing.T) {
 	ctx := t.Context()
 	// Upgrade schema 009 -> 014 pada salinan terisolasi, buat backup, verifikasi,
-	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak (NEW11).
+	// lalu uji kegagalan verifikasi untuk setiap relasi finansial yang dirusak.
 	live := filepath.Join(t.TempDir(), "gostock.db")
 	db, err := database.Open(live)
 	if err != nil {
@@ -330,5 +332,30 @@ func TestBackupSchemaVersions(t *testing.T) {
 				t.Error("accepted schema 6 labeled 7")
 			}
 		}
+	}
+}
+
+func TestSubtotalWarningExcludesOnlyCancelled(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "check.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE orders(id,status,subtotal);
+ CREATE TABLE variants(id,reserved);
+ CREATE TABLE order_items(order_id,variant_id,quantity,unit_price);
+ CREATE TABLE synergy_items(order_id,quantity,share_price,fulfillment_status);
+ INSERT INTO orders VALUES(1,'cancelled',85000),(2,'keep',1);
+ INSERT INTO synergy_items VALUES(1,1,85000,'cancelled');
+ INSERT INTO variants VALUES(1,2);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warnings bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&warnings)
+	warnInvariantMismatch(t.Context(), db, 21)
+	if !strings.Contains(warnings.String(), "1 pesanan subtotal") || !strings.Contains(warnings.String(), "1 varian reserved") {
+		t.Fatal(warnings.String())
 	}
 }

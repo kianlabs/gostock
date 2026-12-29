@@ -10,10 +10,9 @@ import (
 	"github.com/kianlabs/gostock/internal/synergy"
 )
 
-// SELF04-FIN01: the refund-only parent is a liability, never a collectible
-// receivable or active preparation task. Ordinary unpaid and unknown-price
-// orders continue to appear in their previous views.
-func TestRemediation05RefundOnlyLiabilityAndActionGuard(t *testing.T) {
+// Pesanan kosong yang masih perlu direfund adalah kewajiban, bukan piutang atau tugas persiapan.
+// Pesanan biasa yang belum lunas atau belum punya harga tetap muncul seperti sebelumnya.
+func TestRefundOnlyLiabilityAndActionGuard(t *testing.T) {
 	f, _, variantID, customerID := paymentFixture(t)
 	store := createStore(t, f, "Toko Refund Only")
 	share, deduction, total := int64(90000), int64(10000), int64(100000)

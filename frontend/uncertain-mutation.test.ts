@@ -71,13 +71,14 @@ test("API mutasi meneruskan kunci dan payload apa adanya", async (t) => {
   await createManualFinance({ category: "salary", amount: 1, account_id: 1, occurred_at: 1, note: "" }, "k-manual");
   await correctFinanceEntry(7, "salah", "k-koreksi");
   await synergyItemAction(3, { action: "pickup" }, "k-item");
-  await bulkDeduction([1, 2], 10000, "k-bulk");
-  await createSettlement(2, [{ account_id: 1, amount: 5 }], "catatan", "k-settle");
+  await bulkDeduction([1, 2], 10000, [5000, null], "k-bulk");
+  await createSettlement(2, 5, [{ account_id: 1, amount: 5 }], "catatan", "k-settle");
   await createPartnerStore("Toko Uji", "k-toko");
   await createPaymentAccount({ label: "Uji", bank_name: "", holder_name: "", kind: "bank" }, "k-rekening");
   assert.deepEqual(calls.map((call) => call.key),
     ["k-manual", "k-koreksi", "k-item", "k-bulk", "k-settle", "k-toko", "k-rekening"]);
   assert.equal(JSON.parse(calls[4].body).store_id, 2);
+  assert.equal(JSON.parse(calls[4].body).expected_total_due, 5);
   assert.equal(JSON.parse(calls[3].body).deduction_per_pcs, 10000);
 });
 
@@ -102,7 +103,9 @@ test("layar terkait memakai mutasi uncertain dan pagination, bukan useMutation m
   assert.ok(settlement.includes("retryBlock"));
   assert.ok(settlement.includes("Muat lagi"));
   assert.ok(read("./src/components/synergy/synergy-screen.tsx").includes("Muat lagi"));
-  assert.ok(read("./src/components/finance/finance-screen.tsx").includes("Muat lagi"));
+  assert.ok(read("./src/components/finance/finance-screen.tsx").includes("hasMore={summary.hasNextPage}"));
+  // Buku Kas memuat halaman berikut otomatis sampai hari yang dibuka lengkap.
+  assert.ok(read("./src/components/finance/finance-day-list.tsx").includes("if (needsMore) onLoadMore()"));
 });
 
 test("kunci navigasi gabungan bertahan sampai semua anak uncertain selesai", () => {
@@ -171,7 +174,7 @@ test("tab, filter, rekap, dan toggle Sinergi terkunci selama anak uncertain", ()
   assert.ok(settlement.includes("previewErrorMessage"));
   assert.ok(settlement.includes("message: previewErrorMessage"));
   assert.ok(settlement.includes("history.isFetchNextPageError"));
-  // D02: konflik 409 saat konfirmasi settlement menawarkan muat ulang rekap terbaru.
+  // Jika konfirmasi setoran ditolak (409), tawarkan untuk memuat rekap terbaru.
   assert.ok(settlement.includes("settleConflict"));
   assert.ok(settlement.includes("Tinjau ulang rekap"));
 });
@@ -193,7 +196,7 @@ test("penyimpanan transaksi belum pasti opaq, fail-safe, dan memblokir duplikasi
   assert.equal(listPendingMutations(storage)[0].uncertain, true);
 
   // Format lama yang membawa payload pribadi harus disanitasi langsung di
-  // byte localStorage (bukan hanya di objek memori — EXT006-PRIV).
+  // byte localStorage (bukan hanya di objek memori).
   storage.setItem(PENDING_MUTATIONS_KEY, JSON.stringify([{
     scope: "order:create",
     label: "Pengeluaran rahasia Rp5000",
@@ -227,7 +230,7 @@ test("penyimpanan transaksi belum pasti opaq, fail-safe, dan memblokir duplikasi
   assert.equal(listPendingMutations(storage).length, 0);
   assert.equal(storage.data.has(PENDING_MUTATIONS_KEY), false);
 
-  // Storage penuh/diblokir wajib mengembalikan ok:false, tidak menelan error (EXT006-STORAGE).
+  // Storage penuh/diblokir wajib mengembalikan ok:false, tidak menelan error.
   const fullStorage: StorageLike = {
     getItem: () => null,
     setItem: () => { throw new Error("QuotaExceededError"); },
@@ -274,7 +277,7 @@ test("regresi Remediation 03: scope backend, banner tanpa dismiss manual, NEW09/
   assert.ok(read("./src/components/payments/payment-accounts-screen.tsx").includes('"payments:account:create"'));
   assert.ok(read("./src/components/synergy/settlement-panel.tsx").includes('"synergy:settlement"'));
 
-  // NEW09, NEW13, NEW14, NEW18, dan bulk eligibility guard.
+  // Periksa syarat pemilihan barang secara massal.
   assert.ok(read("./src/components/orders/order-detail.tsx").includes("Waktu estimasi (histori lama)"));
   assert.ok(read("./src/components/orders/order-detail.tsx").includes("ownRemainingPcs"));
   assert.ok(read("./src/components/share/whatsapp-share-screen.tsx").includes("staleCaption"));
@@ -301,13 +304,13 @@ test("AppLayout memasang banner pemulihan dan semua jalur idempoten dipersistens
 
 test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  // NEW06: SynergyItemCard memakai perhitungan refund otoritatif backend.
+  // SynergyItemCard memakai perhitungan refund otoritatif backend.
   const card = read("./src/components/synergy/synergy-item-card.tsx");
   assert.ok(card.includes("item.cancel_refund_required"));
   // UAT-03: tombol "Sudah diambil" langsung aktif dari status keep (tanpa langkah "Toko sudah menyisihkan").
   assert.ok(!card.includes("Toko sudah menyisihkan"));
   assert.ok(card.includes('item.fulfillment_status === "keep" || item.fulfillment_status === "reserved"'));
-  // NEW07 & NEW08: QuickEntry validasi ongkir eksplisit + jadwal opsional terpisah.
+  // QuickEntry memeriksa ongkir dan jadwal opsional secara terpisah.
   const quick = read("./src/components/synergy/quick-entry.tsx");
   assert.ok(quick.includes("parseShippingFee(shippingFee)"));
   assert.ok(quick.includes("fulfillment_at: fulfillmentValue"));
@@ -315,16 +318,16 @@ test("regresi Remediation 02: NEW06/07/08/12/13/17/18/21 guard sumber", () => {
   // agar useDraftGuard tidak memunculkan dialog "Buang perubahan?" sesudah simpan sukses.
   assert.ok(quick.includes('onDirtyChange?.("quick-entry", false)'));
   assert.ok(quick.includes("if (navigateTo && !dirty)"));
-  // NEW12 & NEW17: reset pilihan bulk saat ganti filter toko + group by store_id.
+  // Kosongkan pilihan saat filter toko berubah dan kelompokkan menurut ID toko.
   const synergyScreen = read("./src/components/synergy/synergy-screen.tsx");
   assert.ok(synergyScreen.includes("setStoreFilter(nextStore);"));
   assert.ok(synergyScreen.includes("groups.get(item.store_id)"));
-  // NEW13 & NEW21: stale share key lengkap + label jujur bukan bukti terkirim.
+  // Periksa seluruh kunci berbagi. Membuka panel berbagi belum menjamin pesan terkirim.
   const share = read("./src/components/share/whatsapp-share-screen.tsx");
   assert.ok(share.includes("item.photoUrl"));
   assert.ok(share.includes("stalePrepared"));
   assert.ok(share.includes("belum bukti"));
-  // NEW18: pembeda jumlah sendiri vs Sinergi.
+  // Pisahkan jumlah stok sendiri dan Sinergi.
   assert.ok(read("./src/components/orders/orders-screen.tsx").includes("Sendiri "));
   assert.ok(read("./src/components/orders/order-detail.tsx").includes("Barang sendiri ("));
 });

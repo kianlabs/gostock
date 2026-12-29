@@ -149,6 +149,8 @@ export interface SynergyItemAction {
   share_price?: number;
   deduction_per_pcs?: number;
   clear_deduction?: boolean;
+  // Nilai saat panel dibuka; server menolak bila sudah diubah perangkat lain.
+  expected?: { share_price?: number; deduction_per_pcs?: number };
   reason?: string;
   return_method?: "cash" | "credit";
   payments?: PaymentEntryInput[];
@@ -164,11 +166,13 @@ export function synergyItemAction(itemId: number, action: SynergyItemAction, key
   });
 }
 
-export function bulkDeduction(itemIds: number[], deductionPerPcs: number, key = generateRequestKey()) {
+export function bulkDeduction(
+  itemIds: number[], deductionPerPcs: number, expectedDeductions: (number | null)[], key = generateRequestKey(),
+) {
   return apiRequest<{ id: number }>("/api/synergy/items/bulk-deduction", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({ item_ids: itemIds, deduction_per_pcs: deductionPerPcs }),
+    body: JSON.stringify({ item_ids: itemIds, deduction_per_pcs: deductionPerPcs, expected_deductions: expectedDeductions }),
   });
 }
 
@@ -188,11 +192,11 @@ export function fetchSettlements(storeId: number, signal?: AbortSignal, cursor =
   return apiRequest<SettlementPage>(`/api/synergy/stores/${storeId}/settlements?${params}`, { signal }, 15_000);
 }
 
-export function createSettlement(storeId: number, payments: PaymentEntryInput[], note = "", key = generateRequestKey()) {
+export function createSettlement(storeId: number, expectedTotalDue: number, payments: PaymentEntryInput[], note = "", key = generateRequestKey()) {
   return apiRequest<Settlement>("/api/synergy/settlements", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({ store_id: storeId, payments, note }),
+    body: JSON.stringify({ store_id: storeId, expected_total_due: expectedTotalDue, payments, note }),
   });
 }
 

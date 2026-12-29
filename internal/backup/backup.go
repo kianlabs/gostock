@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,7 +150,7 @@ func Verify(ctx context.Context, path string) error {
 		return err
 	}
 	if version >= 16 {
-		if err := verifyDailyReport(ctx, db); err != nil {
+		if err := verifyDailyReport(ctx, db, version); err != nil {
 			return err
 		}
 	}
@@ -196,8 +197,18 @@ func Verify(ctx context.Context, path string) error {
 			return errors.New("snapshot payment ledger check failed")
 		}
 	}
+	if version >= 19 {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM orders o WHERE o.compensation_amount>0 AND (
+			o.status<>'completed' OR o.compensation_amount > o.subtotal+o.shipping_fee
+				-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
+				+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+			OR o.compensation_amount > COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)))`).Scan(&invalid); err != nil || invalid {
+			return errors.New("snapshot refund compensation check failed")
+		}
+	}
 	if version >= 12 {
-		// Rekonsiliasi logis finansial penuh (NEW11): tidak cukup integrity_check.
+		// Rekonsiliasi logis finansial penuh: tidak cukup integrity_check.
 		// Setiap mismatch relasi pembayaran/settlement/kredit/buku kas/koreksi
 		// wajib menggagalkan verifikasi snapshot.
 		checks := []struct {
@@ -440,11 +451,11 @@ func verifySchema(ctx context.Context, db *sql.DB, version int) error {
 var waPhonePattern = regexp.MustCompile(`^628[0-9]{8,12}$`)
 var fingerprintHexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// verifyDailyReport menegakkan seluruh invariant logis schema 016 (DR-004):
+// verifyDailyReport menegakkan seluruh invariant logis schema 016:
 // konsistensi report_item_keys, monotonicity & sumber report_item_events,
 // bebas drift antara log dan tabel bisnis, keutuhan payload daily_reports,
 // serta validitas pengaturan whatsapp_phone.
-func verifyDailyReport(ctx context.Context, db *sql.DB) error {
+func verifyDailyReport(ctx context.Context, db *sql.DB, version int) error {
 	checks := []struct {
 		name  string
 		query string
@@ -528,6 +539,12 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 		}
 		return false
 	}
+	// Hari libur (skema 021) tidak punya snapshot sendiri; periode sesudahnya
+	// dimulai dari hari buka terakhir sebelum deretan libur.
+	closedDays, err := loadClosedDays(ctx, db, version)
+	if err != nil {
+		return err
+	}
 	rows, err := db.QueryContext(ctx, `SELECT report_date,window_start,window_end,include_cash,
 		message_text,payload_json,incomplete_count,cash_in,cash_out,cash_entry_count,cash_fingerprint,finalized_at
 		FROM daily_reports ORDER BY report_date ASC`)
@@ -554,7 +571,14 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 		if err != nil || day.Format("2006-01-02") != date {
 			return fmt.Errorf("snapshot daily_reports invalid report_date: %q", date)
 		}
+		if closedDays[date] {
+			return fmt.Errorf("snapshot daily_reports locked on closed day %s", date)
+		}
 		prevDay := day.AddDate(0, 0, -1)
+		var merged []string
+		for ; closedDays[prevDay.Format("2006-01-02")]; prevDay = prevDay.AddDate(0, 0, -1) {
+			merged = append([]string{prevDay.Format("2006-01-02")}, merged...)
+		}
 		prevDayStr := prevDay.Format("2006-01-02")
 		if !isValidCutoff(day, wEnd) || !isValidCutoff(prevDay, wStart) || wStart >= wEnd || finalized < wEnd {
 			return fmt.Errorf("snapshot daily_reports invalid window/finalized_at for %s", date)
@@ -577,12 +601,13 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("snapshot daily_reports invalid text/fingerprint for %s", date)
 		}
 		var payload struct {
-			Date        string `json:"date"`
-			Cutoff      string `json:"cutoff"`
-			WindowStart int64  `json:"window_start"`
-			WindowEnd   int64  `json:"window_end"`
-			IncludeCash bool   `json:"include_cash"`
-			MessageText string `json:"message_text"`
+			Date        string   `json:"date"`
+			Cutoff      string   `json:"cutoff"`
+			WindowStart int64    `json:"window_start"`
+			WindowEnd   int64    `json:"window_end"`
+			IncludeCash bool     `json:"include_cash"`
+			MessageText string   `json:"message_text"`
+			MergedDates []string `json:"merged_dates"`
 			Totals      struct {
 				Incomplete int `json:"incomplete_lines"`
 			} `json:"totals"`
@@ -597,7 +622,7 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("snapshot daily_reports invalid payload_json for %s: %w", date, err)
 		}
 		wantCutoff := time.Unix(wEnd, 0).In(wib).Format("15:04")
-		if payload.Date != date || (payload.Cutoff != "" && payload.Cutoff != wantCutoff) ||
+		if payload.Date != date || !slices.Equal(payload.MergedDates, merged) || (payload.Cutoff != "" && payload.Cutoff != wantCutoff) ||
 			payload.WindowStart != wStart || payload.WindowEnd != wEnd ||
 			payload.IncludeCash != (includeCash == 1) || payload.MessageText != text ||
 			payload.Totals.Incomplete != incomplete || payload.Cash == nil ||
@@ -627,6 +652,29 @@ func verifyDailyReport(ctx context.Context, db *sql.DB) error {
 		return errors.New("snapshot app_settings whatsapp_phone is invalid")
 	}
 	return nil
+}
+
+func loadClosedDays(ctx context.Context, db *sql.DB, version int) (map[string]bool, error) {
+	closed := map[string]bool{}
+	if version < 21 {
+		return closed, nil
+	}
+	rows, err := db.QueryContext(ctx, "SELECT report_date FROM report_closed_days")
+	if err != nil {
+		return nil, fmt.Errorf("read report_closed_days: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, fmt.Errorf("scan report_closed_days: %w", err)
+		}
+		if day, err := time.Parse("2006-01-02", date); err != nil || day.Format("2006-01-02") != date {
+			return nil, fmt.Errorf("snapshot report_closed_days invalid date: %q", date)
+		}
+		closed[date] = true
+	}
+	return closed, rows.Err()
 }
 
 func verifyMotifSequence(ctx context.Context, db *sql.DB) error {
@@ -659,7 +707,8 @@ func warnInvariantMismatch(ctx context.Context, db *sql.DB, version int) {
 	subtotalQuery := `SELECT COUNT(*) FROM orders o WHERE o.subtotal <> COALESCE((
 		SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0)`
 	if version >= 12 {
-		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.subtotal <>
+		// Saat seluruh pesanan batal, subtotal historis tetap ada meski barang Sinergi dibatalkan.
+		subtotalQuery = `SELECT COUNT(*) FROM orders o WHERE o.status <> 'cancelled' AND o.subtotal <>
 			COALESCE((SELECT SUM(i.quantity*i.unit_price) FROM order_items i WHERE i.order_id=o.id), 0) +
 			COALESCE((SELECT SUM(s.quantity*s.share_price) FROM synergy_items s
 				WHERE s.order_id=o.id AND s.share_price IS NOT NULL

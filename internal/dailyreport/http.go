@@ -2,6 +2,7 @@ package dailyreport
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -10,15 +11,21 @@ import (
 )
 
 type lockInput struct {
-	Date        string `json:"date"`
-	IncludeCash bool   `json:"include_cash"`
-	Cutoff      string `json:"cutoff"`
+	ReviewFingerprint string `json:"review_fingerprint"`
+	Date              string `json:"date"`
+	IncludeCash       bool   `json:"include_cash"`
+	Cutoff            string `json:"cutoff"`
 }
 
 type reconcileInput struct {
 	OrderID int    `json:"order_id"`
 	Note    string `json:"note"`
 	Confirm bool   `json:"confirm"`
+}
+
+type closedDayInput struct {
+	Date   string `json:"date"`
+	Closed bool   `json:"closed"`
 }
 
 type phoneInput struct {
@@ -45,7 +52,20 @@ func Register(router *gin.Engine, db *sql.DB) {
 			httpapi.WriteError(c, err)
 			return
 		}
-		result, err := LockWithCutoff(c.Request.Context(), db, input.Date, input.Cutoff, input.IncludeCash)
+		result, err := LockWithCutoff(c.Request.Context(), db, input.Date, input.Cutoff, input.IncludeCash, input.ReviewFingerprint)
+		if errors.Is(err, errReviewChanged) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		httpapi.Respond(c, http.StatusOK, result, err)
+	})
+	group.PUT("/closed-day", func(c *gin.Context) {
+		var input closedDayInput
+		if err := httpapi.ReadJSON(c, &input); err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+		result, err := SetClosedDay(c.Request.Context(), db, input.Date, input.Closed)
 		httpapi.Respond(c, http.StatusOK, result, err)
 	})
 	group.POST("/reconcile", func(c *gin.Context) {

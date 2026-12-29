@@ -11,10 +11,9 @@ import (
 	"github.com/kianlabs/gostock/internal/synergy"
 )
 
-// SELF04-FIN01 legacy: migrations 013 and 014 may contain empty parents
-// whose shipping refund was already recorded, but whose status remained keep.
-// Versioned data repair must also work for an already-applied 014 database.
-func TestRemediation06LegacyZeroNetRefundOnlyMigration(t *testing.T) {
+// Pada versi 013 dan 014, pesanan kosong bisa tetap Keep setelah ongkir dikembalikan.
+// Perbaikan juga harus berlaku jika migrasi 014 sudah dijalankan.
+func TestLegacyZeroNetRefundOnlyMigration(t *testing.T) {
 	for _, version := range []int{13, 14} {
 		t.Run(fmt.Sprintf("schema_%03d", version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "legacy.db")
@@ -156,7 +155,7 @@ INSERT INTO order_events(order_id,kind,detail,created_at) VALUES(1,'refund','Exi
 
 // Production baseline has no Sinergi/payment ledger yet. Valid own-stock
 // Keeps must retain items, prepared state, reserved stock and revision.
-func TestRemediation06Production009OwnStockPreserved(t *testing.T) {
+func TestProduction009OwnStockPreserved(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "production-baseline-synthetic.db"))
 	if err != nil {
 		t.Fatal(err)

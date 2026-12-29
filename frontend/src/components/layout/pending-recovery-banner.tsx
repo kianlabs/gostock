@@ -22,7 +22,7 @@ import {
 } from "@/lib/uncertain-storage";
 
 // Banner pemulihan global dengan keputusan terminal atomik dari server
-// (POST /api/operations/reconcile — EXT006-A/B/C/PRIV/UX).
+// (POST /api/operations/reconcile).
 // Tidak pernah membuka kunci berdasarkan timeout atau raw not_found.
 export function PendingRecoveryBanner() {
   const queryClient = useQueryClient();

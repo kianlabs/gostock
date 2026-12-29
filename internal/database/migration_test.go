@@ -588,3 +588,102 @@ func TestMigrationV17ToV18OptionalCustomerPhonePreservesOrdersAndIDs(t *testing.
 		t.Fatal("orders.customer_id fiktif seharusnya ditolak FK constraint")
 	}
 }
+
+// Refund lama tidak boleh ditebak sebagai kompensasi oleh migrasi.
+func TestMigrationV18ToV19DoesNotReclassifyRefunds(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for i := 0; i < 18; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 18;
+		INSERT INTO customers(id,name,phone,address,notes) VALUES (1,'Uji','6281234567890','','');
+		INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,created_at,fulfillment_at,updated_at) VALUES
+			(7,1,'Uji','6281234567890','Mama','btc',0,'completed','unpaid','cash',100000,2000,2000,1000,2000,1500);
+		INSERT INTO order_payments(order_id,kind,amount,account_id,account_label,method,reason,reference,created_at) VALUES
+			(7,'payment',100000,1,'Kas tunai','cash','','',1000),
+			(7,'refund',5000,1,'Kas tunai','cash','kompensasi','R-1',1100);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var compensation, revision int
+	if err := db.QueryRow("SELECT payment_status,compensation_amount,revision FROM orders WHERE id=7").Scan(&status, &compensation, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if status != "unpaid" || compensation != 0 || revision != 1 {
+		t.Fatalf("refund lama berubah: %s %d revisi=%d", status, compensation, revision)
+	}
+}
+
+func TestMigrationV21ToV22KeepFollowsSchedule(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	db.SetMaxOpenConns(1)
+	for i := 0; i < 21; i++ {
+		if _, err := db.Exec(Migrations[i]); err != nil {
+			t.Fatalf("terapkan migrasi %d gagal: %v", i+1, err)
+		}
+	}
+	wib := time.FixedZone("WIB", 7*3600)
+	at := func(day, hour, minute int) int64 { return time.Date(2026, 12, day, hour, minute, 0, 0, wib).Unix() }
+	if _, err := db.Exec("PRAGMA user_version = 21; INSERT INTO customers(id,name,phone) VALUES (1,'Uji','6281234567890')"); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name                       string
+		status                     string
+		schedule, keep, initial    int64
+		pending                    int
+		wantKeepUntil, wantInitial int64
+	}{
+		{"Minggu untuk Senin", "keep", at(28, 23, 59), at(27, 15, 0), at(27, 15, 0), 0, at(28, 15, 0), at(28, 15, 0)},
+		{"sudah disiapkan", "prepared", at(30, 0, 0), at(27, 15, 0), at(27, 15, 0), 0, at(30, 15, 0), at(30, 15, 0)},
+		{"sudah Pending", "keep", at(28, 23, 59), at(28, 15, 0), at(27, 15, 0), 1, at(29, 15, 0), at(28, 15, 0)},
+		{"jadwal hari yang sama", "keep", at(27, 23, 59), at(27, 15, 0), at(27, 15, 0), 0, at(27, 15, 0), at(27, 15, 0)},
+		{"batas tidak dimajukan", "keep", at(27, 23, 59), at(28, 15, 0), at(28, 15, 0), 0, at(28, 15, 0), at(28, 15, 0)},
+		{"tanpa jadwal", "keep", 0, at(27, 15, 0), at(27, 15, 0), 0, at(27, 15, 0), at(27, 15, 0)},
+		{"selesai", "completed", at(28, 23, 59), at(27, 15, 0), at(27, 15, 0), 0, at(27, 15, 0), at(27, 15, 0)},
+		{"batal", "cancelled", at(28, 23, 59), at(27, 15, 0), at(27, 15, 0), 0, at(27, 15, 0), at(27, 15, 0)},
+	}
+	for i, tc := range cases {
+		var extendedAt any
+		if tc.pending > 0 {
+			extendedAt = at(27, 14, 0)
+		}
+		if _, err := db.Exec(`INSERT INTO orders(id,customer_id,customer_name,customer_phone,owner,channel,shipping_fee,status,payment_status,payment_method,subtotal,keep_until,keep_initial_until,keep_extended_at,keep_extension_count,created_at,fulfillment_at,updated_at)
+			VALUES (?,1,'Uji','6281234567890','Mama','btc',0,?,'unpaid','cash',70000,?,?,?,?,?,?,?)`,
+			i+1, tc.status, tc.keep, tc.initial, extendedAt, tc.pending, at(27, 13, 26), tc.schedule, at(27, 13, 26)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		var keep, initial, updated int64
+		var pending, revision int
+		if err := db.QueryRow("SELECT keep_until,keep_initial_until,keep_extension_count,updated_at,revision FROM orders WHERE id=?", i+1).
+			Scan(&keep, &initial, &pending, &updated, &revision); err != nil {
+			t.Fatal(err)
+		}
+		if keep != tc.wantKeepUntil || initial != tc.wantInitial || pending != tc.pending || updated != at(27, 13, 26) || revision != 1 {
+			t.Errorf("%s: batas %d/%d pending %d revisi %d, mau %d/%d", tc.name, keep, initial, pending, revision, tc.wantKeepUntil, tc.wantInitial)
+		}
+	}
+}

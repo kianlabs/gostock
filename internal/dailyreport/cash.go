@@ -32,17 +32,18 @@ type Cash struct {
 	Fingerprint string     `json:"fingerprint"`
 }
 
-var outLabels = map[string]string{
-	"customer_refund": "Refund pelanggan", "salary": "Gaji", "opp_plastic": "Plastik OPP",
-	"tape": "Lakban", "packing": "Packing",
-}
-
 // LoadCash menghitung kas tanggal kalender WIB day.
 func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, error) {
-	from := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, WIB).Unix()
-	to := from + 24*3600
+	return loadCashRange(ctx, q, day, day)
+}
+
+// loadCashRange mencakup tanggal kalender first sampai day. first lebih awal
+// dari day hanya bila ada hari libur yang digabung ke rekap day.
+func loadCashRange(ctx context.Context, q reportlog.DBTX, first, day time.Time) (*Cash, error) {
+	from := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, WIB).Unix()
+	to := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, WIB).Unix() + 24*3600
 	rows, err := q.QueryContext(ctx, `SELECT f.id,f.direction,f.category,f.amount,f.account_id,
-		COALESCE(pa.label,f.account_label),COALESCE(pa.kind,'unknown'),f.note,f.occurred_at
+		COALESCE(pa.label,f.account_label),f.account_label,COALESCE(pa.kind,'unknown'),f.note,f.occurred_at
 		FROM finance_entries f LEFT JOIN payment_accounts pa ON pa.id=f.account_id
 		WHERE f.occurred_at>=? AND f.occurred_at<? AND f.is_historical=0 AND f.category<>'correction'
 		  AND NOT EXISTS (SELECT 1 FROM finance_entries c WHERE c.correction_of=f.id)
@@ -63,12 +64,13 @@ func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, erro
 	var outOrder []string
 	for rows.Next() {
 		var id, accountID int
-		var direction, category, label, kind, note string
+		var direction, category, label, recordedLabel, kind, note string
 		var amount, at int64
-		if err := rows.Scan(&id, &direction, &category, &amount, &accountID, &label, &kind, &note, &at); err != nil {
+		if err := rows.Scan(&id, &direction, &category, &amount, &accountID, &label, &recordedLabel, &kind, &note, &at); err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(hash, "%d|%s|%s|%d|%d|%s|%s|%d\n", id, direction, category, amount, accountID, label, note, at)
+		// Nama akun saat transaksi dicatat: ganti nama akun bukan perubahan kas.
+		fmt.Fprintf(hash, "%d|%s|%s|%d|%d|%s|%s|%d\n", id, direction, category, amount, accountID, recordedLabel, note, at)
 		cash.EntryCount++
 		if direction == "in" {
 			a := ins[accountID]
@@ -81,26 +83,7 @@ func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, erro
 			continue
 		}
 		cash.TotalOut += amount
-		name := outLabels[category]
-		switch category {
-		case "settlement":
-			store := strings.TrimSpace(strings.TrimPrefix(note, "Setoran ke "))
-			if store == "" {
-				name = "Setoran Sinergi"
-			} else {
-				name = "Setoran " + store
-			}
-		case "other_operational":
-			name = strings.TrimSpace(note)
-			if name == "" {
-				name = "Pengeluaran lain"
-			}
-		case "store_refund":
-			name = "Pengembalian dana toko"
-		}
-		if name == "" {
-			name = category
-		}
+		name := cashOutLabel(category, note)
 		l := outs[name]
 		if l == nil {
 			l = &CashLine{Label: name}
@@ -140,6 +123,37 @@ func LoadCash(ctx context.Context, q reportlog.DBTX, day time.Time) (*Cash, erro
 	cash.Difference = cash.TotalIn - cash.TotalOut
 	cash.Fingerprint = hex.EncodeToString(hash.Sum(nil))
 	return cash, nil
+}
+
+// Label juga menjadi kunci pengelompokan pengeluaran dalam rekap.
+func cashOutLabel(category, note string) string {
+	switch category {
+	case "settlement":
+		store := strings.TrimSpace(strings.TrimPrefix(note, "Setoran ke "))
+		if store == "" {
+			return "Setoran Sinergi"
+		}
+		return "Setoran " + store
+	case "other_operational":
+		if name := strings.TrimSpace(note); name != "" {
+			return name
+		}
+		return "Pengeluaran lain"
+	case "store_refund":
+		return "Pengembalian dana toko"
+	case "customer_refund":
+		return "Refund pelanggan"
+	case "salary":
+		return "Gaji"
+	case "opp_plastic":
+		return "Plastik OPP"
+	case "tape":
+		return "Lakban"
+	case "packing":
+		return "Packing"
+	default:
+		return category
+	}
 }
 
 func outRank(label string) int {

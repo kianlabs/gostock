@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Copy,
+  AlertTriangle, CalendarOff, Check, ChevronDown, ChevronLeft, ChevronRight, Copy,
   ExternalLink, Lock, Phone, RefreshCw, Send, ShieldAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DAILY_REPORT_CUTOFF_OPTIONS, dailyReportKey, fetchDailyReport, fetchWhatsAppSettings, lockDailyReport,
-  reconcileDailyReport, saveWhatsAppPhone, whatsappSettingsKey,
-  type DailyReportCash, type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
+  reconcileDailyReport, saveWhatsAppPhone, setDailyReportClosedDay, whatsappSettingsKey,
+  type DailyReportCutoff, type DailyReportDraft, type DailyReportStoreGroup,
 } from "@/api/daily-report";
 import { CatalogState } from "@/components/catalog/catalog-ui";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -18,14 +18,16 @@ import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
 import {
   buildWhatsAppClickToChat, copyReportText, formatPhoneDisplay, formatSignedRupiah,
-  formatThousandsExact, formatWibDateTime, formatWibWindow, normalizeIndonesianMobile,
+  formatThousandsExact, formatWibDate, formatWibDateTime, formatWibWindow, normalizeIndonesianMobile,
   shiftWibDate,
 } from "@/lib/daily-report";
 import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { CashBreakdown } from "./cash-breakdown";
 
-function statusMeta(status: DailyReportDraft["status"]) {
+function statusMeta({ status, closed_day }: DailyReportDraft) {
+  if (closed_day) return { tone: "muted" as const, label: "Libur" };
   if (status === "locked") return { tone: "ready" as const, label: "Terkunci" };
   if (status === "incomplete") return { tone: "keep" as const, label: "Belum Lengkap" };
   return { tone: "muted" as const, label: "Draft" };
@@ -114,76 +116,6 @@ function StoreDisclosureRow({
   );
 }
 
-function CashBreakdown({ cash, title }: { cash: DailyReportCash; title?: string }) {
-  return (
-    <InsetGroup ariaLabel={title ?? "Rincian kas harian"}>
-      {title && (
-        <div className="px-4 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {title}
-        </div>
-      )}
-      <div className="px-4 py-3">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Uang masuk</p>
-        {cash.in.length === 0 ? (
-          <p className="mt-1.5 text-sm text-muted-foreground">Belum ada penerimaan tercatat.</p>
-        ) : (
-          <ul className="mt-1.5 grid gap-1.5">
-            {cash.in.map((line) => (
-              <li key={line.label} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 text-foreground wrap-anywhere">{line.label}</span>
-                <span className="shrink-0 font-medium text-foreground tabular-nums">
-                  {formatSignedRupiah(line.amount)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="mt-2.5 flex items-baseline justify-between border-t border-border/60 pt-2 text-sm font-semibold">
-          <span>Total masuk</span>
-          <span className="text-ready tabular-nums">{formatSignedRupiah(cash.total_in)}</span>
-        </div>
-      </div>
-
-      <div className="px-4 py-3">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Uang keluar</p>
-        {cash.out.length === 0 ? (
-          <p className="mt-1.5 text-sm text-muted-foreground">Belum ada pengeluaran tercatat.</p>
-        ) : (
-          <ul className="mt-1.5 grid gap-1.5">
-            {cash.out.map((line) => (
-              <li key={line.label} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 text-foreground wrap-anywhere">{line.label}</span>
-                <span className="shrink-0 font-medium text-foreground tabular-nums">
-                  {formatSignedRupiah(line.amount)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="mt-2.5 flex items-baseline justify-between border-t border-border/60 pt-2 text-sm font-semibold">
-          <span>Total keluar</span>
-          <span className="text-foreground tabular-nums">{formatSignedRupiah(cash.total_out)}</span>
-        </div>
-      </div>
-
-      <div className="flex items-baseline justify-between gap-3 px-4 py-3.5">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-foreground">Selisih kas tercatat</p>
-          <p className="text-xs text-muted-foreground">Uang masuk − keluar (bukan laba bersih atau saldo bank)</p>
-        </div>
-        <span
-          className={cn(
-            "shrink-0 text-base font-semibold tabular-nums",
-            cash.difference < 0 ? "text-destructive" : cash.difference > 0 ? "text-ready" : "text-foreground",
-          )}
-        >
-          {formatSignedRupiah(cash.difference)}
-        </span>
-      </div>
-    </InsetGroup>
-  );
-}
-
 export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   const queryClient = useQueryClient();
   const wibToday = useWibDay();
@@ -226,12 +158,12 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
   }, [wantPhoneSetup]);
 
   const lockMutation = useMutation({
-    mutationFn: () => lockDailyReport(date, includeCash, cutoff),
+    mutationFn: lockDailyReport,
     onSuccess: (locked) => {
       setActionError(undefined);
       setWaNotice(undefined);
       setCutoff(locked.cutoff);
-      queryClient.setQueryData([...dailyReportKey, date, includeCash ? "1" : "0", locked.cutoff], locked);
+      queryClient.setQueryData([...dailyReportKey, locked.date, locked.include_cash ? "1" : "0", locked.cutoff], locked);
       void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       emitToast({
         title: "Rekap harian dikunci",
@@ -239,8 +171,23 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
       });
     },
     onError: (err) => {
+      void queryClient.invalidateQueries({ queryKey: dailyReportKey });
       setActionError(err instanceof Error ? err : new Error("Rekap gagal dikunci."));
     },
+  });
+
+  const closedDayMutation = useMutation({
+    mutationFn: (input: { date: string; closed: boolean }) => setDailyReportClosedDay(input.date, input.closed),
+    onSuccess: (_draft, input) => {
+      setActionError(undefined);
+      emitToast(input.closed
+        ? { title: "Ditandai toko libur", detail: "Barang dan kas masuk ke rekap hari buka berikutnya." }
+        : { title: "Libur dibatalkan", detail: "Tanggal ini dikunci sendiri seperti biasa." });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err : new Error("Status libur gagal disimpan."));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: dailyReportKey }),
   });
 
   const phoneMutation = useMutation({
@@ -335,7 +282,22 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
       cancelLabel: "Batal",
     });
     if (!ok) return;
-    lockMutation.mutate();
+    lockMutation.mutate(data);
+  }
+
+  async function handleClosedDay(closed: boolean) {
+    if (!data || closedDayMutation.isPending || lockMutation.isPending) return;
+    const target = data.date;
+    const label = formatWibDate(target);
+    const ok = await confirmAction(
+      closed
+        ? `${label} tidak dikunci sendiri. Barang dan kasnya masuk ke rekap hari buka berikutnya. Tanggal di Buku Kas tidak berubah.`
+        : `${label} kembali punya rekap sendiri dan perlu dikunci terpisah.`,
+      closed
+        ? { title: "Tandai toko libur?", confirmLabel: "Ya, toko libur", cancelLabel: "Batal" }
+        : { title: "Batalkan libur?", confirmLabel: "Ya, batalkan libur", cancelLabel: "Kembali" },
+    );
+    if (ok) closedDayMutation.mutate({ date: target, closed });
   }
 
   async function handleCopy() {
@@ -400,7 +362,7 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
     reconcileMutation.mutate({ orderId, note });
   }
 
-  const badge = data ? statusMeta(data.status) : undefined;
+  const badge = data ? statusMeta(data) : undefined;
   const effectiveIncludeCash = isLocked ? data.include_cash : includeCash;
   const effectiveCutoff: DailyReportCutoff = isLocked ? data.cutoff : cutoff;
 
@@ -477,6 +439,30 @@ export function DailyReportScreen({ params }: { params?: URLSearchParams }) {
             </button>
           )}
         </div>
+        {data && !isLocked && data.date === date && (data.closed_day || data.can_change_closed) && (
+          <div className="mt-3 rounded-search bg-secondary/60 p-3">
+            {data.closed_day && (
+              <p role="status" className="mb-2 text-sm text-foreground">
+                <span className="font-semibold">Toko libur.</span> Barang dan kas tanggal ini masuk ke rekap hari buka berikutnya.
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-11 w-full rounded-full bg-card text-sm font-semibold"
+              disabled={!data.can_change_closed || closedDayMutation.isPending || lockMutation.isPending}
+              onClick={() => { void handleClosedDay(!data.closed_day); }}
+            >
+              <CalendarOff aria-hidden="true" className="size-4" />
+              {data.closed_day ? "Batalkan libur" : "Toko libur, gabung ke rekap berikutnya"}
+            </Button>
+          </div>
+        )}
+        {data && (data.merged_dates?.length ?? 0) > 0 && (
+          <p role="status" className="mt-3 px-1 text-sm font-medium text-info">
+            Termasuk hari libur: {data.merged_dates!.map(formatWibDate).join(", ")}
+          </p>
+        )}
       </section>
 
       {reportQuery.isPending && !data ? (

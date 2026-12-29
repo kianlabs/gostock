@@ -159,6 +159,18 @@ test("REV07-SCH02: frontend group keys align with backend across active, complet
   assert.equal(orderGroupKey(order("completed", wib("2026-12-24T23:59:00")), now), "date:2026-12-24");
 });
 
+test("pesanan yang lewat batas Keep pindah dari grup harinya ke grup terlambat", () => {
+  const wib = (value: string) => Date.parse(`${value}+07:00`) / 1000;
+  const cutoff = wib("2026-12-28T15:00:00");
+  const today = (status: Order["status"], keep_until = cutoff) => ({ ...order(status, wib("2026-12-28T23:59:00")), keep_until });
+  assert.equal(orderGroupKey(today("keep"), cutoff - 1), "date:2026-12-28");
+  assert.equal(orderGroupKey(today("keep"), cutoff), "overdue");
+  assert.equal(orderGroupKey(today("prepared"), cutoff), "overdue");
+  // Pending masih berlaku sampai besok; pesanan selesai tidak pernah terlambat.
+  assert.equal(orderGroupKey(today("keep", cutoff + 86_400), cutoff), "date:2026-12-28");
+  assert.equal(orderGroupKey(today("completed"), cutoff), "date:2026-12-28");
+});
+
 test("orderStoreGroups lists own stock, single partner store, and store-specific mixed quantities without double counting", () => {
   assert.deepEqual(orderStoreGroups({ quantity: 2, synergy_quantity: 0 }), [
     { key: "own", label: "Stok sendiri", rank: 0, quantity: 2 },

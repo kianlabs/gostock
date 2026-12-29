@@ -107,7 +107,7 @@ export function OrderInformation({ draft, update, locked, error, day, total }: {
         </Field>
       </div>
       <p className="rounded-[12px] bg-secondary/70 p-3 text-xs text-muted-foreground">
-        Batas Keep otomatis pukul 15.00 WIB. Dicatat mulai 15.00, batasnya besok 15.00. Bisa Pending satu kali sampai 15.00 hari berikutnya.
+        Batas Keep otomatis pukul 15.00 WIB di hari jadwal. Kalau jadwalnya hari ini dan sudah lewat 15.00, batasnya besok 15.00. Bisa Pending satu kali sampai 15.00 hari berikutnya.
       </p>
     </fieldset>
     <Field label="Catatan pesanan (opsional)"><textarea rows={2} maxLength={500} placeholder="Contoh: titip plastik terpisah" className={fieldClass} value={draft.note} onChange={(e) => set("note", e.currentTarget.value)} /></Field>

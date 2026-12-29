@@ -1,12 +1,11 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, SlidersHorizontal } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { dailyReportKey } from "@/api/daily-report";
 import {
-  correctFinanceEntry, createManualFinance, currentWibTime, fetchFinance, financeCategoryLabels,
-  financeKey, resolveManualOccurredAt, todayWibDate, type FinanceCategory, type FinanceEntry,
+  correctFinanceEntry, createManualFinance, fetchFinance, financeCategoryLabels,
+  financeKey, todayWibDate, type FinanceCategory, type FinanceEntry,
 } from "@/api/finance";
-import { orderDate } from "@/api/orders";
 import { fetchPaymentAccounts, paymentAccountsKey } from "@/api/payments";
 import { formatRupiah } from "@/components/catalog/catalog-format";
 import { CatalogState } from "@/components/catalog/catalog-ui";
@@ -14,7 +13,10 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { InsetGroup, SectionLabel, SegmentedControl } from "@/components/layout/inset-ui";
 import { Field, fieldClass, panelClass, ScreenHeader } from "@/components/layout/mvp-ui";
 import { UncertainFeedback } from "@/components/layout/uncertain-feedback";
-import { parseRupiahAmount } from "@/components/orders/payment-entry-data";
+import { useWibDay } from "@/components/orders/use-wib-day";
+import { FinanceDayList } from "./finance-day-list";
+import { financePeriodLabel, isCurrentPeriod, shiftFinancePeriod, signedRupiah, type FinancePeriod } from "./finance-days";
+import { ManualCashSheet, type ManualCashKind, type ManualCashPayload } from "./manual-cash-sheet";
 import { Button } from "@/components/ui/button";
 import { getSectionReturnHash } from "@/lib/navigation";
 import { emitToast } from "@/lib/toast";
@@ -22,20 +24,9 @@ import { useDraftGuard } from "@/lib/use-draft-guard";
 import { UNCERTAIN_MESSAGE, useUncertainMutation } from "@/lib/use-uncertain-mutation";
 import { cn } from "@/lib/utils";
 
-const manualIncomeCategories: { id: string; label: string }[] = [
-  { id: "mama_order_payment", label: "Pembayaran pesanan Mamah" },
-];
-
-const manualExpenseCategories: { id: string; label: string }[] = [
-  { id: "salary", label: "Ambil gaji" },
-  { id: "opp_plastic", label: "Plastik OPP" },
-  { id: "tape", label: "Lakban" },
-  { id: "packing", label: "Perlengkapan packing" },
-  { id: "other_operational", label: "Operasional lainnya" },
-];
-
 export function FinanceScreen() {
-  const [period, setPeriod] = useState("month");
+  const [period, setPeriod] = useState<FinancePeriod>("month");
+  const today = useWibDay();
   const [date, setDate] = useState(() => todayWibDate());
   const [accountId, setAccountId] = useState(0);
   const [direction, setDirection] = useState("");
@@ -60,56 +51,34 @@ export function FinanceScreen() {
       return fetchFinance(query, signal);
     },
     initialPageParam: "",
-    getNextPageParam: (last) => last.next_cursor || undefined,
+    getNextPageParam: (last, pages) => last.revision === pages[0].revision ? last.next_cursor || undefined : undefined,
   });
   const accounts = useQuery({
     queryKey: paymentAccountsKey,
     queryFn: ({ signal }) => fetchPaymentAccounts(false, signal),
   });
 
-  const [manualOpen, setManualOpen] = useState<"in" | "out" | null>(null);
-  const [manualCategory, setManualCategory] = useState("mama_order_payment");
-  const [manualAmount, setManualAmount] = useState("");
-  const [manualAccount, setManualAccount] = useState(1);
-  const [useCurrentTime, setUseCurrentTime] = useState(true);
-  const [manualDate, setManualDate] = useState(() => todayWibDate());
-  const [manualTime, setManualTime] = useState(() => currentWibTime());
-  const [manualNote, setManualNote] = useState("");
-
-  function openManual(kind: "in" | "out") {
-    setManualOpen(kind);
-    setManualCategory(kind === "in" ? "mama_order_payment" : "salary");
-    setUseCurrentTime(true);
-    setManualDate(todayWibDate());
-    setManualTime(currentWibTime());
-  }
-
+  const [manualOpen, setManualOpen] = useState<ManualCashKind | null>(null);
   const addManual = useUncertainMutation({
-    mutationFn: ({ payload, key }: {
-      payload: { category: string; amount: number; account_id: number; occurred_at: number; note: string };
-      key: string;
-    }) => createManualFinance(payload, key),
+    mutationFn: ({ payload, key }: { payload: ManualCashPayload; key: string }) => createManualFinance(payload, key),
     persist: ({ payload }) => ({
       scope: "finance:manual",
       kindLabel: payload.category === "mama_order_payment" ? "Catatan uang masuk kas" : "Catatan pengeluaran kas",
     }),
     invalidate: [financeKey, dailyReportKey],
     onSuccess: (_data, payload) => {
-      setManualAmount("");
-      setManualNote("");
-      setUseCurrentTime(true);
       setManualOpen(null);
       emitToast({
         title: payload.category === "mama_order_payment" ? "Uang masuk tercatat" : "Pengeluaran manual tercatat",
       });
     },
-    onRecoveredCommit: () => {
-      setManualAmount("");
-      setManualNote("");
-      setUseCurrentTime(true);
-      setManualOpen(null);
-    },
+    onRecoveredCommit: () => setManualOpen(null),
   });
+
+  function openManual(kind: ManualCashKind) {
+    addManual.reset();
+    setManualOpen(kind);
+  }
 
   const [correcting, setCorrecting] = useState<FinanceEntry>();
   const [correctionReason, setCorrectionReason] = useState("");
@@ -134,43 +103,34 @@ export function FinanceScreen() {
 
   const locked = addManual.locked || correct.locked;
   useDraftGuard(
-    locked || manualAmount.trim() !== "" || manualNote.trim() !== "" || correctionReason.trim() !== "",
+    locked || correctionReason.trim() !== "",
     locked ? UNCERTAIN_MESSAGE : undefined,
   );
 
-  const data = summary.data?.pages[0];
-  const entries = useMemo(() => summary.data?.pages.flatMap((page) => page.entries) ?? [], [summary.data]);
+  // Koreksi perangkat lain bisa mengubah baris halaman pertama saat halaman berikut dimuat.
+  const pages = summary.data?.pages;
+  const changed = pages && pages[0].revision !== pages.at(-1)?.revision;
+  // Setiap respons memuat ringkasan lengkap. Hanya riwayat yang perlu digabung.
+  const data = pages?.at(-1);
+  const { fetchNextPage, refetch } = summary;
+  useEffect(() => {
+    // Coba otomatis sekali. Bila revisi terus berganti, beri pilihan muat ulang.
+    if (changed) void refetch({ cancelRefetch: false });
+  }, [changed, refetch]);
+  const loadMore = useCallback(() => { void fetchNextPage({ cancelRefetch: false }); }, [fetchNextPage]);
+  const entries = useMemo(() => changed ? [] : pages?.flatMap((page) => page.entries) ?? [], [changed, pages]);
+  const alreadyCorrected = correcting && entries.some((entry) => entry.id === correcting.id && entry.is_corrected);
   const methodLabel = (method: string) =>
     method === "cash" ? "Tunai" : method === "transfer" ? "Transfer" : "Tidak diketahui";
 
-  const activeFilterCount = (accountId ? 1 : 0) + (direction ? 1 : 0) + (category ? 1 : 0)
-    + (period !== "all" && date !== todayWibDate() ? 1 : 0);
-  const activeManualCategories = manualOpen === "in" ? manualIncomeCategories : manualExpenseCategories;
-  const parsedAmount = parseRupiahAmount(manualAmount);
-  const canSubmitManual = parsedAmount !== undefined
-    && manualAccount > 0
-    && (useCurrentTime || resolveManualOccurredAt(manualDate, manualTime, false) !== undefined)
-    && !locked;
-
-  function submitManual() {
-    if (!canSubmitManual || parsedAmount === undefined) return;
-    const occurredAt = resolveManualOccurredAt(manualDate, manualTime, useCurrentTime, new Date());
-    if (occurredAt === undefined) return;
-    addManual.send({
-      category: manualCategory,
-      amount: parsedAmount,
-      account_id: manualAccount,
-      occurred_at: occurredAt,
-      note: manualNote.trim(),
-    });
-  }
-
+  const activeFilterCount = (accountId ? 1 : 0) + (direction ? 1 : 0) + (category ? 1 : 0);
+  const atCurrentPeriod = period === "all" || isCurrentPeriod(period, date, today);
   return <AppLayout navigation={{ activeTab: "menu" }}>
     <ScreenHeader title="Buku Kas" back={getSectionReturnHash("kas", "#/beranda")} />
     <div className="grid gap-4">
       <SegmentedControl
         label="Periode buku kas"
-        value={period as "day" | "week" | "month" | "all"}
+        value={period}
         disabled={locked}
         options={[
           { id: "day", label: "Hari" },
@@ -180,45 +140,44 @@ export function FinanceScreen() {
         ]}
         onChange={(next) => setPeriod(next)}
       />
+      {period !== "all" && <PeriodNav period={period} date={date} today={today} disabled={locked} onChange={setDate} />}
 
-      <UncertainFeedback error={addManual.error} busy={addManual.busy}
-        retryOnly={addManual.retryOnly} onRetry={addManual.retry} />
+      {!manualOpen && <UncertainFeedback error={addManual.error} busy={addManual.busy}
+        retryOnly={addManual.retryOnly} onRetry={addManual.retry} />}
       <UncertainFeedback error={correct.error} busy={correct.busy}
         retryOnly={correct.retryOnly} onRetry={correct.retry} />
 
       {summary.isPending ? <CatalogState status={{ kind: "loading" }} />
-        : summary.isError && !data ? <CatalogState status={{ kind: "error", message: "Buku kas gagal dimuat.", onRetry: () => { void summary.refetch(); } }} />
-        : data && <>
+        : !data ? <CatalogState status={{ kind: "error",
+          message: "Buku kas gagal dimuat.",
+          onRetry: () => { void refetch(); },
+        }} />
+        : <>
           {/* Ringkasan kas utama di atas */}
           <InsetGroup ariaLabel="Ringkasan buku kas">
-            <div className="px-4 py-3.5 tabular-nums">
-              <p className="text-xs font-medium text-muted-foreground">Selisih kas tercatat</p>
-              <p className="mt-1 text-[28px] leading-[1.12] font-semibold tracking-[-0.03em] text-foreground">
-                {formatRupiah(data.difference)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Arus kas tercatat · bukan laba atau saldo rekening
-              </p>
+            <div className="tabular-nums">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-3">
+                <p className="text-xs font-medium text-muted-foreground">Selisih kas</p>
+                <p className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-foreground">
+                  {data.difference < 0 ? signedRupiah(data.difference) : formatRupiah(data.difference)}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={showBreakdown}
+                onClick={() => setShowBreakdown((v) => !v)}
+                className="app-control flex min-h-11 w-full items-center justify-between gap-2 px-4 py-1.5 text-left text-xs font-medium focus-visible:-outline-offset-2"
+              >
+                <span className="flex flex-wrap gap-x-2">
+                  <span className="text-ready">Masuk {formatRupiah(data.total_in)}</span>
+                  <span className="text-destructive">Keluar {formatRupiah(data.total_out)}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                  Rincian
+                  <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform motion-reduce:transition-none", showBreakdown ? "" : "-rotate-90")} />
+                </span>
+              </button>
             </div>
-            <dl className="grid grid-cols-2 divide-x divide-border/70 tabular-nums">
-              <div className="px-4 py-3">
-                <dt className="text-xs text-muted-foreground">Uang masuk</dt>
-                <dd className="mt-0.5 text-[17px] leading-tight font-semibold text-ready wrap-anywhere">+{formatRupiah(data.total_in)}</dd>
-              </div>
-              <div className="px-4 py-3">
-                <dt className="text-xs text-muted-foreground">Uang keluar</dt>
-                <dd className="mt-0.5 text-[17px] leading-tight font-semibold text-destructive wrap-anywhere">-{formatRupiah(data.total_out)}</dd>
-              </div>
-            </dl>
-            <button
-              type="button"
-              aria-expanded={showBreakdown}
-              onClick={() => setShowBreakdown((v) => !v)}
-              className="app-control flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-muted-foreground"
-            >
-              <span>Rincian rekening &amp; ketentuan ({data.by_account.length} rekening)</span>
-              <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 transition-transform", showBreakdown ? "" : "-rotate-90")} />
-            </button>
             <div className="app-collapse" data-open={showBreakdown ? "true" : "false"} aria-hidden={!showBreakdown} inert={!showBreakdown}>
               <div className="grid gap-1.5 border-t border-border/60 px-4 py-3 text-[13px] tabular-nums">
                 {Object.entries(data.by_method).map(([method, totals]) => (
@@ -234,7 +193,7 @@ export function FinanceScreen() {
                   </p>
                 ))}
                 <p className="pt-1.5 text-xs leading-relaxed text-muted-foreground">
-                  Kredit toko tidak masuk kas; catatan manual yang dikoreksi tetap tampil di riwayat tanpa dihitung sebagai arus kas. Filter periode tidak memasukkan histori lama berwaktu estimasi (pilih Semua untuk total keseluruhan).
+                  Arus kas tercatat, bukan laba atau saldo rekening. Total harian memakai pukul 00.00–24.00 WIB, jadi bisa berbeda dari Rekap Harian yang memakai cutoff. Kredit toko tidak masuk kas; catatan manual yang dikoreksi tetap tampil di riwayat tanpa dihitung sebagai arus kas. Filter periode tidak memasukkan histori lama berwaktu estimasi (pilih Semua untuk total keseluruhan).
                 </p>
               </div>
             </div>
@@ -244,124 +203,44 @@ export function FinanceScreen() {
           <div className="grid grid-cols-2 gap-2">
             <Button
               type="button"
-              variant={manualOpen === "in" ? "default" : "secondary"}
+              aria-label="Catat Uang Masuk"
+              variant="secondary"
               disabled={locked}
-              className="h-12 gap-1.5 rounded-motif border border-border/80 text-sm font-semibold dark:border-border/50"
-              onClick={() => (manualOpen === "in" ? setManualOpen(null) : openManual("in"))}
+              className="h-11 gap-1.5 rounded-motif border border-border/80 text-sm font-semibold dark:border-border/50"
+              aria-haspopup="dialog"
+              onClick={() => openManual("in")}
             >
-              <ArrowDownLeft aria-hidden="true" className="size-4" />
-              Catat Uang Masuk
+              <Plus aria-hidden="true" className="size-4" />
+              Masuk
             </Button>
             <Button
               type="button"
-              variant={manualOpen === "out" ? "default" : "secondary"}
+              aria-label="Catat Uang Keluar"
+              variant="secondary"
               disabled={locked}
-              className="h-12 gap-1.5 rounded-motif border border-border/80 text-sm font-semibold dark:border-border/50"
-              onClick={() => (manualOpen === "out" ? setManualOpen(null) : openManual("out"))}
+              className="h-11 gap-1.5 rounded-motif border border-border/80 text-sm font-semibold dark:border-border/50"
+              aria-haspopup="dialog"
+              onClick={() => openManual("out")}
             >
-              <ArrowUpRight aria-hidden="true" className="size-4" />
-              Catat Uang Keluar
+              <Minus aria-hidden="true" className="size-4" />
+              Keluar
             </Button>
           </div>
 
-          {manualOpen && (
-            <section aria-label="Form catat kas manual" className={`grid gap-3 ${panelClass}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[15px] font-semibold text-foreground">
-                  {manualOpen === "in" ? "Catat Uang Masuk" : "Catat Uang Keluar"}
-                </h2>
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => setManualOpen(null)}
-                  className="app-control min-h-9 px-2 text-xs font-medium text-muted-foreground"
-                >
-                  Tutup
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Kategori">
-                  <select className={fieldClass} disabled={locked} value={manualCategory}
-                    onChange={(event) => setManualCategory(event.currentTarget.value)}>
-                    {activeManualCategories.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="Nominal (Rp)">
-                  <input className={fieldClass} disabled={locked} inputMode="numeric" value={manualAmount}
-                    onFocus={(event) => event.currentTarget.select()}
-                    onChange={(event) => setManualAmount(event.currentTarget.value)} />
-                </Field>
-                <Field label={manualOpen === "in" ? "Rekening / tunai" : "Sumber dana"}>
-                  <select className={fieldClass} disabled={locked} value={manualAccount}
-                    onChange={(event) => setManualAccount(Number(event.currentTarget.value))}>
-                    {(accounts.data?.accounts ?? []).filter((account) => account.active).map((account) => (
-                      <option key={account.id} value={account.id}>{account.label}</option>
-                    ))}
-                  </select>
-                </Field>
-                <div className="grid content-end">
-                  <button
-                    type="button"
-                    disabled={locked}
-                    onClick={() => {
-                      if (useCurrentTime) {
-                        setManualDate(todayWibDate());
-                        setManualTime(currentWibTime());
-                        setUseCurrentTime(false);
-                      } else {
-                        setUseCurrentTime(true);
-                      }
-                    }}
-                    className="app-control flex min-h-11 items-center justify-between rounded-search border border-border/80 bg-secondary/50 px-3 text-left text-xs font-medium text-foreground dark:border-border/50"
-                  >
-                    <span className="truncate">{useCurrentTime ? "Waktu: Sekarang (WIB)" : "Pakai waktu sekarang"}</span>
-                    <span className="shrink-0 font-semibold text-info">{useCurrentTime ? "Ubah" : "Reset"}</span>
-                  </button>
-                </div>
-              </div>
-              {!useCurrentTime && (
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="Tanggal (WIB)">
-                    <input type="date" className={fieldClass} disabled={locked} value={manualDate}
-                      onChange={(event) => setManualDate(event.currentTarget.value)} />
-                  </Field>
-                  <Field label="Jam (WIB)">
-                    <input type="time" className={fieldClass} disabled={locked} value={manualTime}
-                      onChange={(event) => setManualTime(event.currentTarget.value)} />
-                  </Field>
-                </div>
-              )}
-              <Field label="Catatan">
-                <input className={fieldClass} disabled={locked} maxLength={300} value={manualNote}
-                  placeholder={manualOpen === "in" ? "Contoh: Pembayaran WA Mamah" : "Opsional"}
-                  onChange={(event) => setManualNote(event.currentTarget.value)} />
-              </Field>
-              {manualOpen === "in" && (
-                <p className="text-xs text-muted-foreground">
-                  Masuk ke total kas &amp; Rekap Harian sesuai tanggal WIB tanpa mengubah stok, pesanan, atau settlement.
-                </p>
-              )}
-              <Button type="button" className="h-11 rounded-full px-4 font-semibold"
-                disabled={!canSubmitManual}
-                onClick={submitManual}>
-                {manualOpen === "in" ? "Simpan uang masuk" : "Simpan pengeluaran"}
-              </Button>
-            </section>
-          )}
-
-          {correcting && <div className={`grid gap-2.5 ${panelClass}`}>
+          {correcting && <div key={correcting.id} className={`grid gap-2.5 ${panelClass}`}>
             <h2 className="text-[15px] font-semibold">Koreksi catatan manual</h2>
             <p className="text-xs text-muted-foreground">
               {financeCategoryLabels[correcting.category]} · {formatRupiah(correcting.amount)}.
               Koreksi membuat baris pembalik; catatan lama tidak dihapus.
             </p>
+            {alreadyCorrected && <p role="alert" className="text-sm text-destructive">Catatan ini sudah dikoreksi.</p>}
             <Field label="Alasan koreksi">
-              <input className={fieldClass} disabled={locked} maxLength={300} value={correctionReason}
+              <input className={fieldClass} disabled={locked} maxLength={300} value={correctionReason} autoFocus
                 onChange={(event) => setCorrectionReason(event.currentTarget.value)} />
             </Field>
             <div className="flex gap-2">
               <Button type="button" className="h-11 rounded-full px-4"
-                disabled={!correctionReason.trim() || locked}
+                disabled={!correctionReason.trim() || locked || changed || alreadyCorrected}
                 onClick={() => correct.send({ id: correcting.id, reason: correctionReason.trim() })}>
                 Simpan koreksi
               </Button>
@@ -374,23 +253,20 @@ export function FinanceScreen() {
           <section className="grid gap-2">
             <SectionLabel
               action={
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-normal text-muted-foreground tabular-nums">{entries.length}/{data.total_entries}</span>
-                  <button
-                    type="button"
-                    aria-expanded={showFilters}
-                    onClick={() => setShowFilters((v) => !v)}
-                    className={cn(
-                      "app-control inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium",
-                      activeFilterCount > 0
-                        ? "border-primary/40 bg-primary/10 text-foreground"
-                        : "border-border/80 bg-card text-muted-foreground dark:border-border/50",
-                    )}
-                  >
-                    <SlidersHorizontal aria-hidden="true" className="size-3.5" />
-                    Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  aria-expanded={showFilters}
+                  onClick={() => setShowFilters((v) => !v)}
+                  className={cn(
+                    "app-control inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-xs font-medium",
+                    activeFilterCount > 0
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border/80 bg-card text-muted-foreground dark:border-border/50",
+                  )}
+                >
+                  <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+                  Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+                </button>
               }
             >
               Riwayat kas
@@ -401,7 +277,7 @@ export function FinanceScreen() {
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Tanggal acuan (WIB)">
                     <input type="date" className={fieldClass} value={date} disabled={locked || period === "all"}
-                      onChange={(event) => setDate(event.currentTarget.value)} />
+                      onChange={(event) => setDate(event.currentTarget.value || todayWibDate())} />
                   </Field>
                   <Field label="Kas / rekening">
                     <select className={fieldClass} disabled={locked} value={accountId}
@@ -428,7 +304,7 @@ export function FinanceScreen() {
                     </select>
                   </Field>
                 </div>
-                {activeFilterCount > 0 && (
+                {(activeFilterCount > 0 || !atCurrentPeriod) && (
                   <button
                     type="button"
                     disabled={locked}
@@ -446,41 +322,52 @@ export function FinanceScreen() {
               </div>
             )}
 
-            {entries.length === 0
-              ? <InsetGroup><p className="px-4 py-3.5 text-sm text-muted-foreground">Tidak ada catatan pada filter ini.</p></InsetGroup>
-              : <InsetGroup as="ul" ariaLabel="Riwayat kas">
-                {entries.map((entry) => <li key={entry.id} className="grid gap-1 px-4 py-3.5 text-sm">
-                  <p className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-[15px] font-semibold text-foreground">{financeCategoryLabels[entry.category]}</span>
-                    <span className={`text-[15.5px] font-semibold tabular-nums ${entry.direction === "in" ? "text-ready" : "text-destructive"}`}>
-                      {entry.direction === "in" ? "+" : "-"}{formatRupiah(entry.amount)}
-                    </span>
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {entry.account_label} · {methodLabel(entry.method)}
-                    {" · "}{orderDate.format(entry.occurred_at * 1000)} WIB
-                    {entry.is_historical ? " · Waktu estimasi (histori lama)" : ""}
-                    {entry.correction_of ? ` · Koreksi catatan #${entry.correction_of}` : ""}
-                  </p>
-                  {entry.note && <p className="text-xs text-muted-foreground wrap-anywhere">{entry.note}</p>}
-                  {entry.source_kind === "manual" && (
-                    <Button type="button" variant="secondary" className="mt-1 h-11 justify-self-start rounded-full px-3.5 text-xs"
-                      disabled={locked} onClick={() => setCorrecting(entry)}>Koreksi catatan ini</Button>
-                  )}
-                </li>)}
-              </InsetGroup>}
-            {summary.hasNextPage && (
-              <Button type="button" variant="secondary" className="mt-1 h-11 rounded-full px-4"
-                disabled={summary.isFetchingNextPage || locked}
-                onClick={() => { void summary.fetchNextPage(); }}>
-                {summary.isFetchingNextPage ? "Memuat…" : `Muat lagi (sisa ${data.total_entries - entries.length})`}
-              </Button>
-            )}
-            {summary.isFetchNextPageError && (
-              <p role="alert" className="text-sm text-destructive">Halaman berikut gagal dimuat. Tekan Muat lagi untuk mencoba lagi.</p>
-            )}
+            {changed && (summary.isFetching
+              ? <p role="status" className="text-sm text-muted-foreground">Memperbarui riwayat kas…</p>
+              : <div role="alert" className="flex items-center justify-between gap-3 rounded-search bg-secondary px-3 py-2 text-sm">
+                <span>Catatan kas berubah. Muat ulang untuk melihat riwayat terbaru.</span>
+                <Button type="button" variant="outline" className="h-11 shrink-0 rounded-full px-4"
+                  onClick={() => { void refetch(); }}>Coba lagi</Button>
+              </div>)}
+            {!changed && <FinanceDayList
+              days={data.days}
+              entries={entries}
+              locked={locked}
+              hasMore={summary.hasNextPage}
+              loadingMore={summary.isFetching}
+              loadFailed={summary.isFetchNextPageError}
+              onLoadMore={loadMore}
+              onCorrect={setCorrecting}
+            />}
           </section>
         </>}
     </div>
+    {manualOpen && <ManualCashSheet kind={manualOpen} mutation={addManual} onClose={() => setManualOpen(null)} />}
   </AppLayout>;
+}
+
+const periodNames = { day: "Hari", week: "Minggu", month: "Bulan" } as const;
+
+function PeriodNav({ period, date, today, disabled, onChange }: {
+  period: Exclude<FinancePeriod, "all">;
+  date: string;
+  today: string;
+  disabled: boolean;
+  onChange: (date: string) => void;
+}) {
+  const arrowClass = "size-11 shrink-0 rounded-full border border-border/80 bg-card dark:border-border/50";
+  return <div role="group" aria-label="Pindah periode" className="-my-1 flex items-center justify-between gap-2">
+    <Button type="button" variant="secondary" size="icon" className={arrowClass} disabled={disabled}
+      aria-label={`${periodNames[period]} sebelumnya`}
+      onClick={() => onChange(shiftFinancePeriod(period, date, -1, today))}>
+      <ChevronLeft aria-hidden="true" className="size-4.5" />
+    </Button>
+    <p aria-live="polite" className="text-center text-[15px] font-semibold tabular-nums">{financePeriodLabel(period, date, today)}</p>
+    <Button type="button" variant="secondary" size="icon" className={arrowClass}
+      disabled={disabled || isCurrentPeriod(period, date, today)}
+      aria-label={`${periodNames[period]} berikutnya`}
+      onClick={() => onChange(shiftFinancePeriod(period, date, 1, today))}>
+      <ChevronRight aria-hidden="true" className="size-4.5" />
+    </Button>
+  </div>;
 }

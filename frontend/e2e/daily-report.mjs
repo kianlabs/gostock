@@ -12,7 +12,7 @@ const serverErrors = [];
 let page;
 
 try {
-  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("console", (msg) => {
@@ -49,6 +49,29 @@ try {
   await dateInput.fill(reportDate);
   await page.getByText("RABU, 23 DESEMBER 2026", { exact: true }).waitFor();
 
+  // Cocokkan kedua arah kas dengan fixture TestDailyReportBrowser, termasuk urutan.
+  const cash = page.getByLabel("Rincian kas harian", { exact: true });
+  await cash.waitFor();
+  assert.deepEqual(await cash.locator("li").evaluateAll((rows) =>
+    rows.map((row) => Array.from(row.children, (cell) => cell.textContent))
+  ), [
+    ["Tunai", "Rp500.000"],
+    ["BRI", "Rp1.200.000"],
+    ["Mandiri", "Rp350.000"],
+    ["Setoran Dinan", "Rp795.000"],
+    ["Setoran Javaz", "Rp620.000"],
+    ["Gaji", "Rp100.000"],
+    ["Plastik OPP", "Rp25.000"],
+  ]);
+  for (const [label, amount] of [
+    ["Total masuk", "Rp2.050.000"],
+    ["Total keluar", "Rp1.540.000"],
+    ["Selisih kas tercatat", "Rp510.000"],
+  ]) {
+    const row = cash.locator(":scope > div").filter({ hasText: label });
+    assert.ok((await row.textContent()).includes(amount), label);
+  }
+
   // Pastikan floating bottom nav ada di mobile
   const nav = page.locator("nav.app-bottom-nav");
   assert.ok(await nav.isVisible(), "Floating bottom navigation harus tetap tampil");
@@ -77,6 +100,7 @@ try {
   }
 
   // Verifikasi disclosure toko default collapsed, lalu buka DINAN
+  await page.getByRole("button", { name: /Detail Toko Sinergi/ }).click();
   const dinanBtn = page.locator("button[aria-expanded]").filter({ hasText: /Dinan/i }).first();
   await dinanBtn.waitFor();
   assert.equal(await dinanBtn.getAttribute("aria-expanded"), "false", "Disclosure toko harus default collapsed");
@@ -92,6 +116,7 @@ try {
   }
 
   // Uji toggle Sertakan Rekap Kas
+  await page.getByRole("button", { name: /Pratinjau Pesan WhatsApp/ }).click();
   const preview = page.locator("pre");
   const withCashText = await preview.textContent();
   assert.ok(withCashText?.includes("*REKAP KAS HARIAN*"));
@@ -102,6 +127,7 @@ try {
   await page.waitForFunction(() => document.querySelector("pre")?.textContent?.includes("REKAP KAS HARIAN"));
 
   // Uji pengaturan nomor WhatsApp Mamah: tolak nomor tidak valid, lalu simpan valid
+  await page.getByRole("button", { name: /Pengaturan Nomor WA Mamah/ }).click();
   const phoneInput = page.locator("#wa-mamah-phone");
   await phoneInput.waitFor();
   await phoneInput.fill("02112345");

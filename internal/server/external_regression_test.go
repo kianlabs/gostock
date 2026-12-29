@@ -121,7 +121,7 @@ func TestExternalPickedUpCancel(t *testing.T) {
 	if got2.FulfillmentStatus != "cancelled" || got2.PhysicalStatus != "picked_up_for_return" {
 		t.Fatalf("batal pesanan picked_up = %+v", got2)
 	}
-	// D01: pesanan batal tersembunyi dari default list, tapi kewajiban retur
+	// Daftar awal menyembunyikan pesanan batal, tetapi kewajiban retur
 	// Sinergi tetap terlihat di daftar aktif dan hitungan ActiveItems toko.
 	defaultOrders := decodeInventoryResponse[orders.OrderPage](t, f.json(http.MethodGet, "/api/orders", "", ""))
 	for _, o := range defaultOrders.Orders {

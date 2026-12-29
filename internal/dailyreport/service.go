@@ -2,6 +2,7 @@ package dailyreport
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,23 @@ func get(ctx context.Context, q reportlog.DBTX, date, cutoff string, includeCash
 	if ok {
 		return locked, nil
 	}
-	return ComputeWithCutoff(ctx, q, date, cutoff, includeCash, now)
+	d, err := ComputeWithCutoff(ctx, q, date, cutoff, includeCash, now)
+	if err != nil {
+		return Draft{}, err
+	}
+	d.ReviewFingerprint, err = reviewFingerprint(d)
+	return d, err
+}
+
+// Waktu permintaan boleh berubah selama isi yang ditinjau tetap sama.
+func reviewFingerprint(d Draft) (string, error) {
+	d.ServerNow = 0
+	d.ReviewFingerprint = ""
+	body, err := json.Marshal(d)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(body)), nil
 }
 
 func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool, error) {
@@ -64,10 +81,15 @@ func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool
 	}
 	d.WindowStart, d.WindowEnd, d.Cutoff = wStart, wEnd, CutoffFromUnix(wEnd)
 	d.Status, d.MessageText, d.IncludeCash, d.CanLock, d.LockBlocked = StatusLocked, text, include == 1, false, ""
+	d.CanChangeClosed = false
 	d.ServerNow = reportlog.Now().Unix()
 	info := &LockedInfo{FinalizedAt: finalized, IncludeCash: include == 1}
 	day, _ := parseDate(date)
-	live, err := LoadCash(ctx, q, day)
+	first, err := d.firstDay()
+	if err != nil {
+		return Draft{}, false, err
+	}
+	live, err := loadCashRange(ctx, q, first, day)
 	if err != nil {
 		return Draft{}, false, err
 	}
@@ -79,14 +101,16 @@ func loadLocked(ctx context.Context, q reportlog.DBTX, date string) (Draft, bool
 }
 
 // Lock membuat snapshot immutable dengan cutoff default 16.00 WIB.
-func Lock(ctx context.Context, db *sql.DB, date string, includeCash bool) (Draft, error) {
-	return LockWithCutoff(ctx, db, date, DefaultCutoff, includeCash)
+func Lock(ctx context.Context, db *sql.DB, date string, includeCash bool, reviewed string) (Draft, error) {
+	return LockWithCutoff(ctx, db, date, DefaultCutoff, includeCash, reviewed)
 }
+
+var errReviewChanged = errors.New("Isi rekap berubah atau belum ditinjau. Periksa kembali rekap terbaru sebelum mengunci.")
 
 // LockWithCutoff membuat snapshot immutable pada cutoff terpilih. Idempotent:
 // tanggal yang sudah terkunci (mis. dari perangkat lain) mengembalikan snapshot
 // canonical yang sama tanpa duplikasi.
-func LockWithCutoff(ctx context.Context, db *sql.DB, date, cutoff string, includeCash bool) (Draft, error) {
+func LockWithCutoff(ctx context.Context, db *sql.DB, date, cutoff string, includeCash bool, reviewed string) (Draft, error) {
 	if _, _, _, err := WindowForCutoff(date, cutoff); err != nil {
 		return Draft{}, err
 	}
@@ -106,6 +130,13 @@ func LockWithCutoff(ctx context.Context, db *sql.DB, date, cutoff string, includ
 		}
 		if !d.CanLock {
 			return fmt.Errorf("%w: %s", database.ErrConflict, d.LockBlocked)
+		}
+		current, err := reviewFingerprint(d)
+		if err != nil {
+			return err
+		}
+		if reviewed != current {
+			return errReviewChanged
 		}
 		payload, err := json.Marshal(d)
 		if err != nil {

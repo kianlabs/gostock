@@ -91,7 +91,13 @@ func writeStoreTotal(b *strings.Builder, g StoreGroup) {
 // memakai string yang sama persis dari fungsi ini.
 func BuildMessage(d Draft) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "*%s*\n\n", d.Heading)
+	fmt.Fprintf(&b, "*%s*\n", d.Heading)
+	for _, date := range d.MergedDates {
+		if day, err := parseDate(date); err == nil {
+			fmt.Fprintf(&b, "Termasuk hari libur %s\n", Heading(day))
+		}
+	}
+	b.WriteString("\n")
 	b.WriteString("*STOK SENDIRI*\n")
 	fmt.Fprintf(&b, "%d pcs\n", d.OwnNewPcs)
 	if len(d.Stores) == 0 && d.OwnNewPcs == 0 && len(d.Corrections) == 0 && d.OwnCorrPcs == 0 {
@@ -125,26 +131,26 @@ func BuildMessage(d Draft) string {
 	if d.Totals.Incomplete > 0 {
 		fmt.Fprintf(&b, " (belum lengkap: %d baris)", d.Totals.Incomplete)
 	}
-	b.WriteString("\n" + separator + "\n")
+	b.WriteString("\n\n" + separator + "\n")
 	if d.IncludeCash && d.Cash != nil {
 		writeCash(&b, d.Cash)
-		b.WriteString(separator + "\n")
+		b.WriteString("\n" + separator + "\n")
 	}
 	b.WriteString("Rekap oleh gostock.")
 	return b.String()
 }
 
 func writeCash(b *strings.Builder, c *Cash) {
-	b.WriteString("*REKAP KAS HARIAN*\n*UANG MASUK*\n")
+	b.WriteString("*REKAP KAS HARIAN*\n\n*UANG MASUK*\n")
 	for _, l := range c.In {
 		fmt.Fprintf(b, "%s: %s\n", l.Label, FormatRupiah(l.Amount))
 	}
 	fmt.Fprintf(b, "*Total: %s*\n", FormatRupiah(c.TotalIn))
-	b.WriteString("*UANG KELUAR*\n")
+	b.WriteString("\n*UANG KELUAR*\n")
 	for _, l := range c.Out {
 		fmt.Fprintf(b, "%s: %s\n", l.Label, FormatRupiah(l.Amount))
 	}
 	fmt.Fprintf(b, "*Total: %s*\n", FormatRupiah(c.TotalOut))
-	b.WriteString("*SELISIH KAS*\n")
+	b.WriteString("\n*SELISIH KAS*\n")
 	fmt.Fprintf(b, "%s\n", FormatRupiah(c.Difference))
 }

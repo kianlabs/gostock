@@ -79,8 +79,11 @@ type Order struct {
 	AmountPaid        int64  `json:"amount_paid"`
 	AmountRefunded    int64  `json:"amount_refunded"`
 	OutstandingAmount int64  `json:"outstanding_amount"`
-	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang (NEW03-FIN01).
-	RefundDue       int64 `json:"refund_due,omitempty"`
+	// CompensationAmount bagian refund yang tidak ditagih ulang karena barang
+	// tetap di pelanggan. Selalu pilihan eksplisit, bukan tebakan nominal.
+	CompensationAmount int64 `json:"compensation_amount,omitempty"`
+	// RefundDue sisa kewajiban refund pada pesanan aktif tanpa barang.
+	RefundDue       int64    `json:"refund_due,omitempty"`
 	Quantity        int64    `json:"quantity"`
 	SynergyQuantity int64    `json:"synergy_quantity"`
 	StoreNames      []string `json:"store_names,omitempty"`
@@ -90,7 +93,7 @@ type Order struct {
 	PreparedQuantity int64  `json:"prepared_quantity"`
 	PhotoURL         string `json:"photo_url"`
 	KeepUntil        int64  `json:"keep_until"`
-	// KeepInitialUntil cutoff awal; KeepUntil berubah setelah Pending.
+	// KeepInitialUntil batas awal; KeepUntil berubah setelah Pending.
 	KeepInitialUntil   int64 `json:"keep_initial_until"`
 	KeepExtendedAt     int64 `json:"keep_extended_at,omitempty"`
 	KeepExtensionCount int   `json:"keep_extension_count"`
@@ -124,8 +127,11 @@ type OrderAction struct {
 	PaidConfirmed   bool                `json:"paid_confirmed,omitempty"`
 	Payments        []PaymentEntryInput `json:"payments,omitempty"`
 	RefundReason    string              `json:"refund_reason,omitempty"`
-	ItemID          int                 `json:"item_id,omitempty"`
-	RemoveQuantity  int                 `json:"remove_quantity,omitempty"`
+	// RefundKind wajib untuk refund sebagian pada pesanan lunas yang sudah
+	// diserahkan: compensation (tagihan tetap lunas) atau correction (sisa dibuka).
+	RefundKind     string `json:"refund_kind,omitempty"`
+	ItemID         int    `json:"item_id,omitempty"`
+	RemoveQuantity int    `json:"remove_quantity,omitempty"`
 	// Prepared wajib diisi pada set_item_prepared; pointer membedakan
 	// nilai false dari field yang tidak dikirim.
 	Prepared         *bool   `json:"prepared,omitempty"`
@@ -244,21 +250,29 @@ func keepCutoff(now time.Time) int64 {
 	return cutoff.Unix()
 }
 
-// Pending satu kali sampai 15.00 WIB hari berikutnya setelah cutoff awal.
+// Batas Keep mengikuti jadwal: pesanan untuk Senin jatuh tempo Senin 15.00,
+// walau dicatat Minggu. Jadwal hari ini tetap memakai cutoff harian.
+func keepDeadline(fulfillment int64, now time.Time) int64 {
+	day := time.Unix(fulfillment, 0).In(WIB)
+	scheduled := time.Date(day.Year(), day.Month(), day.Day(), 15, 0, 0, 0, WIB).Unix()
+	return max(keepCutoff(now), scheduled)
+}
+
+// Pending satu kali sampai 15.00 WIB hari berikutnya setelah batas awal.
 func pendingDeadline(initial int64) int64 {
 	local := time.Unix(initial, 0).In(WIB)
 	return time.Date(local.Year(), local.Month(), local.Day()+1, 15, 0, 0, 0, WIB).Unix()
 }
 
 func orderSchedule(input OrderInput, now time.Time) (int64, int64, error) {
-	keep := keepCutoff(now)
+	fulfillment := input.FulfillmentAt
+	if fulfillment == 0 {
+		fulfillment = keepCutoff(now)
+	}
+	keep := keepDeadline(fulfillment, now)
 	// Batas khusus dari klien lama ditolak agar tidak ada dua aturan.
 	if input.KeepUntil != 0 && input.KeepUntil != keep {
 		return 0, 0, httpapi.InputError("Batas Keep dihitung otomatis pukul 15.00 WIB. Muat ulang formulir pesanan.")
-	}
-	fulfillment := input.FulfillmentAt
-	if fulfillment == 0 {
-		fulfillment = keep
 	}
 	if err := validateFulfillment(fulfillment, now); err != nil {
 		return 0, 0, err
@@ -343,6 +357,12 @@ func (order *Order) editInfo(action OrderAction, now time.Time) (string, error) 
 	}
 	if nextFulfillment != order.FulfillmentAt {
 		changes = append(changes, "jadwal")
+		// Pending yang sudah dipakai tetap dihitung satu hari dari batas awal baru.
+		order.KeepInitialUntil = keepDeadline(nextFulfillment, now)
+		order.KeepUntil = order.KeepInitialUntil
+		if order.KeepExtensionCount > 0 {
+			order.KeepUntil = pendingDeadline(order.KeepInitialUntil)
+		}
 	}
 	if nextNotes != order.Notes {
 		changes = append(changes, "catatan")

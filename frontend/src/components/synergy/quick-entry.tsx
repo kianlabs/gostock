@@ -345,7 +345,7 @@ export function QuickEntry({ existingOrderId, onLockedChange, onDirtyChange }: {
       {!existingOrderId && <p className="flex justify-between"><span>Ongkir</span><span>{formatRupiah(fee)}</span></p>}
       <p className="flex justify-between font-semibold"><span>{unknownPrice ? "Total sementara" : "Total tagihan"}</span><span>{formatRupiah(total)}</span></p>
       {unknownPrice && <p className="text-keep">Ada harga share belum diisi; total belum final dan belum bisa dibayar.</p>}
-      <p className="text-xs text-muted-foreground">Batas Keep otomatis pukul 15.00 WIB, Pending satu kali bila perlu.</p>
+      <p className="text-xs text-muted-foreground">Batas Keep otomatis pukul 15.00 WIB di hari jadwal, Pending satu kali bila perlu.</p>
     </div>
     {formError && (dirty || feeInvalid || !!fulfillmentError || !!existingOrderId) && (
       <p role="alert" className="text-sm text-destructive">{formError}</p>

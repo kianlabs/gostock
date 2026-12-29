@@ -198,7 +198,7 @@ func (s *Service) DisableSubscription(ctx context.Context, deviceID string) erro
 //
 // Snapshot payload dibangun dari data transaksi aktual: nama pelanggan dan
 // total dibaca dari baris pesanan, ringkasan barang dari delta yang
-// diberikan pemanggil atau dari order_items saat ini.
+// diberikan pemanggil atau dari stok sendiri dan Sinergi saat ini.
 func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now time.Time) error {
 	if !event.Type.IsValid() || event.OrderID <= 0 {
 		return fmt.Errorf("peristiwa notifikasi tidak valid")
@@ -253,9 +253,11 @@ func (s *Service) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event, now ti
 
 func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]ItemDelta, error) {
 	if len(event.Items) == 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT model_name, SUM(quantity)
-			FROM order_items WHERE order_id=? GROUP BY model_name ORDER BY model_name`,
-			event.OrderID)
+		rows, err := tx.QueryContext(ctx, `SELECT model_name, quantity, 0 FROM order_items WHERE order_id=?
+			UNION ALL
+			SELECT item_name, quantity, 1 FROM synergy_items
+			WHERE order_id=? AND (fulfillment_status NOT IN ('cancelled','returned') OR (? AND fulfillment_status='cancelled'))`,
+			event.OrderID, event.OrderID, event.Type == OrderCancelled)
 		if err != nil {
 			return nil, fmt.Errorf("baca barang pesanan untuk notifikasi: %w", err)
 		}
@@ -263,7 +265,7 @@ func (s *Service) resolveItems(ctx context.Context, tx *sql.Tx, event Event) ([]
 		var items []ItemDelta
 		for rows.Next() {
 			var item ItemDelta
-			if err := rows.Scan(&item.ModelName, &item.Quantity); err != nil {
+			if err := rows.Scan(&item.ModelName, &item.Quantity, &item.Synergy); err != nil {
 				return nil, err
 			}
 			items = append(items, item)

@@ -62,7 +62,7 @@ const eligibleWhere = `s.store_id=? AND s.fulfillment_status='delivered'
 	AND o.status='completed' AND o.payment_status='paid'
 	AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 		- COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
-		>= o.subtotal + o.shipping_fee`
+		+ o.compensation_amount >= o.subtotal + o.shipping_fee`
 
 func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store, error) {
 	conn, release, err := database.ReadSnapshot(ctx, db)
@@ -105,7 +105,7 @@ func listStores(ctx context.Context, db *sql.DB, includeArchived bool) ([]Store,
 		return stores, nil
 	}
 	// Agregasi setoran dan kredit di Go dengan checked arithmetic agar
-	// melampaui maxAmount tidak memicu overflow SQLite diam-diam (R01).
+	// melampaui maxAmount tidak memicu overflow SQLite diam-diam.
 	eligRows, err := conn.QueryContext(ctx, `SELECT s.store_id,s.quantity,s.share_price,s.deduction_per_pcs
 		FROM synergy_items s JOIN orders o ON o.id=s.order_id WHERE `+
 		strings.Replace(eligibleWhere, "s.store_id=? AND ", "", 1))
@@ -261,7 +261,7 @@ type ItemPage struct {
 
 // Cursor keyset memakai kolom imutabel (store_id, id) agar perpanjangan
 // keep_until atau rename toko di tengah paging tidak menggandakan atau
-// melewatkan baris (R02).
+// melewatkan baris.
 type itemCursor struct {
 	StoreID int `json:"sid"`
 	ID      int `json:"i"`
@@ -358,15 +358,34 @@ func listItems(ctx context.Context, db *sql.DB, view string, storeID int, cursor
 }
 
 type ItemAction struct {
-	Action          string                     `json:"action"`
-	SharePrice      *int64                     `json:"share_price,omitempty"`
-	DeductionPerPcs *int64                     `json:"deduction_per_pcs,omitempty"`
-	ClearDeduction  bool                       `json:"clear_deduction,omitempty"`
-	Reason          string                     `json:"reason,omitempty"`
-	ReturnMethod    string                     `json:"return_method,omitempty"`
-	Payments        []orders.PaymentEntryInput `json:"payments,omitempty"`
+	Action          string `json:"action"`
+	SharePrice      *int64 `json:"share_price,omitempty"`
+	DeductionPerPcs *int64 `json:"deduction_per_pcs,omitempty"`
+	ClearDeduction  bool   `json:"clear_deduction,omitempty"`
+	// Expected adalah nilai yang dilihat pengguna saat mulai mengubah. Kosong
+	// hanya dari aplikasi versi lama.
+	Expected     *PriceExpectation          `json:"expected,omitempty"`
+	Reason       string                     `json:"reason,omitempty"`
+	ReturnMethod string                     `json:"return_method,omitempty"`
+	Payments     []orders.PaymentEntryInput `json:"payments,omitempty"`
 	// StorePayments pengembalian uang aktual dari toko, terpisah dari refund pelanggan.
 	StorePayments []orders.PaymentEntryInput `json:"store_payments,omitempty"`
+}
+
+type PriceExpectation struct {
+	SharePrice      *int64 `json:"share_price,omitempty"`
+	DeductionPerPcs *int64 `json:"deduction_per_pcs,omitempty"`
+}
+
+func sameAmount(a, b *int64) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+func amountLabel(v *int64) string {
+	if v == nil {
+		return "kosong"
+	}
+	return fmt.Sprintf("Rp%d", *v)
 }
 
 type ItemReceipt struct {
@@ -430,11 +449,12 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	var shippingFee, paid, refunded int64
+	var shippingFee, paid, refunded, compensation int64
 	if err := tx.QueryRowContext(ctx, `SELECT shipping_fee,
 		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='payment'),0),
-		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0)
-		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded); err != nil {
+		COALESCE((SELECT SUM(amount) FROM order_payments WHERE order_id=? AND kind='refund'),0),
+		compensation_amount
+		FROM orders WHERE id=?`, orderID, orderID, orderID).Scan(&shippingFee, &paid, &refunded, &compensation); err != nil {
 		return err
 	}
 	if status == "keep" || status == "prepared" {
@@ -449,7 +469,7 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 			// Jangan tutup pesanan menjadi cancelled secara ireversibel bila masih
 			// ada dana bersih (mis. ongkir pesanan belum dikirim) yang belum
 			// diselesaikan; pertahankan status keep agar refund/batal lanjutan
-			// tetap dapat dicatat (NEW05A).
+			// tetap dapat dicatat.
 			if paid-refunded == 0 {
 				status = "cancelled"
 			} else {
@@ -462,15 +482,16 @@ func syncOrder(ctx context.Context, tx *sql.Tx, orderID int, now time.Time) erro
 			}
 		}
 	}
+	compensation = orders.ClampCompensation(compensation, subtotal+shippingFee, paid-refunded)
 	paymentStatus := "unpaid"
 	switch {
 	case (status == "cancelled" || status == "completed") && refunded > 0 && paid-refunded == 0:
 		paymentStatus = "refunded"
-	case subtotal+shippingFee > 0 && paid-refunded >= subtotal+shippingFee:
+	case subtotal+shippingFee > 0 && paid-refunded+compensation >= subtotal+shippingFee:
 		paymentStatus = "paid"
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE orders SET subtotal=?,status=?,payment_status=?,updated_at=?,revision=revision+1 WHERE id=?`,
-		subtotal, status, paymentStatus, now.Unix(), orderID)
+	_, err = tx.ExecContext(ctx, `UPDATE orders SET subtotal=?,status=?,payment_status=?,compensation_amount=?,updated_at=?,revision=revision+1 WHERE id=?`,
+		subtotal, status, paymentStatus, compensation, now.Unix(), orderID)
 	return err
 }
 
@@ -523,6 +544,9 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict("Harga barang yang sudah disetor, batal, atau retur tidak dapat diubah.")
 			}
+			if action.Expected != nil && !sameAmount(action.Expected.SharePrice, state.SharePrice) {
+				return conflict(fmt.Sprintf("Harga share sudah diubah menjadi %s. Buka ulang Harga & potongan sebelum menyimpan.", amountLabel(state.SharePrice)))
+			}
 			if action.SharePrice == nil || *action.SharePrice <= 0 || *action.SharePrice > maxAmount/int64(state.Quantity) {
 				return httpapi.InputError("Harga share per pcs wajib lebih dari Rp0.")
 			}
@@ -542,6 +566,9 @@ func itemAction(ctx context.Context, db *sql.DB, id int, action ItemAction, op d
 		case "set_deduction":
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict("Potongan barang yang sudah disetor, batal, atau retur tidak dapat diubah.")
+			}
+			if action.Expected != nil && !sameAmount(action.Expected.DeductionPerPcs, state.DeductionPerPcs) {
+				return conflict(fmt.Sprintf("Potongan sudah diubah menjadi %s. Buka ulang Harga & potongan sebelum menyimpan.", amountLabel(state.DeductionPerPcs)))
 			}
 			if action.ClearDeduction {
 				if _, err := tx.ExecContext(ctx, "UPDATE synergy_items SET deduction_per_pcs=NULL,updated_at=? WHERE id=?", now.Unix(), id); err != nil {
@@ -795,11 +822,16 @@ func confirmReturn(ctx context.Context, tx *sql.Tx, state itemState, action Item
 type BulkDeductionInput struct {
 	ItemIDs         []int `json:"item_ids"`
 	DeductionPerPcs int64 `json:"deduction_per_pcs"`
+	// Urut sesuai ItemIDs; null berarti potongan belum diisi.
+	ExpectedDeductions []*int64 `json:"expected_deductions,omitempty"`
 }
 
 func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op database.Operation, now time.Time) (ItemReceipt, error) {
 	if len(input.ItemIDs) == 0 || len(input.ItemIDs) > 200 || input.DeductionPerPcs < 0 || input.DeductionPerPcs > maxAmount {
 		return ItemReceipt{}, httpapi.InputError("Pilih barang dan potongan per pcs yang valid.")
+	}
+	if len(input.ExpectedDeductions) > 0 && len(input.ExpectedDeductions) != len(input.ItemIDs) {
+		return ItemReceipt{}, httpapi.InputError("Daftar potongan yang ditinjau tidak lengkap.")
 	}
 	receipt := ItemReceipt{ID: len(input.ItemIDs)}
 	err := database.Transact(ctx, db, func(tx *sql.Tx) error {
@@ -810,7 +842,7 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 		ordersTouched := map[int]bool{}
 		reportTrackers := map[int]*reportlog.Tracker{}
 		seen := map[int]bool{}
-		for _, id := range input.ItemIDs {
+		for i, id := range input.ItemIDs {
 			if seen[id] {
 				return httpapi.InputError("Barang yang sama dipilih dua kali.")
 			}
@@ -821,6 +853,9 @@ func bulkDeduction(ctx context.Context, db *sql.DB, input BulkDeductionInput, op
 			}
 			if state.SettlementStatus != "unsettled" || state.FulfillmentStatus == "cancelled" || state.FulfillmentStatus == "returned" {
 				return conflict(fmt.Sprintf("Potongan %s tidak dapat diubah pada status sekarang.", state.ItemName))
+			}
+			if len(input.ExpectedDeductions) > 0 && !sameAmount(input.ExpectedDeductions[i], state.DeductionPerPcs) {
+				return conflict(fmt.Sprintf("Potongan %s sudah diubah menjadi %s. Periksa daftar terbaru sebelum menerapkan.", state.ItemName, amountLabel(state.DeductionPerPcs)))
 			}
 			if reportTrackers[state.OrderID] == nil {
 				tracker, err := reportlog.Begin(ctx, tx, state.OrderID)

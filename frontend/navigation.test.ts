@@ -9,9 +9,6 @@ import {
   recordNavigation,
   replaceCurrentNavigation,
   resetNavigationForTests,
-  resolveCatalogEntryReturnHash,
-  resolveOrderReturnHash,
-  resolveSectionReturnHash,
 } from "./src/lib/navigation.ts";
 
 test("tab aktif mengikuti hash", () => {
@@ -26,18 +23,6 @@ test("tab aktif mengikuti hash", () => {
   assert.equal(activeTabFromHash("#/pelanggan/3/edit"), "menu");
   assert.equal(activeTabFromHash("#/stok/1/motif/2"), "stok");
   assert.equal(activeTabFromHash(""), "stok");
-});
-
-test("tombol kembali detail pesanan kembali ke halaman terakhir sebelum detail", () => {
-  assert.equal(resolveOrderReturnHash("#/siapkan?sumber=sinergi", "#/pesanan/14"), "#/siapkan?sumber=sinergi");
-  assert.equal(resolveOrderReturnHash("#/sinergi", "#/pesanan/14"), "#/sinergi");
-  assert.equal(resolveOrderReturnHash("#/pelanggan/5", "#/pesanan/14"), "#/pelanggan/5");
-  assert.equal(resolveOrderReturnHash("#/pesanan?status=keep", "#/pesanan/14"), "#/pesanan?status=keep");
-  assert.equal(resolveOrderReturnHash("#/beranda", "#/pesanan/14"), "#/beranda");
-  assert.equal(resolveOrderReturnHash("#/pesanan/catat", "#/pesanan/14"), "#/pesanan");
-  const duringAdd = resolveOrderReturnHash("#/pesanan/14", "#/pesanan/14/tambah", "#/siapkan");
-  assert.equal(duringAdd, "#/siapkan");
-  assert.equal(resolveOrderReturnHash("#/pesanan/14/tambah", "#/pesanan/14", duringAdd), "#/siapkan");
 });
 
 test("tombol kembali seluruh 8 Aksi Cepat Beranda kembali ke Beranda", () => {
@@ -118,6 +103,4 @@ test("catat pesanan dari detail motif atau pelanggan kembali ke layar asal; sete
   resetNavigationForTests("#/stok");
   recordNavigation("#/stok/tambah-model");
   assert.equal(getCatalogEntryReturnHash(), undefined);
-  assert.equal(resolveCatalogEntryReturnHash("#/beranda", "#/stok/tambah-model"), "#/beranda");
-  assert.equal(resolveSectionReturnHash("sinergi", "#/pesanan/14", "#/sinergi?pesanan=14"), "#/pesanan/14");
 });

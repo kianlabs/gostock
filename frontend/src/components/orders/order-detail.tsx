@@ -1,7 +1,7 @@
 // Detail pesanan: aksi bayar/siap/serah terima/batal dan tambah-kurangi barang.
 import { orderItemName, orderOwnerName } from "@/api/orders";
 import { confirmDiscardDraft } from "@/lib/use-draft-guard";
-import { MessageCircle, Pencil, Plus } from "lucide-react";
+import { MessageCircle, Pencil, Plus, ReceiptText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { deliveries, fetchOrder, orderDate, orderNumber, ordersKey, paymentMethods, payments, isRefundOnly, statuses, type Delivery, type OrderAction, type OrderDetail, type OrderItem } from "@/api/orders";
@@ -23,6 +23,8 @@ import { ItemPreparedCheckbox, NewItemBadge } from "./prepared-items";
 import { useOrderWrite } from "./use-order-write";
 import { useOrderTime } from "./use-order-time";
 import { PaymentEntries } from "./payment-entries";
+import { canSendOrderTotal } from "./order-total";
+import { OrderTotalSheet } from "./order-total-sheet";
 import { SynergyItemCard } from "@/components/synergy/synergy-item-card";
 import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./payment-entry-data";
 
@@ -81,6 +83,12 @@ type OrderView = { order: OrderDetail; retryLoad?: () => void };
 function OrderRecord({ order, retryLoad }: OrderView) {
   const [action, choose] = useState<OrderAction["action"]>();
   const [reducing, setReducing] = useState<OrderItem>();
+  const [preview, setPreview] = useState<OrderDetail>();
+  const canPreview = canSendOrderTotal(order) && !order.has_unknown_price && !retryLoad;
+  if (preview && (!canPreview || preview.id !== order.id || preview.revision !== order.revision
+    || preview.customer_phone !== order.customer_phone)) {
+    setPreview(undefined);
+  }
   const active = order.status === "keep" || order.status === "prepared";
   const emptyActive = isRefundOnly(order);
   const editable = active && !emptyActive;
@@ -155,18 +163,19 @@ function OrderRecord({ order, retryLoad }: OrderView) {
     </InsetGroup>
 
     <InsetGroup>
-      <dl className="grid grid-cols-3 divide-x divide-border/70 tabular-nums">
-        <div className="px-3.5 py-3">
+      {/* Kolom mengikuti isi dan huruf mengecil di layar sempit agar nominal jutaan tidak patah. */}
+      <dl className="grid grid-cols-[repeat(3,auto)] divide-x divide-border/70 tabular-nums">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Ongkir" : "Total"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(order.total_amount)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Dana tertahan" : "Dibayar"}</dt>
-          <dd className="mt-0.5 text-[14px] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
+          <dd className="mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold text-foreground wrap-anywhere">{formatRupiah(netPaid)}</dd>
         </div>
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-3">
           <dt className="text-[11px] text-muted-foreground">{emptyActive ? "Wajib refund" : "Sisa"}</dt>
-          <dd className={`mt-0.5 text-[14px] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
+          <dd className={`mt-0.5 text-[clamp(11px,3.4vw,14px)] font-semibold wrap-anywhere ${emptyActive ? "text-destructive" : order.outstanding_amount > 0 && order.status !== "cancelled" ? "text-keep" : "text-ready"}`}>
             {emptyActive ? formatRupiah(refundDue) : formatRupiah(order.status === "cancelled" ? 0 : order.outstanding_amount)}
           </dd>
         </div>
@@ -185,6 +194,12 @@ function OrderRecord({ order, retryLoad }: OrderView) {
           <div className="flex justify-between gap-2">
             <span className="text-muted-foreground">Total refund</span>
             <span className="tabular-nums">{formatRupiah(order.amount_refunded)}</span>
+          </div>
+        )}
+        {(order.compensation_amount ?? 0) > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Kompensasi, tidak ditagih ulang</span>
+            <span className="tabular-nums">{formatRupiah(order.compensation_amount ?? 0)}</span>
           </div>
         )}
         {emptyActive && (
@@ -210,6 +225,13 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         )}
       </div>
     </InsetGroup>
+
+    {canSendOrderTotal(order) && (
+      <Button type="button" variant="secondary" aria-haspopup="dialog" className="h-12 rounded-full font-semibold"
+        disabled={!canPreview} onClick={() => setPreview(order)}>
+        <ReceiptText aria-hidden="true" className="size-4" /> {order.has_unknown_price ? "Lengkapi harga untuk kirim totalan" : "Kirim totalan ke pelanggan"}
+      </Button>
+    )}
 
     <section>
       <SectionLabel
@@ -396,6 +418,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       </InsetGroup>
     </section>
 
+    {preview && <OrderTotalSheet order={order} onClose={() => setPreview(undefined)} />}
     {reducing && (
       <ReduceItemSheet
         order={order}
@@ -688,6 +711,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const defaultRefundReason = action === "cancel" ? "Pembatalan pesanan" : "";
   const [reason, setReason] = useState("");
   const [refundReason, setRefundReason] = useState(defaultRefundReason);
+  const [refundKind, setRefundKind] = useState<OrderAction["refund_kind"]>();
   const successLabels: Partial<Record<OrderAction["action"], string>> = {
     pay: "Pembayaran dicatat",
     refund: "Refund dicatat",
@@ -699,7 +723,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const { order, mutation, stale, review } = useOrderSheet(latest, retryLoad, () => {
     emitToast({ title: successLabels[action] ?? "Perubahan disimpan", detail: `Pesanan ${orderNumber(latest.id)}` });
     onClose();
-  }, () => !!reason || refundReason !== defaultRefundReason
+  }, () => !!reason || !!refundKind || refundReason !== defaultRefundReason
     || rows.length > 1
     || rows.some((row) => row.account_id !== 0 || row.amount !== initialAmount || row.reference !== initialReference));
   if (stale) {
@@ -720,10 +744,14 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
   const needsRefund = action === "cancel" && currentNetPaid > 0;
   const blockedUnpaidComplete = action === "complete" && order.outstanding_amount > 0;
   const paymentTarget = action === "pay" ? order.outstanding_amount : currentNetPaid;
+  // Refund sebagian setelah lunas dan diserahkan: niatnya tidak terlihat dari nominal.
+  const needsRefundKind = action === "refund" && order.status === "completed" && order.outstanding_amount <= 0
+    && toPaymentEntries(rows).reduce((sum, row) => sum + row.amount, 0) < currentNetPaid;
   const paymentError = action === "pay"
     ? paymentDraftError(rows, paymentTarget)
     : action === "refund"
       ? paymentDraftError(rows, paymentTarget, { exact: false, requireReference: true })
+        ?? (needsRefundKind && !refundKind ? "Pilih jenis refund." : undefined)
         ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
       : needsRefund
         ? paymentDraftError(rows, paymentTarget, { requireReference: true })
@@ -748,6 +776,19 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         </p>
         <PaymentEntries label="Sumber refund" target={paymentTarget} rows={rows} onChange={setRows}
           disabled={mutation.busy || mutation.retryOnly} requireReference />
+        {needsRefundKind && <div role="group" aria-label="Jenis refund" className="grid gap-2">
+          {([
+            { kind: "compensation", title: "Kompensasi", detail: "Barang tetap di pelanggan. Tagihan tetap lunas dan setoran toko tidak berubah." },
+            { kind: "correction", title: "Koreksi pembayaran", detail: "Sisa tagihan dibuka lagi dan setoran toko menunggu sampai lunas." },
+          ] as const).map(({ kind, title, detail }) => (
+            <button key={kind} type="button" aria-pressed={refundKind === kind} disabled={mutation.busy || mutation.retryOnly}
+              className="min-h-11 rounded-search border border-border bg-card px-3 py-2.5 text-left text-sm disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-secondary"
+              onClick={() => setRefundKind(kind)}>
+              <span className="font-semibold">{title}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{detail}</span>
+            </button>
+          ))}
+        </div>}
         <Field label="Alasan refund">
           <textarea className={fieldClass} maxLength={300} rows={1} value={refundReason}
             disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefundReason(e.currentTarget.value)} />
@@ -808,6 +849,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
               reason,
               payments: action === "pay" || action === "refund" || needsRefund ? toPaymentEntries(rows) : undefined,
               refund_reason: action === "refund" || needsRefund ? refundReason.trim() : undefined,
+              refund_kind: needsRefundKind ? refundKind : undefined,
               expected_revision: order.revision,
               confirmed_total: action === "pay" || needsRefund ? total : undefined,
             })}>

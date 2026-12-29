@@ -47,7 +47,9 @@ const orderColumns = `o.id,o.customer_id,o.customer_name,o.customer_phone,o.owne
 		ELSE o.subtotal+o.shipping_fee
 			-COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
 			+COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='refund'),0)
+			-o.compensation_amount
 	END,
+	o.compensation_amount,
 	CASE
 		WHEN ` + RefundOnlySQL + `
 			AND COALESCE((SELECT SUM(p.amount) FROM order_payments p WHERE p.order_id=o.id AND p.kind='payment'),0)
@@ -76,7 +78,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanOrder(row rowScanner) (Order, error) {
 	var order Order
 	err := row.Scan(&order.ID, &order.CustomerID, &order.CustomerName, &order.CustomerPhone, &order.Owner, &order.Channel, &order.Address,
-		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.TotalAmount, &order.AmountPaid, &order.AmountRefunded, &order.OutstandingAmount, &order.RefundDue, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
+		&order.ShippingFee, &order.Notes, &order.Status, &order.PaymentStatus, &order.PaymentMethod, &order.Subtotal, &order.TotalAmount, &order.AmountPaid, &order.AmountRefunded, &order.OutstandingAmount, &order.CompensationAmount, &order.RefundDue, &order.KeepUntil, &order.KeepInitialUntil, &order.KeepExtendedAt, &order.KeepExtensionCount,
 		&order.FulfillmentAt, &order.CreatedAt, &order.UpdatedAt, &order.Revision, &order.Quantity, &order.SynergyQuantity, &order.HasUnknownPrice, &order.PreparedQuantity, &order.PhotoURL)
 	return order, err
 }
@@ -185,6 +187,21 @@ func scheduleRankSQL(now, dayStart, dayEnd int64) string {
 		ELSE 1 END`, now, dayStart, dayEnd, dayEnd)
 }
 
+// Daftar Pesanan juga mendahulukan Keep yang lewat batas agar sejalan dengan
+// orderGroupKeySQL; daftar persiapan tetap memakai urutan jadwal saja.
+func listRank(order Order, now, dayStart, dayEnd int64) int {
+	active := order.Status == "keep" || order.Status == "prepared"
+	if active && order.KeepUntil > 0 && order.KeepUntil <= now {
+		return 0
+	}
+	return scheduleRank(order.Status, order.FulfillmentAt, now, dayStart, dayEnd)
+}
+
+func listRankSQL(now, dayStart, dayEnd int64) string {
+	return fmt.Sprintf(`CASE WHEN o.status IN ('keep','prepared') AND o.keep_until>0 AND o.keep_until<=%d THEN 0
+		ELSE %s END`, now, scheduleRankSQL(now, dayStart, dayEnd))
+}
+
 const scheduleSortSQL = `CASE WHEN o.status IN ('keep','prepared') THEN o.fulfillment_at ELSE -o.fulfillment_at END`
 
 func scheduleCursorFilter(rankSQL string) string {
@@ -203,12 +220,15 @@ type OrderPage struct {
 	Groups    []OrderGroup `json:"groups"`
 	Next      string       `json:"next"`
 	ServerNow int64        `json:"server_now"`
+	RefreshAt int64        `json:"refresh_at,omitempty"`
 }
 
-// Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB (UX-07).
+// Grup daftar pesanan memakai tanggal jadwal ambil/kirim (fulfillment_at) WIB.
 // Waktu pencatatan (created_at) tetap disimpan terpisah sebagai histori.
+// Pesanan aktif masuk 'overdue' saat jadwal atau batas Keep-nya lewat, mana yang lebih dulu.
 const orderGroupKeySQL = `CASE
 	WHEN o.status IN ('keep','prepared') AND o.fulfillment_at>0 AND o.fulfillment_at<? THEN 'overdue'
+	WHEN o.status IN ('keep','prepared') AND o.keep_until>0 AND o.keep_until<=? THEN 'overdue'
 	WHEN o.fulfillment_at=0 THEN 'unscheduled'
 	ELSE 'date:' || date(o.fulfillment_at,'unixepoch','+7 hours') END`
 
@@ -247,14 +267,15 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	dayStart, dayEnd := warehouseDay(effectiveNow)
 	todayKey := "date:" + time.Unix(effectiveNow, 0).In(WIB).Format("2006-01-02")
 
+	var keepWindow int64
 	switch f.Status {
 	case "active":
 		add("o.status IN ('keep','prepared') AND NOT " + RefundOnlySQL)
-	case "expiring":
-		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", effectiveNow+2*3600)
-	case "overdue":
-		// Filter khusus Keep yang melewati batas keep_until (terkunci ke waktu cursor saat paginasi).
-		add("o.status IN ('keep','prepared') AND NOT "+RefundOnlySQL+" AND o.keep_until<=?", effectiveNow)
+	case "expiring", "overdue":
+		add("o.status IN ('keep','prepared') AND NOT " + RefundOnlySQL)
+		if f.Status == "expiring" {
+			keepWindow = 2 * 3600
+		}
 	case "":
 		// Daftar pencatatan tidak menampilkan pesanan batal; riwayatnya lewat
 		// filter Dibatalkan atau pembayaran refunded yang eksplisit.
@@ -285,9 +306,31 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		add("o.fulfillment_at>=? AND o.fulfillment_at<?", f.DayStart, f.DayEnd)
 	}
 
+	conn, release, err := r.readSnapshot(ctx)
+	if err != nil {
+		return OrderPage{}, err
+	}
+	defer release()
+	var refreshAt int64
+	if f.Status == "expiring" || f.Status == "overdue" {
+		// Pesanan berikutnya belum masuk hasil filter, bahkan bisa saat daftar kosong.
+		limit := effectiveNow + keepWindow
+		err := conn.QueryRowContext(ctx, "SELECT COALESCE(MIN(o.keep_until),0) FROM orders o WHERE "+
+			strings.Join(tests, " AND ")+" AND o.keep_until>?", append(args, limit)...).Scan(&refreshAt)
+		if err != nil {
+			return OrderPage{}, err
+		}
+		if refreshAt > 0 {
+			refreshAt -= keepWindow
+		}
+		add("o.keep_until<=?", limit)
+	}
+
 	// Total grup mencakup seluruh hasil filter, termasuk halaman lain.
-	// Urutan grup selaras dengan scheduleRankSQL: overdue (0) -> tanpa jadwal (1) -> hari ini & mendatang ASC (2) -> riwayat lampau DESC (3).
+	// Urutan grup selaras dengan listRankSQL: overdue (0) -> tanpa jadwal (1) -> hari ini & mendatang ASC (2) -> riwayat lampau DESC (3).
 	groupQuery := "SELECT " + orderGroupKeySQL + ` AS group_key,COUNT(*),
+		MIN(NULLIF(o.keep_until,0)) FILTER (WHERE o.status IN ('keep','prepared')),
+		MIN(NULLIF(o.fulfillment_at,0)) FILTER (WHERE o.status IN ('keep','prepared')),
 		COALESCE(SUM(COALESCE((SELECT SUM(i.quantity) FROM order_items i WHERE i.order_id=o.id),0) +
 			COALESCE((SELECT SUM(s.quantity) FROM synergy_items s WHERE s.order_id=o.id AND s.fulfillment_status NOT IN ('cancelled','returned')),0)),0)
 		FROM orders o WHERE ` + strings.Join(tests, " AND ") +
@@ -295,13 +338,8 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 			CASE WHEN group_key='overdue' THEN 0 WHEN group_key='unscheduled' THEN 1 WHEN group_key>=? THEN 2 ELSE 3 END,
 			CASE WHEN group_key>=? AND group_key<>'unscheduled' THEN group_key ELSE '' END ASC,
 			group_key DESC`
-	groupArgs := append([]any{effectiveNow}, args...)
+	groupArgs := append([]any{effectiveNow, effectiveNow}, args...)
 	groupArgs = append(groupArgs, todayKey, todayKey)
-	conn, release, err := r.readSnapshot(ctx)
-	if err != nil {
-		return OrderPage{}, err
-	}
-	defer release()
 	groupRows, err := conn.QueryContext(ctx, groupQuery, groupArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list order groups: %w", err)
@@ -309,9 +347,18 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 	groups := []OrderGroup{}
 	for groupRows.Next() {
 		var group OrderGroup
-		if err := groupRows.Scan(&group.Key, &group.Count, &group.Quantity); err != nil {
+		var keep, fulfillment sql.NullInt64
+		if err := groupRows.Scan(&group.Key, &group.Count, &keep, &fulfillment, &group.Quantity); err != nil {
 			groupRows.Close()
 			return OrderPage{}, err
+		}
+		// Keep lewat tepat pada batas, jadwal lewat satu detik sesudahnya.
+		if group.Key != "overdue" {
+			for _, at := range []int64{keep.Int64, fulfillment.Int64 + 1} {
+				if at > effectiveNow && (refreshAt == 0 || at < refreshAt) {
+					refreshAt = at
+				}
+			}
 		}
 		groups = append(groups, group)
 	}
@@ -323,20 +370,23 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		return OrderPage{}, err
 	}
 
-	rankSQL := scheduleRankSQL(effectiveNow, dayStart, dayEnd)
+	rankSQL := listRankSQL(effectiveNow, dayStart, dayEnd)
 	pageTests, pageArgs := append([]string{}, tests...), append([]any{}, args...)
 	if f.Cursor != "" {
 		pageTests = append(pageTests, scheduleCursorFilter(rankSQL))
 		pageArgs = append(pageArgs, cursor.Rank, cursor.Rank, cursor.Sort, cursor.Rank, cursor.Sort, cursor.NegID)
 	}
-	query := "SELECT " + orderColumns + " FROM orders o WHERE " + strings.Join(pageTests, " AND ") +
-		" ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id LIMIT 31"
+	// Pilih ID halaman dan satu penanda halaman berikutnya sebelum menghitung
+	// pembayaran dan rincian barang. IN tidak menjamin urutan hasil.
+	sortOrder := " ORDER BY " + rankSQL + ", " + scheduleSortSQL + ", -o.id"
+	pageIDs := "SELECT o.id FROM orders o WHERE " + strings.Join(pageTests, " AND ") + sortOrder + " LIMIT 31"
+	query := "SELECT " + orderColumns + " FROM orders o WHERE o.id IN (" + pageIDs + ")" + sortOrder
 	rows, err := conn.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return OrderPage{}, fmt.Errorf("list orders: %w", err)
 	}
 	defer rows.Close()
-	page := OrderPage{Orders: []Order{}, Groups: groups, ServerNow: effectiveNow}
+	page := OrderPage{Orders: []Order{}, Groups: groups, ServerNow: effectiveNow, RefreshAt: refreshAt}
 	for rows.Next() {
 		order, err := scanOrder(rows)
 		if err != nil {
@@ -348,7 +398,7 @@ func (r *Repository) List(ctx context.Context, f OrderFilter) (OrderPage, error)
 		page.Orders = page.Orders[:30]
 		last := page.Orders[29]
 		page.Next = orderPageCursor{
-			Rank:  scheduleRank(last.Status, last.FulfillmentAt, effectiveNow, dayStart, dayEnd),
+			Rank:  listRank(last, effectiveNow, dayStart, dayEnd),
 			Sort:  scheduleSort(last.Status, last.FulfillmentAt),
 			NegID: -last.ID,
 			Now:   effectiveNow,

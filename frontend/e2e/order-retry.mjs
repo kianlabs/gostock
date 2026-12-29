@@ -5,7 +5,7 @@ const [engine, baseURL, model, customer] = process.argv.slice(2);
 const playwright = await import(process.env.PLAYWRIGHT_MODULE);
 const browser = await playwright[engine].launch();
 try {
-  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);
   const login = await page.request.post("/api/auth/login", { data: { pin: process.env.FIXTURE_PIN } });
   assert.equal(login.status(), 200);

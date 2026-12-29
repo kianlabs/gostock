@@ -78,7 +78,7 @@ test("kontrak visual dan keamanan Obsidian Splash & PIN Screen terjaga", () => {
   assert.ok(pinCss.includes("prefers-reduced-motion"));
   assert.ok(pinCss.includes("min-height: 24px"));
 
-  // Keamanan AuthGate & EXT-006 recovery tetap utuh
+  // Keamanan AuthGate dan pemulihan transaksi tetap utuh
   assert.ok(authGate.includes("sanitizePendingStorage()"));
   assert.ok(authGate.includes("BroadcastChannel"));
   assert.ok(authGate.includes("gostock:session-expired"));

@@ -20,8 +20,8 @@ export interface ResolvedEventDetail {
   orderId?: number;
 }
 
-// Hanya metadata opaq tanpa payload pribadi (nominal, catatan, nama, alamat,
-// nomor HP, referensi tidak pernah disimpan di localStorage — EXT006-PRIV).
+// Hanya metadata transaksi tanpa payload pribadi (nominal, catatan, nama, alamat,
+// nomor HP, referensi tidak pernah disimpan di localStorage).
 export interface PendingMutationRecord {
   opId: string;
   scope: string;
@@ -186,7 +186,7 @@ function writeAll(records: PendingMutationRecord[], storage: StorageLike | undef
   }
 }
 
-// EXT006-PRIV: bersihkan byte legacy sensitif langsung di localStorage,
+// bersihkan byte legacy sensitif langsung di localStorage,
 // termasuk saat pengguna sedang logout atau terkunci di layar PIN.
 export function sanitizePendingStorage(storage: StorageLike | undefined = defaultStorage()): PendingMutationRecord[] {
   if (!storage) return [];
@@ -383,6 +383,14 @@ export function reconcileOperation(
     body: JSON.stringify({ scope, key, db_instance_id: dbInstanceId || undefined }),
     signal,
   });
+}
+
+// Permintaan dari database lain (misalnya setelah pemulihan backup) tidak boleh
+// dikirim ulang. Kuncinya ditutup di database sekarang agar kiriman yang
+// terlambat pun ditolak, lalu draft lokal boleh dilepas.
+export async function retireForeignRequest(scope: string, key: string, currentDbInstanceId: string) {
+  const outcome = await reconcileOperation(scope, key, currentDbInstanceId);
+  if (outcome.status !== "aborted" && outcome.status !== "committed") throw new Error("Permintaan lama belum dapat dilepas. Coba lagi.");
 }
 
 // Sanitasi segera saat bundle dimuat (termasuk sebelum login / layar PIN).

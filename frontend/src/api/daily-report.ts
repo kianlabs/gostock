@@ -73,6 +73,7 @@ export interface DailyReportLockedInfo {
 }
 
 export interface DailyReportDraft {
+  review_fingerprint?: string;
   date: string;
   heading: string;
   cutoff: DailyReportCutoff;
@@ -95,6 +96,10 @@ export interface DailyReportDraft {
   include_cash: boolean;
   message_text: string;
   locked?: DailyReportLockedInfo;
+  // Hari libur tidak dikunci sendiri; isinya masuk ke rekap hari buka berikutnya.
+  closed_day?: boolean;
+  can_change_closed?: boolean;
+  merged_dates?: string[];
 }
 
 export interface WhatsAppSettings {
@@ -119,15 +124,19 @@ export function fetchDailyReport(
   return apiRequest<DailyReportDraft>(`/api/daily-report?${params}`, { signal }, 15_000);
 }
 
-export function lockDailyReport(
-  date: string,
-  includeCash: boolean,
-  cutoff: DailyReportCutoff = "16:00",
-) {
+export function lockDailyReport({ date, include_cash, cutoff, review_fingerprint }: DailyReportDraft) {
   return apiRequest<DailyReportDraft>("/api/daily-report/lock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ date, include_cash: includeCash, cutoff }),
+    body: JSON.stringify({ date, include_cash, cutoff, review_fingerprint }),
+  }, 15_000);
+}
+
+export function setDailyReportClosedDay(date: string, closed: boolean) {
+  return apiRequest<DailyReportDraft>("/api/daily-report/closed-day", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date, closed }),
   }, 15_000);
 }
 

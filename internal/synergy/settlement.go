@@ -68,6 +68,9 @@ type SettlementInput struct {
 	StoreID  int                        `json:"store_id"`
 	Payments []orders.PaymentEntryInput `json:"payments,omitempty"`
 	Note     string                     `json:"note,omitempty"`
+	// Wajib untuk setoran baru yang menggunakan kredit. Tetap opsional
+	// di payload agar fingerprint permintaan lama bisa diputar ulang.
+	ExpectedTotalDue *int64 `json:"expected_total_due,omitempty"`
 }
 
 func eligibleItems(ctx context.Context, tx *sql.Tx, storeID int) ([]orders.SynergyItem, error) {
@@ -180,6 +183,15 @@ func createSettlement(ctx context.Context, db *sql.DB, input SettlementInput, op
 		gross, deduction, due, creditApplied, cashDue, err := previewFrom(items, creditBalance)
 		if err != nil {
 			return err
+		}
+		// Komposisi barang boleh berubah selama total sama. Tanpa guard ini
+		// settlement yang tertutup kredit bisa membesar tanpa terlihat, karena
+		// tidak ada uang aktual yang ikut dicocokkan.
+		if creditApplied > 0 && input.ExpectedTotalDue == nil {
+			return conflict("Muat ulang aplikasi dan tinjau total setoran sebelum memakai kredit toko.")
+		}
+		if input.ExpectedTotalDue != nil && *input.ExpectedTotalDue != due {
+			return conflict(fmt.Sprintf("Total setoran berubah dari Rp%d menjadi Rp%d. Tinjau ulang rekap sebelum mengirim.", *input.ExpectedTotalDue, due))
 		}
 		var paid int64
 		if cashDue == 0 {

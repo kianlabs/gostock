@@ -61,6 +61,18 @@ var financeManualCashInSchema string
 //go:embed migrations/018_customer_optional_phone.sql
 var customerOptionalPhoneSchema string
 
+//go:embed migrations/019_refund_compensation.sql
+var refundCompensationSchema string
+
+//go:embed migrations/020_refund_split_reference.sql
+var refundSplitReferenceSchema string
+
+//go:embed migrations/021_report_closed_days.sql
+var reportClosedDaysSchema string
+
+//go:embed migrations/022_keep_follows_schedule.sql
+var keepFollowsScheduleSchema string
+
 var Migrations = [...]string{
 	initialSchema,
 	inventorySchema,
@@ -80,6 +92,10 @@ var Migrations = [...]string{
 	dailyReportSchema,
 	financeManualCashInSchema,
 	customerOptionalPhoneSchema,
+	refundCompensationSchema,
+	refundSplitReferenceSchema,
+	reportClosedDaysSchema,
+	keepFollowsScheduleSchema,
 }
 
 // Migrate jalan satu transaksi dan menolak database dari versi lebih baru.

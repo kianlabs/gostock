@@ -18,7 +18,6 @@ export function activeTabFromHash(hash: string): NavigationTab {
   return "stok";
 }
 
-const ORDER_DETAIL_RE = /^#\/pesanan\/[1-9]\d*(?:\?.*)?$/;
 const ORDER_ADD_ITEMS_RE = /^#\/pesanan\/[1-9]\d*\/tambah(?:\?.*)?$/;
 const ORDER_CREATE_RE = /^#\/pesanan\/catat(?:\?.*)?$/;
 const CUSTOMER_CREATE_RE = /^\/pelanggan\/tambah$/;
@@ -26,10 +25,6 @@ const CUSTOMER_EDIT_RE = /^\/pelanggan\/[1-9]\d*\/edit$/;
 const CATALOG_PRODUCT_RE = /^\/stok\/[1-9]\d*$/;
 const CATALOG_MOTIF_RE = /^\/stok\/[1-9]\d*\/motif\/[1-9]\d*$/;
 const MAX_HISTORY_ENTRIES = 30;
-
-export function isOrderDetailHash(hash: string): boolean {
-  return ORDER_DETAIL_RE.test(hash);
-}
 
 export function normalizeHash(hash: string): string {
   return hash && hash.startsWith("#/") ? hash : "#/beranda";
@@ -135,43 +130,6 @@ export function resolveBackHash(stack: readonly string[], fallback: string): str
   return fallback;
 }
 
-export function resolveOrderReturnHash(
-  fromHash: string,
-  toHash: string,
-  currentReturn = "#/pesanan",
-): string {
-  if (!isOrderDetailHash(toHash)) {
-    if (ORDER_ADD_ITEMS_RE.test(toHash)) return currentReturn;
-    return "#/pesanan";
-  }
-  if (isOrderDetailHash(fromHash) || ORDER_ADD_ITEMS_RE.test(fromHash)) {
-    return currentReturn;
-  }
-  if (ORDER_CREATE_RE.test(fromHash)) {
-    return "#/pesanan";
-  }
-  return fromHash && fromHash.startsWith("#/") ? fromHash : "#/pesanan";
-}
-
-export function resolveCatalogEntryReturnHash(fromHash: string, toHash: string): string | undefined {
-  if (!isCatalogCreateOrRestock(toHash)) return undefined;
-  const from = normalizeHash(fromHash);
-  if (sectionOf(from) === "stok") return undefined;
-  return from;
-}
-
-export function resolveSectionReturnHash(
-  section: string,
-  fromHash: string,
-  toHash: string,
-  currentReturn?: string,
-): string | undefined {
-  if (sectionOf(toHash) !== section) return currentReturn;
-  const from = normalizeHash(fromHash);
-  if (sectionOf(from) === section) return currentReturn;
-  return from;
-}
-
 let navigationStack: string[] = [];
 
 function ensureStack(): string[] {
@@ -241,10 +199,6 @@ export function getCatalogEntryReturnHash(): string | undefined {
 
 export function getSectionReturnHash(_section: string, fallback: string): string {
   return getBackHash(fallback);
-}
-
-export function recordOrderNavigation(_fromHash: string, toHash: string): void {
-  recordNavigation(toHash);
 }
 
 export function resetNavigationForTests(initialHash?: string): void {

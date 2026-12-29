@@ -41,18 +41,18 @@ export function uncertainSettle<TPayload>(
   return { phase: "failed" };
 }
 
-// Hanya metadata opaq tanpa payload pribadi (EXT006-PRIV).
+// Hanya metadata transaksi tanpa payload pribadi.
 export interface PersistDescriptor {
   scope: string;
   kindLabel: string;
 }
 
 // Mutasi berkunci idempotensi dengan snapshot payload+kunci asli di memori
-// dan metadata opaq di localStorage (EXT006-A/B/C/PRIV/STORAGE/UX).
+// dan metadata transaksi di localStorage.
 export function useUncertainMutation<TPayload, TResult>(options: {
   mutationFn: (request: UncertainRequest<TPayload>) => Promise<TResult>;
   onSuccess?: (result: TResult, payload: TPayload) => void | Promise<void>;
-  // EXT006-B: dijalankan saat rekonsiliasi global mengonfirmasi operasi
+  // Dijalankan saat rekonsiliasi global mengonfirmasi operasi
   // yang dikirim layar ini sudah COMMIT di server (tanpa reload). Draft
   // wajib dibersihkan / diterminalkan agar tidak terkirim ulang sebagai baru.
   onRecoveredCommit?: () => void | Promise<void>;
@@ -108,7 +108,7 @@ export function useUncertainMutation<TPayload, TResult>(options: {
     },
   });
 
-  // EXT006-B & EXT006-UX: saat banner global menyelesaikan operasi ini secara
+  // Saat banner global menyelesaikan operasi ini secara
   // terminal (committed atau aborted), reset kunci lokal. Jika committed,
   // jalankan cleanup draft ekuivalen dengan submit normal; jika aborted,
   // pertahankan draft agar pengguna dapat mengirim ulang secara sadar.

@@ -110,7 +110,7 @@ func WriteError(c *gin.Context, err error) {
 	case errors.Is(err, database.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	default:
-		log.Printf("inventory request failed: %v", err)
+		log.Printf("HTTP request failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi galat server."})
 	}
 }

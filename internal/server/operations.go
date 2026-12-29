@@ -19,7 +19,7 @@ var validOperationScope = regexp.MustCompile(`^[a-z0-9][a-z0-9:_-]{0,119}$`)
 
 // dbInstanceID membaca identitas instance stabil dari db_metadata agar rotasi
 // PIN atau perubahan auth revision pada database yang sama tidak memicu
-// peringatan penggantian database palsu (EXT006-C).
+// peringatan penggantian database palsu.
 func dbInstanceID(ctx context.Context, db *sql.DB) (string, error) {
 	var instanceID string
 	err := db.QueryRowContext(ctx, "SELECT instance_id FROM db_metadata WHERE singleton = 1").
@@ -75,7 +75,7 @@ func registerOperationRoutes(router *gin.Engine, db *sql.DB) {
 	})
 
 	// Endpoint read-only: tidak pernah membatalkan operasi dan tidak
-	// mengembalikan "not_found" sebagai kegagalan terminal (EXT006-A).
+	// mengembalikan "not_found" sebagai kegagalan terminal.
 	router.GET("/api/operations/status", func(c *gin.Context) {
 		scope := strings.TrimSpace(c.Query("scope"))
 		key := strings.TrimSpace(c.Query("key"))
@@ -117,7 +117,7 @@ func registerOperationRoutes(router *gin.Engine, db *sql.DB) {
 		})
 	})
 
-	// Rekonsiliasi terminal atomik (EXT006-A): dalam satu transaksi SQLite,
+	// Rekonsiliasi terminal atomik: dalam satu transaksi SQLite,
 	// operasi yang belum tercatat dipasang cancellation fence di
 	// aborted_operations sehingga request lama yang terlambat tiba wajib
 	// ditolak 409 tanpa efek finansial/inventori.
