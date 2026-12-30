@@ -81,7 +81,7 @@ export interface OrderDetail extends Order {
   server_now?: number;
 }
 export interface OrderAction {
-  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep" | "refund";
+  action: "pay" | "prepare" | "complete" | "cancel" | "add_items" | "reduce_item" | "edit_info" | "set_item_prepared" | "extend_keep" | "refund" | "undo_handover";
   refund_confirmed?: boolean;
   reason?: string;
   paid_confirmed?: boolean;

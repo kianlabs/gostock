@@ -7,6 +7,7 @@ package reportlog
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -90,6 +91,45 @@ type lastEvent struct {
 func (t *Tracker) Commit(ctx context.Context, tx DBTX) error {
 	_, err := syncOrder(ctx, tx, t.orderID, t.before, false, "")
 	return err
+}
+
+// ReverseMistakenOwnEligibility mengoreksi barang yang sempat masuk rekap
+// karena pembayaran dan serah terima salah input. Panggil hanya dari aksi
+// koreksi eksplisit yang sudah memastikan pembayaran direfund penuh.
+// Kunci lama ditutup dengan event nol, bukan dihapus atau dipakai ulang;
+// pembayaran yang nyata nanti menciptakan lifecycle baru. Rekap terkunci
+// tetap immutable, koreksi efektif pada waktu transaksi sebenarnya.
+func ReverseMistakenOwnEligibility(ctx context.Context, tx DBTX, orderID int, reason string) error {
+	rows, err := loadRows(ctx, tx, orderID)
+	if err != nil {
+		return err
+	}
+	at, err := effectiveTime(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.source != SourceOwn || r.eligible {
+			return fmt.Errorf("reversal requires unpaid own stock")
+		}
+		if !r.key.Valid {
+			continue
+		}
+		last, err := latestEvent(ctx, tx, r.key.Int64)
+		if err != nil {
+			return err
+		}
+		if last == nil || last.source != SourceOwn || last.itemID != r.id || last.qty != r.qty {
+			return fmt.Errorf("report evidence inconsistent for corrected order")
+		}
+		if err := insertEvent(ctx, tx, r.key.Int64, orderID, r, 0, "reconcile", "Salah input serah terima: "+reason, at); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE order_items SET report_key=NULL WHERE id=? AND order_id=? AND report_key=?", r.id, orderID, r.key.Int64); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reconcile adalah prosedur eksplisit untuk drift yang terdeteksi: keadaan
