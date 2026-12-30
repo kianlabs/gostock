@@ -257,7 +257,16 @@ cicilan dan tanpa kelebihan bayar. Tambah barang setelah lunas menjadi sisa
 tagihan dan serah terima terblokir sampai lunas. Refund sebagian/penuh
 mencatat nominal, alasan, sumber, waktu, dan referensi; pembatalan dan
 pengurangan barang merefund kelebihan dana dalam transaksi yang sama.
-Refund setelah serah terima tidak mengembalikan stok otomatis.
+Refund setelah serah terima tidak mengembalikan stok otomatis. Jika barang
+sebenarnya belum diserahkan dan pembayaran penuh salah input telah direfund
+seluruhnya, aksi **Koreksi salah serah terima** mengembalikan pesanan stok
+sendiri ke Siap diserahkan dan membuka tagihan. Aksi wajib mencatat alasan,
+mengunci revisi dan total, serta membuktikan bahwa masing-masing mutasi stok
+terakhir adalah serah terima yang hendak dikoreksi. Fisik dan Keep dipulihkan
+bersama (Ready tetap), ledger kas tidak disentuh, dan rekap mencatat koreksi
+append-only tanpa mengubah snapshot terkunci. Pembayaran sesungguhnya kemudian
+dapat dicatat seperti biasa. Pesanan Sinergi, motif/model arsip, dan stok dengan
+mutasi lebih baru tidak didukung oleh koreksi ini.
 
 Skema 010 menyimpan cutoff Keep awal di `orders.keep_initial_until` beserta
 histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).

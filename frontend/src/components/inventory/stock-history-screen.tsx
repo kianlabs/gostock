@@ -128,5 +128,6 @@ function labelForReason(reason: string) {
   if (reason === "kurangi_keep") return "Pengurangan Keep";
   if (reason === "batalkan_keep") return "Batalkan Keep";
   if (reason === "serah_terima") return "Barang diserahkan";
+  if (reason === "koreksi_serah_terima") return "Koreksi salah serah terima";
   return stockReasons[reason as keyof typeof stockReasons] ?? reason;
 }

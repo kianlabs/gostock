@@ -89,4 +89,5 @@ jobs:
           for engine in chromium webkit; do
             run_browser_suite "$engine" operational-integrity
             run_browser_suite "$engine" cash-order-refresh
+            run_browser_suite "$engine" handover-correction
           done

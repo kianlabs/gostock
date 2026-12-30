@@ -212,6 +212,7 @@ func addOrderEvent(ctx context.Context, tx *sql.Tx, id int, kind string, now tim
 // Change satu transaksi untuk semua aksi pesanan:
 // pay: melunasi sisa tagihan persis, termasuk completed yang belum lunas.
 // refund: sebagian/penuh append-only, stok tidak berubah.
+// undo_handover: koreksi salah serah terima stok sendiri yang sudah direfund penuh.
 // prepare: keep->prepared | complete: prepared+lunas->completed
 // cancel: keep/prepared->cancelled, sisa dana wajib direfund atomik.
 // add_items/edit_info: hanya keep/prepared, stok ikut disesuaikan.
@@ -251,7 +252,7 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 		// Pesanan lama bisa sudah diserahkan sebelum pembayaran dicatat;
 		// refund setelah serah terima tidak mengembalikan stok otomatis.
 		if order.Status != "keep" && order.Status != "prepared" &&
-			!(order.Status == "completed" && (action.Action == "pay" || action.Action == "refund")) {
+			!(order.Status == "completed" && (action.Action == "pay" || action.Action == "refund" || action.Action == "undo_handover")) {
 			return orderConflict("Pesanan sudah selesai atau dibatalkan.")
 		}
 		// Once all goods are cancelled, the active parent exists only to
@@ -283,6 +284,8 @@ func (r *Repository) Change(ctx context.Context, id int, action OrderAction, op 
 			eventDetail, err = order.markItemPrepared(ctx, tx, action)
 		case "complete":
 			eventDetail, err = order.complete(ctx, tx, now)
+		case "undo_handover":
+			eventDetail, err = order.undoMistakenHandover(ctx, tx, action)
 		case "cancel":
 			eventDetail, notification, err = order.cancel(ctx, tx, action, now)
 		case "add_items":

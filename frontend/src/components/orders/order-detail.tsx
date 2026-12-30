@@ -30,7 +30,7 @@ import { paymentDraftError, toPaymentEntries, type PaymentEntryDraft } from "./p
 
 const eventLabels: Record<string, string> = {
   created: "Pesanan dicatat", paid: "Lunas saat dicatat", pay: "Pembayaran dicatat", prepare: "Barang siap",
-  complete: "Barang diserahkan", cancel: "Keep dibatalkan", refund: "Refund dicatat",
+  complete: "Barang diserahkan", undo_handover: "Serah terima salah input dikoreksi", cancel: "Keep dibatalkan", refund: "Refund dicatat",
   add_items: "Barang ditambahkan", reduce_item: "Barang dikurangi", edit_info: "Informasi pesanan diperbarui",
   set_item_prepared: "Kesiapan barang diubah", extend_keep: "Pending Keep satu kali",
 };
@@ -50,6 +50,14 @@ function orderHeaderStatus(order: OrderDetail, now: number): { label: string; to
   if (order.status === "prepared") return { label: statuses.prepared, tone: "info" };
   if (order.status === "completed") return { label: statuses.completed, tone: "ready" };
   return { label: statuses[order.status], tone: "muted" };
+}
+
+function canUndoHandover(order: OrderDetail): boolean {
+  return order.status === "completed" && order.payment_status === "refunded"
+    && order.amount_paid === order.total_amount && order.amount_refunded === order.amount_paid
+    && order.amount_refunded > 0 && (order.compensation_amount ?? 0) === 0
+    && order.items.length > 0 && order.synergy_items.length === 0
+    && order.items.every((item) => item.prepared_quantity === item.quantity);
 }
 
 function customerInitials(name: string): string {
@@ -367,6 +375,11 @@ function OrderRecord({ order, retryLoad }: OrderView) {
       {order.status !== "cancelled" && netPaid > 0 && (
         <Button variant="secondary" className={actionClass} onClick={() => choose("refund")}>
           Refund sebagian / penuh
+        </Button>
+      )}
+      {canUndoHandover(order) && (
+        <Button variant="secondary" className={actionClass} onClick={() => choose("undo_handover")}>
+          Koreksi salah serah terima
         </Button>
       )}
       {active && (
@@ -722,7 +735,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
     pay: "Pembayaran dicatat",
     refund: "Refund dicatat",
     prepare: "Barang ditandai siap",
-    complete: "Serah terima selesai",
+    complete: "Serah terima selesai", undo_handover: "Serah terima dikoreksi",
     cancel: "Keep dibatalkan", extend_keep: "Pending Keep dicatat",
     add_items: "Barang ditambahkan",
   };
@@ -737,6 +750,7 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
       : action === "refund" ? latest.status !== "cancelled" && latest.amount_paid - latest.amount_refunded > 0
         : action === "prepare" ? isActive(latest) && latest.status === "keep"
           : action === "complete" ? isActive(latest) && latest.status === "prepared" && latest.outstanding_amount <= 0
+            : action === "undo_handover" ? canUndoHandover(latest)
             : action === "extend_keep" ? isActive(latest) && latest.keep_extension_count === 0
               : action === "cancel" ? latest.status === "keep" || latest.status === "prepared" : isActive(latest);
     return <ReviewOrder order={latest} retryLoad={retryLoad} onClose={onClose} onReview={available ? review : undefined}>
@@ -759,12 +773,14 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
       ? paymentDraftError(rows, paymentTarget, { exact: false, requireReference: true })
         ?? (needsRefundKind && !refundKind ? "Pilih jenis refund." : undefined)
         ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
-      : needsRefund
+      : action === "undo_handover"
+        ? (!reason.trim() ? "Alasan koreksi wajib diisi." : undefined)
+        : needsRefund
         ? paymentDraftError(rows, paymentTarget, { requireReference: true })
           ?? (!refundReason.trim() ? "Alasan refund wajib diisi." : undefined)
         : undefined;
   const titles: Partial<Record<OrderAction["action"], string>> = {
-    pay: "Catat pembayaran", refund: "Refund dana", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima",
+    pay: "Catat pembayaran", refund: "Refund dana", prepare: "Tandai barang siap", complete: "Konfirmasi serah terima", undo_handover: "Koreksi salah serah terima",
     cancel: "Batalkan keep pesanan?", add_items: "Tambah barang", extend_keep: "Pending Keep satu kali?",
   };
   return <InventorySheet centered={action === "cancel"} title={titles[action] ?? "Konfirmasi"} dismissible={!mutation.busy && !mutation.retryOnly} beforeClose={mutation.confirmDiscard} onClose={onClose}>
@@ -798,6 +814,15 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
         <Field label="Alasan refund">
           <textarea className={fieldClass} maxLength={300} rows={1} value={refundReason}
             disabled={mutation.busy || mutation.retryOnly} onChange={(e) => setRefundReason(e.currentTarget.value)} />
+        </Field>
+      </>}
+      {action === "undo_handover" && <>
+        <p className="text-sm">Gunakan hanya jika barang sebenarnya <strong>belum diserahkan</strong> dan pembayaran salah sudah direfund penuh. Pesanan kembali Siap diserahkan, belum lunas dengan tagihan {formatRupiah(total)}. Histori pembayaran tetap tersimpan, saldo kas tidak berubah.</p>
+        <p className="text-sm text-keep">Stok fisik dan Keep masing-masing kembali {order.quantity} pcs; stok Ready tidak berubah. Koreksi ditolak jika stok sudah berubah setelah serah terima.</p>
+        <Field label="Alasan koreksi">
+          <textarea className={fieldClass} maxLength={300} rows={2} value={reason}
+            placeholder="Contoh: barang belum diserahkan, salah input" disabled={mutation.busy || mutation.retryOnly}
+            onChange={(event) => setReason(event.currentTarget.value)} />
         </Field>
       </>}
       {action === "extend_keep" && (
@@ -860,13 +885,14 @@ function OrderActionSheet({ order: latest, retryLoad, action, onSwitchAction, on
               refund_reason: action === "refund" || needsRefund ? refundReason.trim() : undefined,
               refund_kind: needsRefundKind ? refundKind : undefined,
               expected_revision: order.revision,
-              confirmed_total: action === "pay" || needsRefund ? total : undefined,
+              confirmed_total: action === "pay" || action === "undo_handover" || needsRefund ? total : undefined,
             })}>
             {mutation.busy ? "Menyimpan…" : mutation.retryOnly ? "Coba lagi"
               : action === "cancel" ? "Batalkan keep"
               : action === "extend_keep" ? "Ya, Pending"
               : action === "pay" ? "Catat lunas"
-              : action === "refund" ? "Catat refund" : "Konfirmasi"}
+              : action === "refund" ? "Catat refund"
+              : action === "undo_handover" ? "Koreksi pesanan" : "Konfirmasi"}
           </Button>
         )}
       </div>
