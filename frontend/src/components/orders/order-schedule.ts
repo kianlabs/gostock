@@ -52,10 +52,11 @@ export function scheduleDateLabel(date: string): string {
 }
 
 // Samakan pengelompokan dengan orderGroupKeySQL di order_read.go.
-export function orderGroupKey(order: Pick<Order, "status" | "fulfillment_at" | "keep_until">, now: number): string {
+export function orderGroupKey(order: Pick<Order, "status" | "fulfillment_at" | "keep_until" | "handed_over_at">, now: number): string {
   const active = order.status === "keep" || order.status === "prepared";
   if (active && order.fulfillment_at > 0 && order.fulfillment_at < now) return "overdue";
   if (active && order.keep_until > 0 && order.keep_until <= now) return "overdue";
+  if (order.status === "completed" && order.handed_over_at) return `date:${wibDateValue(order.handed_over_at)}`;
   if (!order.fulfillment_at) return "unscheduled";
   return `date:${wibDateValue(order.fulfillment_at)}`;
 }

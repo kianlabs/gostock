@@ -243,7 +243,8 @@ export function OrdersScreen({ params }: { params: URLSearchParams }) {
         <Field label="Penerimaan"><select className={fieldClass} value={channel} onChange={(e) => { const v = e.currentTarget.value; setChannel(v); updateHash({ channel: v }); }}>
           <option value="">Semua</option>{Object.entries(deliveries).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></Field>
-        <Field label="Tanggal jadwal ambil/kirim (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => { const v = e.currentTarget.value; setDate(v); updateHash({ date: v }); }} /></Field>
+        <Field label="Tanggal jadwal atau serah terima (WIB)"><input type="date" className={fieldClass} value={date} onChange={(e) => { const v = e.currentTarget.value; setDate(v); updateHash({ date: v }); }} /></Field>
+        <p className="text-xs text-muted-foreground">Pesanan selesai mengikuti tanggal serah terima jika tercatat. Selebihnya mengikuti jadwal.</p>
         <div className={hasFilters ? "grid grid-cols-2 gap-2" : "grid"}>
           {hasFilters && <Button variant="secondary" className={actionClass} onClick={resetFilters}>Reset filter</Button>}
           <Button className={actionClass} onClick={() => setFilter(false)}>Lihat pesanan</Button>

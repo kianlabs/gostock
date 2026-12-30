@@ -69,6 +69,7 @@ export interface Order extends Omit<OrderInput, "confirmed_total" | "items" | "s
   keep_extended_at?: number;
   keep_extension_count: number;
   fulfillment_at: number;
+  handed_over_at?: number;
   created_at: number;
   revision: number;
   updated_at: number;

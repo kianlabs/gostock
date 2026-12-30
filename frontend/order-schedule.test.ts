@@ -201,3 +201,14 @@ test("Pending setelah cutoff tetap masuk grup Rabu meskipun batasnya Kamis", () 
   assert.equal(orderGroupKey(pending, now), "date:2026-12-30");
   assert.equal(preparationGroupKey(pending), "date:2026-12-30");
 });
+
+test("only completed orders use the actual handover day in WIB", () => {
+  const schedule = Date.parse("2026-12-31T15:00:00+07:00") / 1000;
+  const actual = Date.parse("2026-12-30T00:00:00+07:00") / 1000;
+  for (const status of ["keep", "prepared", "cancelled", "completed"] as const) {
+    const item = { ...order(status, schedule), handed_over_at: actual };
+    assert.equal(orderGroupKey(item, actual), status === "completed" ? "date:2026-12-30" : "date:2026-12-31");
+  }
+  assert.equal(orderGroupKey({ ...order("completed", 0), handed_over_at: actual }, actual), "date:2026-12-30");
+  assert.equal(orderGroupKey(order("completed", schedule), actual), "date:2026-12-31");
+});

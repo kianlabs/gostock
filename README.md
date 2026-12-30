@@ -273,7 +273,15 @@ histori Pending satu kali (`keep_extended_at`, `keep_extension_count`).
 Pesanan lama memakai `keep_until` yang sudah tercatat sebagai cutoff awal,
 tidak dihitung ulang pada migrasi 010. Lihat perubahan pada skema 022
 di atas. Lewat batas tidak membatalkan pesanan atau melepas stok otomatis.
-Daftar pesanan memakai tanggal jadwal WIB. Pesanan aktif masuk kelompok
+
+Di Pesanan, grup, filter tanggal dan urutan riwayat memakai waktu serah terima
+WIB untuk pesanan Selesai. Daftar dan detail membaca `handed_over_at` dari
+event `complete` terakhir yang belum dibatalkan oleh `undo_handover` (urut
+ID event). Refund tidak menggeser tanggal ini. Jika riwayatnya tidak tersedia,
+waktu serah terima dikosongkan dan daftar tetap memakai jadwal asli, sama
+seperti untuk status lain. Aturan ini tidak mengubah cutoff Rekap Harian.
+
+Pesanan aktif masuk kelompok
 Lewat jadwal saat batas Keep tercapai atau jadwal terlewati, mana yang
 lebih dulu. Daftar persiapan tetap mengikuti jadwal.
 

@@ -333,6 +333,7 @@ function OrderRecord({ order, retryLoad }: OrderView) {
         <dl className="divide-y divide-border/70 text-[13.5px]">
           <Pair label="Penerimaan" value={deliveries[order.channel]} />
           <Pair label="Jadwal" value={fulfillmentLabel(order.fulfillment_at)} />
+          {order.status === "completed" && <Pair label="Serah terima" value={order.handed_over_at ? fulfillmentLabel(order.handed_over_at) : "Waktu tidak tercatat"} />}
           {order.delivery_address && <Pair label="Alamat" value={order.delivery_address} />}
           {order.notes && <Pair label="Catatan" value={order.notes} />}
           <Pair label="Dicatat untuk" value={orderOwnerName(order.owner)} />
