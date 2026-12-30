@@ -20,9 +20,14 @@ func TestUndoMistakenHandoverRestoresReadyUnpaidWithoutCashMutation(t *testing.T
 	sendOrderAction(t, f, order.ID, "handover-prepare", orders.OrderAction{Action: "prepare", ExpectedRevision: 2}, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "handover-complete", orders.OrderAction{Action: "complete", ExpectedRevision: 3}, http.StatusOK)
 	assertMVPStock(t, f, model, 2, 0)
+	// Simulate a device clock ahead of the eventual corrected handover.
+	const firstHandover = 4102444800
+	if _, err := f.db.Exec("UPDATE order_events SET created_at=? WHERE order_id=? AND kind='complete'", firstHandover, order.ID); err != nil {
+		t.Fatal(err)
+	}
 	sendOrderAction(t, f, order.ID, "handover-refund", orders.OrderAction{Action: "refund", ExpectedRevision: 4, Payments: []orders.PaymentEntryInput{{AccountID: 1, Amount: 90000, Reference: "refund-sintetis"}}, RefundReason: "belum dibayar"}, http.StatusOK)
 	before := mvpOrderDetail(t, f, order.ID)
-	if before.Status != "completed" || before.PaymentStatus != "refunded" || before.OutstandingAmount != 0 {
+	if before.HandedOverAt != firstHandover || before.Status != "completed" || before.PaymentStatus != "refunded" || before.OutstandingAmount != 0 {
 		t.Fatalf("failed to reproduce: %+v", before)
 	}
 	action := orders.OrderAction{Action: "undo_handover", ExpectedRevision: before.Revision, ConfirmedTotal: new(int64(90000)), Reason: "Barang belum diserahkan"}
@@ -51,7 +56,7 @@ func TestUndoMistakenHandoverRestoresReadyUnpaidWithoutCashMutation(t *testing.T
 	sendOrderAction(t, f, order.ID, "undo-handover", action, http.StatusOK)
 	sendOrderAction(t, f, order.ID, "undo-handover", action, http.StatusOK)
 	after := mvpOrderDetail(t, f, order.ID)
-	if after.Status != "prepared" || after.PaymentStatus != "unpaid" || after.OutstandingAmount != 90000 ||
+	if after.HandedOverAt != 0 || after.Status != "prepared" || after.PaymentStatus != "unpaid" || after.OutstandingAmount != 90000 ||
 		after.AmountPaid != 90000 || after.AmountRefunded != 90000 || after.Revision != before.Revision+1 ||
 		after.FulfillmentAt != before.FulfillmentAt || after.KeepUntil != before.KeepUntil || after.Items[0].PreparedQuantity != 1 {
 		t.Fatalf("unexpected corrected state: %+v", after)
@@ -71,7 +76,7 @@ func TestUndoMistakenHandoverRestoresReadyUnpaidWithoutCashMutation(t *testing.T
 	sendOrderAction(t, f, order.ID, "actual-complete", orders.OrderAction{Action: "complete", ExpectedRevision: after.Revision + 1}, http.StatusOK)
 	assertMVPStock(t, f, model, 2, 0)
 	final := mvpOrderDetail(t, f, order.ID)
-	if final.Status != "completed" || final.PaymentStatus != "paid" || final.OutstandingAmount != 0 ||
+	if final.HandedOverAt <= 0 || final.HandedOverAt == firstHandover || final.Status != "completed" || final.PaymentStatus != "paid" || final.OutstandingAmount != 0 ||
 		final.AmountPaid-final.AmountRefunded != 90000 {
 		t.Fatalf("unexpected final state: %+v", final)
 	}

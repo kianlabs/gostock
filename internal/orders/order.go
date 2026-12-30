@@ -98,6 +98,7 @@ type Order struct {
 	KeepExtendedAt     int64 `json:"keep_extended_at,omitempty"`
 	KeepExtensionCount int   `json:"keep_extension_count"`
 	FulfillmentAt      int64 `json:"fulfillment_at"`
+	HandedOverAt       int64 `json:"handed_over_at,omitempty"`
 	CreatedAt          int64 `json:"created_at"`
 	UpdatedAt          int64 `json:"updated_at"`
 }
